@@ -335,3 +335,20 @@ def analysis_input(masked_text: str, masked_inputs: dict, situations: list[dict]
         f"[따로 넣은 입력]\n{inputs_text(masked_inputs)}\n\n"
         f"[받은 글]\n{wrap(masked_text)}"
     )
+
+
+def search_query(company: str, type_: str) -> str:
+    """웹 검색 호출의 입력: 회사 이름과 유형만 (받은 글은 넣지 않음)."""
+    return (
+        f"회사 이름: {company}\n"
+        f"받은 글의 유형: {type_}\n"
+        "찾을 것:\n"
+        f"1. {company}의 공식 홈페이지나 공식 채용 페이지\n"
+        f"2. '{company} 사기', '{company} 채용 사칭' 보도나 공공기관의 경고"
+    )
+
+
+def summary_input(answer: str, sources: list[dict]) -> str:
+    """웹 검색 요약 호출의 입력: 검색 답과 검색 결과 목록만 (받은 글은 넣지 않음)."""
+    listing = "\n".join(f"- {s.get('title', '')}: {s['url']}" for s in sources) or "없음"
+    return f"[검색 답]\n{answer}\n\n[검색 결과 목록]\n{listing}"

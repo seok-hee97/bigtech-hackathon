@@ -188,7 +188,7 @@ min_level = 3             # 여행경보 3단계(출국권고) 이상
 | `rejected` | 근거가 가린 글에 없어 버린 Claude 요소 `[{"name", "evidence"}]` | 안 보냄 |
 | `next_action`, `next_reason` | `choose`가 고른 행동과 이유. 고를 것이 없으면 `None` | - |
 | `done` | `[{"action", "reason", "level_before", "level_after"}]` (덧붙이기만 함) | 요약에 넣음 |
-| `counts` | `{"claude": 0, "web_search": 0, "lookups": 0, "fallback": 0}` | - |
+| `counts` | `{"claude": 0, "web_search": 0, "lookups": 0, "fallback": 0}`. `lookups`는 돌린 조사 도구 수 (고정 결과 포함), `web_search`는 실제 검색 호출 수 | - |
 | `notes` | 실패와 확인 부족 이유 `[str]` (덧붙이기만 함) | - |
 
 - `done`과 `notes`는 LangGraph 리듀서(`operator.add`)로 덧붙입니다. 나머지는 덮어씁니다.
@@ -417,7 +417,7 @@ def decide(factors, failed):
 ```
 
 - `국세청`: `계속` / `휴업` / `폐업` / `국세청에 없음` / `사업자번호 없음` (조회하지 않음) / `조회 실패`
-- `국민연금`: 위의 객체 / `없음` / `조회 실패`. `조회`는 `api` 또는 `file` (월별 파일)
+- `국민연금`: 위의 객체 / `없음` / `회사 이름 없음` (사업자번호만 있어 조회하지 않음) / `조회 실패`. `조회`는 `api` 또는 `file` (월별 파일, `data/nps/`의 가장 새 CSV)
 - 회사가 여러 개면 따로 넣은 회사 이름, 없으면 분석의 첫 회사만 조회합니다. 사업자번호도 첫 번째만 씁니다.
 
 | 조회 | 요청 | 응답에서 쓰는 것 |
@@ -435,7 +435,7 @@ def decide(factors, failed):
 {"[링크1]": {"도메인": "oo-recruit-hr.com", "종류": "보통", "KISA": "없음", "등록일": "2026-11-26", "등록일수": 9}}
 ```
 
-- `종류`: `보통` / `짧은 주소` / `채용 도구`. `짧은 주소`는 RDAP를 부르지 않고 `등록일`을 `"따지지 않음"`으로 둡니다.
+- `종류`: `보통` / `짧은 주소` / `채용 도구`. `짧은 주소`와 `채용 도구`는 RDAP를 부르지 않고 `등록일`을 `"따지지 않음"`으로 둡니다 ('새로 만든 도메인'은 `보통`만 세므로).
 - `KISA`: `적중` / `없음`. 원래 주소(번호표)에서 스킴, 앞의 `www.`, 끝의 `/`를 빼고 소문자 호스트 + 경로로 KISA 파일(`data/kisa_phishing_url/`, 열 `날짜`, `홈페이지주소`)과 비교합니다. KISA 주소는 최대 50자로 저장되므로 50자인 항목은 앞부분이 같으면 적중으로 봅니다.
 - `등록일`: `YYYY-MM-DD` / `모름` (RDAP 서버가 없는 TLD, 등록일 이벤트가 없음) / `조회 실패`
 - RDAP: IANA `https://data.iana.org/rdap/dns.json`(노트북에 저장, 하루 한 번 갱신)의 `services`에서 TLD의 서버를 찾아 `GET {서버}domain/{등록 도메인}`. 응답 `events`에서 `eventAction`이 `registration`인 `eventDate`를 씁니다.
@@ -470,7 +470,7 @@ def decide(factors, failed):
 ### 6.6 `ask_user`
 
 - 질문은 `analysis.유형`으로 고르고, 분석이 실패했으면 `q_unknown`입니다.
-- `interrupt({"qid", "question", "buttons", "multi", "exclusive"})`로 멈춥니다. 이어 갈 때는 `Command(resume=[고른 버튼])`이고, 빈 목록은 건너뛰기입니다. 노드는 처음부터 다시 실행되므로 `interrupt` 앞에서 API를 부르거나 State를 바꾸지 않습니다.
+- `interrupt({"qid", "question", "buttons", "multi", "exclusive"})`로 멈춥니다. 이어 갈 때는 `Command(resume=[고른 버튼])` 또는 화면이 잰 대기 시간을 함께 넣은 `Command(resume={"buttons": [...], "waited": 초})`이고, 빈 목록은 건너뛰기입니다. 노드가 다시 실행되므로 대기 시간은 화면이 잽니다. 노드는 처음부터 다시 실행되므로 `interrupt` 앞에서 API를 부르거나 State를 바꾸지 않습니다.
 - 시험에서는 `eval/run.py`가 시나리오의 `answers[qid]`로 이어 가고, 없으면 `["모르겠음"]`입니다.
 
 ## 7. Claude 호출

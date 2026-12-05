@@ -1,0 +1,336 @@
+"""5단계: 조사 도구와 질문 (구현 상세 명세 6장). 실제 조회는 @pytest.mark.live."""
+
+import json
+from datetime import date
+
+import pytest
+import requests
+
+from agent import tools as T
+from agent.models import EXAMPLES, ClaudeFailed, FakeClaude
+from agent.nodes import parse_answer, question_payload
+from agent.privacy import mask
+
+EX1, EX2 = EXAMPLES["tune_example_1"], EXAMPLES["tune_example_2"]
+TODAY = date(2026, 12, 5)
+
+
+class Resp:
+    def __init__(self, data=None, status=200, text=None):
+        self.data, self.status_code = data, status
+        self.text = text if text is not None else json.dumps(data or {})
+
+    def json(self):
+        if self.data is None:
+            raise ValueError("no json")
+        return self.data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code}")
+
+
+class Http:
+    """URL 조각 → 응답 (또는 예외). 부른 URL을 적어 둠."""
+
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def _go(self, url, **kw):
+        self.calls.append(url)
+        for part, out in self.routes.items():
+            if part in url:
+                if isinstance(out, Exception):
+                    raise out
+                return out(kw) if callable(out) else out
+        raise requests.ConnectionError(f"no route: {url}")
+
+    def get(self, url, **kw):
+        return self._go(url, **kw)
+
+    def post(self, url, **kw):
+        return self._go(url, **kw)
+
+
+def make_state(text, inputs=None, analysis=None):
+    m = mask(text, inputs or {})
+    targets = dict(m["targets"])
+    for c in (analysis or {}).get("회사", []):
+        if c not in targets["companies"]:
+            targets["companies"].append(c)
+    return {**m, "targets": targets, "inputs": {"links": [], "company": "", "biz_no": "", "country": "",
+                                                **(inputs or {})}, "analysis": analysis}
+
+
+def tools(tmp_path, routes=None, key="k", claude=None):
+    t = T.Tools(mode="live", claude=claude, http=Http(routes or {}), data_dir=tmp_path, today=TODAY)
+    t.key = key
+    return t
+
+
+# ── 고정 결과 모드 ───────────────────────────────────────
+
+
+def test_fixed_mode_no_network(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("네트워크를 부름")
+
+    monkeypatch.setattr(requests.Session, "request", boom)
+    t = T.Tools(mode="fixed")
+    state = make_state(EX2["text"], analysis=EX2["analysis"])
+    config = {"configurable": {"fixed_results": EX2["fixed_results"]}}
+    for name in ("check_url", "search_web", "check_company"):
+        out = t.run(name, state, config)
+        assert out["results"][name]["result"] == EX2["fixed_results"][name]
+        assert out["results"][name]["mode"] == "fixed" and out["counts"] == {"lookups": 1}
+    with pytest.raises(T.FixedResultMissing):
+        t.run("check_overseas", state, config)
+
+
+def test_off_mode_never_runs():
+    with pytest.raises(RuntimeError):
+        T.Tools(mode="off").run("check_url", make_state(EX2["text"]), {})
+
+
+def test_tool_mode_env(monkeypatch):
+    monkeypatch.setattr(T, "load_dotenv", lambda *_: None)
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    assert T.tool_mode() == "fixed"
+    monkeypatch.setenv("TOOL_MODE", "mock")
+    with pytest.raises(ValueError):
+        T.tool_mode()
+
+
+# ── 회사 확인 ────────────────────────────────────────────
+
+
+BIZ_TEXT = "○○상사 사업자등록번호 123-45-67890 재택 근무"
+
+
+def nps_routes(base, detail):
+    return {
+        "getBassInfoSearchV2": Resp({"response": {"body": {"items": {"item": base}}}}),
+        "getDetailInfoSearchV2": Resp({"response": {"body": {"items": {"item": detail}}}}),
+    }
+
+
+@pytest.mark.parametrize("code, expected", [("01", "계속"), ("02", "휴업"), ("03", "폐업")])
+def test_nts_codes(tmp_path, code, expected):
+    routes = {"nts-businessman": Resp({"data": [{"b_no": "1234567890", "b_stt_cd": code}]}),
+              **nps_routes([], {})}
+    t = tools(tmp_path, routes)
+    result, *_ = t.check_company(make_state(BIZ_TEXT, {"company": "○○상사"}), {})
+    assert result["국세청"] == expected
+
+
+def test_nts_not_registered_and_sends_only_digits(tmp_path):
+    sent = {}
+
+    def nts(kw):
+        sent.update(kw["json"])
+        return Resp({"data": [{"b_no": "1234567890", "b_stt_cd": "",
+                               "tax_type": "국세청에 등록되지 않은 사업자등록번호입니다."}]})
+
+    t = tools(tmp_path, {"nts-businessman": nts, **nps_routes([], {})})
+    result, *_ = t.check_company(make_state(BIZ_TEXT, {"company": "○○상사"}), {})
+    assert result["국세청"] == "국세청에 없음" and sent == {"b_no": ["1234567890"]}
+
+
+@pytest.mark.parametrize("failure", [requests.Timeout("t"), Resp(status=500), Resp(data=None)])
+def test_company_failures(tmp_path, failure):
+    t = tools(tmp_path, {"nts-businessman": failure, "NpsBplcInfo": failure})
+    result, *_ = t.check_company(make_state(BIZ_TEXT, {"company": "○○상사"}), {})
+    assert result == {"국세청": "조회 실패", "국민연금": "조회 실패"}
+
+
+def test_company_without_key(tmp_path):
+    t = tools(tmp_path, key="")
+    result, *_ = t.check_company(make_state(BIZ_TEXT, {"company": "○○상사"}), {})
+    assert result == {"국세청": "조회 실패", "국민연금": "조회 실패"} and t.http.calls == []
+
+
+def test_company_without_biz_no(tmp_path):
+    t = tools(tmp_path, nps_routes([], {}))
+    result, *_ = t.check_company(make_state(EX1["text"], EX1["inputs"]), {})
+    assert result == {"국세청": "사업자번호 없음", "국민연금": "없음"}
+    assert not any("nts" in c for c in t.http.calls)
+
+
+def test_nps_same_name_only(tmp_path):
+    base = [{"seq": 1, "wkplNm": "(주)○○상사", "wkplJnngStcd": "1"},
+            {"seq": 2, "wkplNm": "○○상사물류", "wkplJnngStcd": "1"}]
+    t = tools(tmp_path, nps_routes(base, {"jnngpCnt": "12", "adptDt": "20190401", "scsnDt": ""}))
+    assert t.nps("○○상사") == {"같은이름": 1, "사업장": [{"가입자": 12, "등록": "2019-04", "탈퇴": False}],
+                               "조회": "api"}
+
+
+def test_nps_file_fallback(tmp_path):
+    (tmp_path / "nps").mkdir()
+    (tmp_path / "nps" / "nps_202611.csv").write_text(
+        "사업장명,사업자등록번호,가입자수,적용일자,사업장가입상태코드 1 등록 2 탈퇴\n"
+        "○○상사,123456,5,2020-03-01,1\n다른회사,999999,9,2010-01-01,1\n",
+        encoding="utf-8",
+    )
+    t = tools(tmp_path, {"NpsBplcInfo": requests.Timeout("t")})
+    assert t.nps("㈜○○상사") == {"같은이름": 1, "사업장": [{"가입자": 5, "등록": "2020-03", "탈퇴": False}],
+                                "조회": "file"}
+
+
+# ── 링크 확인 ────────────────────────────────────────────
+
+
+def kisa_file(tmp_path, *urls):
+    d = tmp_path / "kisa_phishing_url"
+    d.mkdir(exist_ok=True)
+    (d / "kisa.csv").write_text("﻿날짜,홈페이지주소\n" + "".join(f"2024-01-01,{u}\n" for u in urls),
+                                encoding="utf-8")
+
+
+def rdap_file(tmp_path):
+    d = tmp_path / "rdap"
+    d.mkdir(exist_ok=True)
+    (d / "dns.json").write_text(json.dumps({"services": [
+        [["com"], ["https://rdap.verisign.com/com/v1/"]],
+        [["kr"], ["https://rdap.nic.or.kr/"]],
+    ]}), encoding="utf-8")
+
+
+def rdap(day):
+    return Resp({"events": [{"eventAction": "registration", "eventDate": f"{day}T01:02:03Z"}]})
+
+
+def test_check_url_new_domain(tmp_path):
+    kisa_file(tmp_path, "http://other.com")
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.verisign.com/com/v1/domain/oo-recruit-hr.com": rdap("2026-11-26")})
+    result, sources, *_ = t.check_url(make_state(EX2["text"]), {})
+    assert result == EX2["fixed_results"]["check_url"]
+    assert any(s["name"] == "RDAP" for s in sources)
+
+
+def test_check_url_kisa_and_short_link(tmp_path):
+    kisa_file(tmp_path, "https://bit.ly/AbC1/")
+    rdap_file(tmp_path)
+    t = tools(tmp_path)
+    result, *_ = t.check_url(make_state("지원 http://www.bit.ly/AbC1 바로가기"), {})
+    assert result["[링크1]"] == {"도메인": "bit.ly", "종류": "짧은 주소", "KISA": "적중",
+                                "등록일": "따지지 않음", "등록일수": None}
+    assert t.http.calls == []  # 짧은 주소는 RDAP를 부르지 않음
+
+
+def test_check_url_unknown_tld_and_failures(tmp_path):
+    kisa_file(tmp_path)
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.verisign.com": requests.Timeout("t")})
+    result, *_ = t.check_url(make_state("지원 https://job.example.io/a 와 https://oo-job.com"), {})
+    assert result["[링크1]"]["등록일"] == "모름"  # .io는 RDAP 서버 없음
+    assert result["[링크2]"]["등록일"] == "조회 실패"
+
+
+def test_check_url_without_kisa_file(tmp_path):
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.verisign.com": rdap("2010-01-01")})
+    result, *_ = t.check_url(make_state(EX2["text"]), {})
+    assert result["[링크1]"]["KISA"] == "조회 실패" and result["[링크1]"]["등록일수"] > 5000
+
+
+def test_check_url_uses_original_address_for_kisa(tmp_path):
+    kisa_file(tmp_path, "https://oo-recruit-hr.com/apply?id=7")
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.verisign.com": rdap("2026-11-26")})
+    result, *_ = t.check_url(make_state(EX2["text"]), {})
+    assert result["[링크1]"]["KISA"] == "적중"
+
+
+# ── 해외 확인 ────────────────────────────────────────────
+
+
+def mofa(rows):
+    return Resp({"response": {"body": {"items": {"item": rows}}}})
+
+
+def test_check_overseas(tmp_path):
+    rows = [{"country_nm": "캄보디아", "alarm_lvl": "2", "region_ty": "일부", "written_dt": "2026-07-09"},
+            {"country_nm": "캄보디아", "alarm_lvl": "3", "region_ty": "일부", "written_dt": "2026-07-09"}]
+    t = tools(tmp_path, {"TravelAlarmService2": mofa(rows)})
+    result, *_ = t.check_overseas(make_state("캄보디아 고수익 알바", {"country": "캄보디아"}), {})
+    assert result == {"국가": "캄보디아", "단계": 3, "범위": "일부", "작성일": "2026-07-09"}
+
+
+@pytest.mark.parametrize("route", [mofa([]), requests.Timeout("t"), Resp(status=500)])
+def test_check_overseas_failures(tmp_path, route):
+    t = tools(tmp_path, {"TravelAlarmService2": route})
+    result, *_ = t.check_overseas(make_state("해외 고수익 알바 모집", {"country": "캄보디아"}), {})
+    assert result["단계"] == "조회 실패"
+
+
+# ── 웹 검색 ──────────────────────────────────────────────
+
+
+def test_search_web(tmp_path):
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.nic.or.kr/domain/oo.co.kr": rdap("2010-03-01")}, claude=FakeClaude())
+    state = make_state(EX2["text"], analysis=EX2["analysis"])
+    result, sources, counts, notes = t.search_web(state, {})
+    assert result == EX2["search"]
+    assert counts == {"claude": 2, "web_search": 1} and notes == []
+    assert t.claude.calls == ["search", "summarize"]
+
+
+def test_search_web_drops_young_or_unlisted_official_domain(tmp_path):
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.nic.or.kr": rdap("2026-10-01")})
+    found = [{"url": "https://oo.co.kr/recruit", "title": "채용"}]
+    summary = {"회사찾음": "있음", "공식도메인": ["oo.co.kr", "fake-oo.com"], "공식공고": "모름",
+               "사기보도": ["https://made-up.example/1"], "출처": ["https://oo.co.kr/recruit"]}
+    out, notes = t.check_summary(summary, found)
+    assert out["공식도메인"] == [] and out["사기보도"] == [] and out["출처"] == ["https://oo.co.kr/recruit"]
+    assert len(notes) == 3
+
+
+def test_search_web_failure(tmp_path):
+    t = tools(tmp_path, claude=FakeClaude(fail=("search",)))
+    result, sources, counts, notes = t.search_web(make_state(EX2["text"], analysis=EX2["analysis"]), {})
+    assert result["회사찾음"] == "조회 실패" and counts == {"claude": 1, "web_search": 1}
+    assert notes == ["웹 검색 실패 (가짜 실패)"]
+
+
+def test_search_query_has_no_user_text():
+    from agent.privacy import search_query
+
+    q = search_query("○○전자", "채용 사칭·정보 탈취")
+    assert "○○전자" in q and "링크" not in q and "oo-recruit" not in q
+
+
+# ── 질문 ─────────────────────────────────────────────────
+
+
+def test_question_payload():
+    q = question_payload("채용 사칭·정보 탈취")
+    assert q["qid"] == "q_fake" and q["multi"] is True
+    assert q["exclusive"] == ["해당 없음", "모르겠음"]
+    assert question_payload("없는 유형")["qid"] == "q_unknown"
+
+
+def test_parse_answer():
+    q = question_payload("채용 사칭·정보 탈취")
+    assert parse_answer(EX2["answers"]["q_fake"], q) == (EX2["answers"]["q_fake"], 0.0)
+    assert parse_answer(["이 회사에 지원한 적 없음", "모르겠음"], q) == (["모르겠음"], 0.0)
+    assert parse_answer({"buttons": ["없는 버튼"], "waited": 4.5}, q) == ([], 4.5)
+    assert parse_answer([], q) == ([], 0.0)
+    single = question_payload("선입금")
+    assert parse_answer(["예", "예"], single) == (["예"], 0.0)
+
+
+# ── 실제 조회 (키 필요) ──────────────────────────────────
+
+
+@pytest.mark.live
+def test_live_rdap_and_overseas():
+    t = T.Tools(mode="live")
+    day, _ = t.registered_on("naver.com")
+    assert day == "1997-09-12"
+    if not t.key:
+        pytest.skip("DATA_GO_KR_KEY 없음")
+    result, *_ = t.check_overseas(make_state("캄보디아 고수익 알바", {"country": "캄보디아"}), {})
+    assert isinstance(result["단계"], int)

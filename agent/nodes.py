@@ -9,8 +9,9 @@ from __future__ import annotations
 import time
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.types import interrupt
 
-from agent import privacy, score
+from agent import privacy, rules, score
 from agent.models import ClaudeFailed
 from agent.state import COUNT_KEYS, Inputs, SituationIn, check_situations, check_text
 
@@ -102,3 +103,46 @@ class Nodes:
             }],
             "notes": [n for n in notes if n not in state.get("notes", [])],
         }
+
+    # ── 조사 도구와 질문 (5단계) ──
+
+    def tool(self, name: str):
+        """조사 도구 노드 (check_company, check_url, check_overseas, search_web)."""
+
+        def node(state: dict, config: RunnableConfig) -> dict:
+            return self.tools.run(name, state, config)
+
+        node.__name__ = name
+        return node
+
+    def ask_user(self, state: dict, config: RunnableConfig) -> dict:
+        """유형에 맞는 질문 1개로 멈춤 (명세 6.6). interrupt 앞에서 API를 부르거나 State를 바꾸지 않음."""
+        q = question_payload((state.get("analysis") or {}).get("유형") or "모름")
+        picked, waited = parse_answer(interrupt(q), q)
+        return {"answers": {q["qid"]: picked}, "waited": state.get("waited", 0.0) + waited}
+
+
+def question_payload(type_: str) -> dict:
+    q = rules.question_for(type_)
+    return {
+        "qid": q["qid"],
+        "question": q["question"],
+        "buttons": [b["button"] for b in q["buttons"]],
+        "multi": q["multi"],
+        "exclusive": [b["button"] for b in q["buttons"] if b["exclusive"]],
+    }
+
+
+def parse_answer(answer, q: dict) -> tuple[list[str], float]:
+    """이어 갈 때의 값: [고른 버튼] 또는 {"buttons": [...], "waited": 초}. 빈 목록은 건너뛰기."""
+    waited = 0.0
+    if isinstance(answer, dict):
+        waited = float(answer.get("waited") or 0.0)
+        answer = answer.get("buttons", [])
+    picked = [b for b in dict.fromkeys(answer or []) if b in q["buttons"]]
+    exclusive = [b for b in picked if b in q["exclusive"]]
+    if exclusive:  # '아니요'·'모르겠음' 등은 다른 버튼과 함께 고를 수 없음
+        picked = exclusive[:1]
+    if not q["multi"]:
+        picked = picked[:1]
+    return picked, waited
