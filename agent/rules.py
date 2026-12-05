@@ -86,19 +86,32 @@ def countries() -> list[dict]:
     return _read_csv("countries.csv")
 
 
-def _country_names(row: dict) -> set[str]:
+def _country_names(row: dict, english: bool = True) -> set[str]:
     """ISO를 뺀 이름들. 영어 이름의 'United Arab Emirates : UAE'는 둘로 나눔."""
-    english = [e.strip() for e in row["english"].split(" : ")]
-    names = [row["name"], row["name_0404"], *english, *split(row["aliases"])]
+    eng = [e.strip() for e in row["english"].split(" : ")] if english else []
+    names = [row["name"], row["name_0404"], *eng, *split(row["aliases"])]
     return {re.sub(r"\s", "", n).casefold() for n in names if n}
 
 
 def country(name: str) -> dict | None:
     """나라 이름(한국어·영어·ISO 2자리·다른 이름) → countries.csv의 줄. 띄어쓰기와 대소문자는 따지지 않음.
-    전체가 맞지 않으면 낱말마다 찾음 ('캄보디아 프놈펜' → 캄보디아). 낱말에서는 ISO를 보지 않음 ('IT 회사'가 이탈리아가 되지 않게)."""
+
+    전체가 맞지 않으면 낱말마다 찾되 ('캄보디아 프놈펜' → 캄보디아), 한국어 이름과 다른 이름만 보고 영어·ISO는 보지
+    않음 ('Atlanta, Georgia'가 조지아, 'IT 회사'가 이탈리아가 되지 않게). 낱말에서 나라가 둘 이상 맞으면
+    ('중국 홍콩') 고르지 않음: 틀린 나라의 경보로 조용히 조회하는 것보다 '조회 실패'로 보이는 것이 나음."""
     key = re.sub(r"\s", "", name or "").casefold()
     if not key:
         return None
+    for row in countries():
+        if key == row["iso2"].casefold() or key in _country_names(row):
+            return row
+    found = {}
+    for word in re.split(r"[\s,·/()]+", name):
+        word = word.casefold()
+        for row in countries():
+            if word and word in _country_names(row, english=False):
+                found[row["iso2"]] = row
+    return next(iter(found.values())) if len(found) == 1 else None
     for row in countries():
         if key == row["iso2"].casefold() or key in _country_names(row):
             return row

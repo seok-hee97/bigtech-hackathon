@@ -103,7 +103,7 @@ def test_jobalio_posting_text_uses_chosen_fields():
                                              {**item, "recrutPblntSn": 9, "aplyQlfcCn": "", "scrnprcdrMthdExpln": "",
                                               "prefCondCn": "없음", "hireTypeNmLst": "", "ncsCdNmLst": "",
                                               "workRgnNmLst": "", "recrutSeNm": "", "acbgCondNmLst": ""}]}
-    found = [p for p in map(jobalio.posting, jobalio.items(payload)) if p]
+    found = [{k: v for k, v in p.items() if k != "text_named"} for p in map(jobalio.posting, jobalio.items(payload)) if p]
     assert found == [{"id": "307865", "inst": "한국가상공단", "text":
                       "2027년 시설관리원 채용 구분: 신입+경력 / 고용 형태: 비정규직 / 근무 지역: 전북 / "
                       "채용 분야: 경비.청소, 환경.에너지.안전 / 학력: 학력무관 "
@@ -130,3 +130,31 @@ def test_jobalio_text_drops_institution_and_legal_lines():
     corp = {"recrutPblntSn": 2, "instNm": "가상원자력연료주식회사", "recrutPbancTtl": "가상원자력연료 청년인턴 채용 공고",
             "aplyQlfcCn": "가상원자력연료(주) 인사규정에 따름"}
     assert jobalio.posting_text(corp) == "청년인턴 채용 공고 지원 자격: 인사규정에 따름"
+    school = {"recrutPblntSn": 3, "instNm": "학교법인한국가상텍", "recrutPbancTtl": "한국가상텍대학 서울캠퍼스 조교 채용",
+              "aplyQlfcCn": "학사 이상"}
+    assert "가상텍" not in jobalio.posting_text(school)
+    road = {"recrutPblntSn": 4, "instNm": "한국가상공사", "recrutPbancTtl": "공사관리관보조 채용",
+            "aplyQlfcCn": "우리공사 근무 경험 우대, 공사 현장 경력 3년"}
+    assert jobalio.posting_text(road) == "공사관리관보조 채용 지원 자격: 우리회사 근무 경험 우대, 공사 현장 경력 3년"
+
+
+def test_jobalio_drops_only_legal_clauses():
+    """결격사유·법정 취업제한은 마디만 빼고 같은 줄의 국적·학력·나이 조건은 남김."""
+    item = {"recrutPblntSn": 5, "instNm": "가상연구원", "recrutPbancTtl": "연구원 채용",
+            "aplyQlfcCn": "- 행정: 대한민국 국적 소지자, 고등학교 졸업자 이상, 국가공무원법 제33조의 결격 사유에 해당하지 않는 자\n"
+                          "1. 인턴 수료자로서 본원 「인사규정」 제19조(결격 사유)에 해당하지 않는 자\n"
+                          "ㅇ 「청년기본법」에 따른 19세 이상 34세 이하인 자로 해당 나이를 초과하지 않는 자\n"
+                          "3. 「아동복지법」 제29조의3에 해당하지 않는 자"}
+    text = jobalio.posting_text(item)
+    assert "결격" not in text and "아동복지법" not in text
+    assert text.endswith("지원 자격: - 행정: 대한민국 국적 소지자, 고등학교 졸업자 이상 1. 인턴 수료자 "
+                         "ㅇ 「청년기본법」에 따른 19세 이상 34세 이하인 자로 해당 나이를 초과하지 않는 자")
+
+
+def test_jobalio_named_text_for_t2():
+    """T2의 B·C는 실제 공고처럼 기관 이름이 든 글 (없으면 '회사 정보 숨김'이 붙음). 나누기는 이름을 지운 글."""
+    item = {"recrutPblntSn": 6, "instNm": "한국가상공단", "recrutPbancTtl": "[한국가상공단] 체험형 인턴 채용 공고",
+            "aplyQlfcCn": "임용일은 공단 사정에 따라 바뀔 수 있음"}
+    p = jobalio.posting(item)
+    assert "가상" not in p["text"] and p["text_named"].startswith("[한국가상공단] 체험형 인턴")
+    assert "공단 사정" in p["text_named"]

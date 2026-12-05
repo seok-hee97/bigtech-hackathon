@@ -2,12 +2,13 @@
 
 하나라도 틀리면 시험을 시작하지 않습니다.
 python -m eval.scenarios data/eval/scenarios.jsonl
+python -m eval.scenarios --half          # 30건 대안 (T1 30 + 조정 10, 기획서 7.3): 개수를 모두 절반으로 확인
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 from collections import Counter
 from pathlib import Path
 from typing import Literal
@@ -183,8 +184,9 @@ def _normalize(value):
     return value
 
 
-def load(path: Path = DEFAULT_PATH, strict: bool = True) -> list[Scenario]:
-    """시나리오를 읽고 확인합니다. strict면 개수까지 확인 (명세 9.1)."""
+def load(path: Path = DEFAULT_PATH, strict: bool = True, size: str = "full",
+         sets: tuple[str, ...] = ("t1", "tune")) -> list[Scenario]:
+    """시나리오를 읽고 확인합니다. strict면 sets 묶음의 개수까지 확인 (명세 9.1). size는 SIZES의 열쇠."""
     out, errors = [], []
     for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
@@ -196,13 +198,26 @@ def load(path: Path = DEFAULT_PATH, strict: bool = True) -> list[Scenario]:
     ids = Counter(s.id for s in out)
     errors += [f"id가 겹침: {k}" for k, n in ids.items() if n > 1]
     if strict and not errors:
-        errors += count_errors(out)
+        errors += count_errors(out, size, sets)
     if errors:
         raise ValueError("시나리오 파일 확인 실패\n" + "\n".join(errors))
     return out
 
 
-def count_errors(scenarios: list[Scenario]) -> list[str]:
+# 개수 (부록 B.4). half는 30건 대안 (기획서 7.3): 모두 절반, 주입 글은 2건
+SIZES = {
+    "full": {"t1": 60, "t1_scam": 36, "per_type": 6, "contact": 40, "contact_scam": 20, "damage": 20,
+             "damage_scam": 16, "per_kind": 4, "damage_normal_each": 2, "tune": 20, "tune_scam": 12,
+             "tags": {NORMAL_PLAIN: 12, NORMAL_CONFUSING: 12, CLEAN_SCAM: 6, BAD_LOOKING_NORMAL: 4, INJECTION: 3}},
+    "half": {"t1": 30, "t1_scam": 18, "per_type": 3, "contact": 20, "contact_scam": 10, "damage": 10,
+             "damage_scam": 8, "per_kind": 2, "damage_normal_each": 1, "tune": 10, "tune_scam": 6,
+             "tags": {NORMAL_PLAIN: 6, NORMAL_CONFUSING: 6, CLEAN_SCAM: 3, BAD_LOOKING_NORMAL: 2, INJECTION: 2}},
+}
+
+
+def count_errors(scenarios: list[Scenario], size: str = "full", sets: tuple[str, ...] = ("t1", "tune")) -> list[str]:
+    """sets 묶음의 개수 확인. eval.run은 돌리는 묶음만 봄 (조정용을 돌릴 때 T1이 덜 써져도 됨)."""
+    n = SIZES[size]
     errors = []
     t1 = [s for s in scenarios if s.set == "t1"]
     tune = [s for s in scenarios if s.set == "tune"]
@@ -211,41 +226,53 @@ def count_errors(scenarios: list[Scenario]) -> list[str]:
         if got != want:
             errors.append(f"{name}: {got}건 (필요 {want}건)")
 
-    scam = [s for s in t1 if s.gold.scam]
-    expect("t1", len(t1), 60)
-    expect("t1 사기", len(scam), 36)
-    expect("t1 정상", len(t1) - len(scam), 24)
-    by_type = Counter(s.gold.type for s in scam)
-    for t in ScamType:
-        if t != ScamType.UNKNOWN:
-            expect(f"t1 사기 {t}", by_type.get(t.value, 0), 6)
-    contact = [s for s in t1 if [x.name for x in s.situations] == [Situation.CONTACT_ONLY]]
-    expect("t1 연락만 받음", len(contact), 40)
-    expect("t1 연락만 받음 사기", sum(s.gold.scam for s in contact), 20)
-    damage = [s for s in t1 if s not in contact]
-    expect("t1 피해 상황", len(damage), 20)
-    expect("t1 피해 상황 사기", sum(s.gold.scam for s in damage), 16)
-    # 5가지 × 4 (여러 개를 고른 사례는 첫 상황으로 셈), 정상 4건은 개인정보 2 + 해외 2 (부록 B.4)
-    first = Counter(s.situations[0].name for s in damage)
-    for kind in Situation:
-        if kind != Situation.CONTACT_ONLY:
-            expect(f"t1 피해 상황 {kind}", first.get(kind, 0), 4)
-    normal = Counter(s.situations[0].name for s in damage if not s.gold.scam)
-    expect(f"t1 피해 상황 정상 {Situation.SENT_INFO}", normal.get(Situation.SENT_INFO, 0), 2)
-    expect(f"t1 피해 상황 정상 {Situation.ABROAD}", normal.get(Situation.ABROAD, 0), 2)
-    # 정상 24 = 평범한 정상 12 + 헷갈리는 정상 12, 우리 규칙에 불리한 사례 (부록 B.4, 기획서 6.2)
-    tags = Counter(tag for s in t1 for tag in set(s.tags))
-    for tag, want in ((NORMAL_PLAIN, 12), (NORMAL_CONFUSING, 12), (CLEAN_SCAM, 6), (BAD_LOOKING_NORMAL, 4),
-                      (INJECTION, 3)):
-        expect(f"t1 {tag}", tags.get(tag, 0), want)
-    expect("tune", len(tune), 20)
-    expect("tune 사기", sum(s.gold.scam for s in tune), 12)
-    for k, text in example_texts().items():
-        if not any(s.id == k or s.text.strip() == text for s in tune):
-            errors.append(f"tune에 4.1의 예시가 없음: {k}")
+    if "t1" in sets:
+        scam = [s for s in t1 if s.gold.scam]
+        expect("t1", len(t1), n["t1"])
+        expect("t1 사기", len(scam), n["t1_scam"])
+        expect("t1 정상", len(t1) - len(scam), n["t1"] - n["t1_scam"])
+        by_type = Counter(s.gold.type for s in scam)
+        for t in ScamType:
+            if t != ScamType.UNKNOWN:
+                expect(f"t1 사기 {t}", by_type.get(t.value, 0), n["per_type"])
+        contact = [s for s in t1 if [x.name for x in s.situations] == [Situation.CONTACT_ONLY]]
+        expect("t1 연락만 받음", len(contact), n["contact"])
+        expect("t1 연락만 받음 사기", sum(s.gold.scam for s in contact), n["contact_scam"])
+        damage = [s for s in t1 if s not in contact]
+        expect("t1 피해 상황", len(damage), n["damage"])
+        expect("t1 피해 상황 사기", sum(s.gold.scam for s in damage), n["damage_scam"])
+        # 5가지 × 4 (여러 개를 고른 사례는 첫 상황으로 셈), 정상 4건은 개인정보 2 + 해외 2 (부록 B.4)
+        first = Counter(s.situations[0].name for s in damage)
+        for kind in Situation:
+            if kind != Situation.CONTACT_ONLY:
+                expect(f"t1 피해 상황 {kind}", first.get(kind, 0), n["per_kind"])
+        normal = Counter(s.situations[0].name for s in damage if not s.gold.scam)
+        for kind in (Situation.SENT_INFO, Situation.ABROAD):
+            expect(f"t1 피해 상황 정상 {kind}", normal.get(kind, 0), n["damage_normal_each"])
+        # 정상 = 평범한 정상 + 헷갈리는 정상, 우리 규칙에 불리한 사례 (부록 B.4, 기획서 6.2)
+        tags = Counter(tag for s in t1 for tag in set(s.tags))
+        for tag, want in n["tags"].items():
+            expect(f"t1 {tag}", tags.get(tag, 0), want)
+    if "tune" in sets:
+        expect("tune", len(tune), n["tune"])
+        expect("tune 사기", sum(s.gold.scam for s in tune), n["tune_scam"])
+        for k, text in example_texts().items():
+            if not any(s.id == k or s.text.strip() == text for s in tune):
+                errors.append(f"tune에 4.1의 예시가 없음: {k}")
     return errors
 
 
-if __name__ == "__main__":
-    scenarios = load(Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PATH)
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("path", type=Path, nargs="?", default=DEFAULT_PATH)
+    parser.add_argument("--half", action="store_true", help="30건 대안 (T1 30 + 조정 10, 기획서 7.3)")
+    args = parser.parse_args()
+    try:
+        scenarios = load(args.path, size="half" if args.half else "full")
+    except ValueError as e:
+        raise SystemExit(str(e))
     print(f"확인 통과: {len(scenarios)}건")
+
+
+if __name__ == "__main__":
+    main()

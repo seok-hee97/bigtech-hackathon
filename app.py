@@ -258,6 +258,8 @@ def result_view(ss) -> None:
             if f.get("detail"):
                 st.write(f["detail"])
             st.caption(f"{table[name]['meaning']} — 공식 근거: {source_links(table[name]['sources'])}")
+            if table[name].get("quote"):  # 법령·공식 안내 문구는 바꾸지 않고 그대로 인용 (기획서 A.2, A.6)
+                st.caption(f"“{table[name]['quote']}”")
     st.markdown("**받은 글** (색칠한 곳이 근거. 원래 값은 이 화면에서만 보이고 Claude에는 가린 글만 보냈습니다)")
     st.markdown(highlighted(v["masked_text"], v["factors"], v["redaction_map"]), unsafe_allow_html=True)
 

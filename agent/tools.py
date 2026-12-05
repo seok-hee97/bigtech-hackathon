@@ -119,6 +119,9 @@ def worldjob_companies(xml_text: str) -> list[str]:
     except ET.ParseError as e:
         raise ValueError(f"월드잡플러스 응답이 XML이 아님 ({e})") from e
     tags = {el.tag.lower(): (el.text or "").strip() for el in root.iter()}
+    if not {"err_cd", "resultcode", "returnreasoncode", "totalcount", "entnm"} & tags.keys():
+        # XML로 읽히는 점검 페이지 등: 공고가 0건인 응답과 구별 ('없음'이 아니라 '모름')
+        raise ValueError("월드잡플러스 응답의 모양이 아님")
     code = tags.get("err_cd") or tags.get("resultcode") or tags.get("returnreasoncode") or "00"
     if code not in ("00", "0"):
         raise ValueError(f"월드잡플러스 오류 {code}")
@@ -299,17 +302,26 @@ class Tools:
 
     @cached_property
     def kisa(self) -> tuple[set[str], list[str]] | None:
-        """(전체 주소 목록, 50자로 잘린 항목). 파일이 없으면 None."""
+        """(전체 주소 목록, 50자로 잘린 항목). 파일이 없거나, 읽지 못하거나, '홈페이지주소' 열이 없으면 None (조회 실패)."""
         files = sorted((self.data_dir / "kisa_phishing_url").glob("*.csv"))
         if not files:
             return None
         full, cut = set(), []
         for path in files:
-            with open(path, encoding="utf-8-sig", newline="") as f:
-                for row in csv.DictReader(f):
-                    raw = (row.get("홈페이지주소") or "").strip()
-                    if raw:
-                        (cut.append(url_key(raw)) if len(raw) == 50 else full.add(url_key(raw)))
+            for enc in ("utf-8-sig", "cp949"):  # 2023 파일은 utf-8. 받을 2024 파일의 인코딩은 확인 전
+                try:
+                    with open(path, encoding=enc, newline="") as f:
+                        reader = csv.DictReader(f)
+                        if "홈페이지주소" not in (reader.fieldnames or []):  # 다른 파일: 모두 '없음'이 되지 않게 실패
+                            return None
+                        rows = [(r.get("홈페이지주소") or "").strip() for r in reader]
+                    break
+                except UnicodeDecodeError:
+                    continue
+            else:
+                return None
+            for raw in filter(None, rows):
+                (cut.append(url_key(raw)) if len(raw) == 50 else full.add(url_key(raw)))
         return full, cut
 
     def kisa_hit(self, url: str) -> str:
@@ -389,17 +401,20 @@ class Tools:
         """
         country = state["targets"].get("country", "")
         row = rules.country(country)
-        result = {"국가": country, "단계": FAILED, "범위": "", "지역": "", "작성일": ""}
+        # 국가는 찾은 나라의 표준 이름 (입력과 다르면 notes에 적어 어느 나라로 조회했는지 보이게)
+        result = {"국가": row["name"] if row else country, "단계": FAILED, "범위": "", "지역": "", "작성일": ""}
         sources = [{"name": SOURCES["mofa"]["name"], "url": mofa_page(country)}]
         notes: list[str] = []
         if row is None:
             notes.append(f"해외 확인: 나라 이름을 찾지 못함 ({country})")
-        elif row["iso2"] == "KR":
+        elif row["name"] != country.strip():
+            notes.append(f"해외 확인: '{country}'을(를) {row['name']}(으)로 조회")
+        if row is not None and row["iso2"] == "KR":
             result["단계"] = 0
-        elif self.key:
+        elif row is not None and self.key:
             result.update(self.travel_alarm(row["iso2"]))
         company = company_name(state)
-        if company:
+        if company and not (row is not None and row["iso2"] == "KR"):  # 국내 근무면 해외 공고를 찾지 않음 (동의 문구)
             result["월드잡공고"], worldjob_notes = self.worldjob(company)
             sources.append(SOURCES["worldjob"])
             notes += worldjob_notes

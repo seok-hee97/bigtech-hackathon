@@ -297,6 +297,16 @@ def test_check_url_without_kisa_file(tmp_path):
     assert result["[링크1]"]["KISA"] == "조회 실패" and result["[링크1]"]["등록일수"] > 5000
 
 
+def test_kisa_file_cp949_and_wrong_columns(tmp_path):
+    """받을 2024 파일이 cp949여도 읽고, 열 이름이 다르면 모두 '없음'이 아니라 '조회 실패'."""
+    d = tmp_path / "kisa_phishing_url"
+    d.mkdir()
+    (d / "kisa.csv").write_bytes("날짜,홈페이지주소\n2024-01-01,http://bad-job.com/a\n".encode("cp949"))
+    assert tools(tmp_path).kisa_hit("http://bad-job.com/a") == "적중"
+    (d / "kisa.csv").write_text("날짜,주소\n2024-01-01,http://bad-job.com/a\n", encoding="utf-8")
+    assert tools(tmp_path).kisa_hit("http://bad-job.com/a") == "조회 실패"
+
+
 def test_check_url_uses_original_address_for_kisa(tmp_path):
     kisa_file(tmp_path, "https://oo-recruit-hr.com/apply?id=7")
     rdap_file(tmp_path)
@@ -362,6 +372,7 @@ def worldjob_xml(*names, code="00"):
     (requests.ConnectionError("x"), "모름", True),
     (Resp(text="<html>서비스 점검 중"), "모름", True),  # 200인데 XML이 아님 → 검사 전체를 멈추지 않음
     (Resp(text=""), "모름", True),
+    (Resp(text="<html><body><p>점검 중</p></body></html>"), "모름", True),  # XML로 읽히는 점검 페이지는 '없음'이 아님
 ])
 def test_worldjob(tmp_path, route, expected, noted):
     t = tools(tmp_path, {"TravelAlarmService2": mofa([]), "worldjob31": route})
@@ -372,6 +383,15 @@ def test_worldjob(tmp_path, route, expected, noted):
     assert sources[-1]["name"] == "월드잡플러스 해외취업 모집공고"
     if isinstance(route, requests.ConnectionError):
         assert sum("worldjob31" in c for c in t.http.calls) == 2  # https 다음 http
+
+
+def test_overseas_names_found_country_and_skips_worldjob_at_home(tmp_path):
+    t = tools(tmp_path, {"TravelAlarmService2": mofa([]), "worldjob31": worldjob_xml("한빛글로벌")})
+    result, _, _, notes = t.check_overseas(make_state("현지 채용 안내", {"country": "Cambodia", "company": "한빛글로벌"}), {})
+    assert result["국가"] == "캄보디아" and "'Cambodia'을(를) 캄보디아(으)로 조회" in notes[0]
+    before = len(t.http.calls)
+    result, sources, _, _ = t.check_overseas(make_state("서울 근무 안내", {"country": "대한민국", "company": "한빛글로벌"}), {})
+    assert "월드잡공고" not in result and t.http.calls[before:] == []  # 국내면 회사 이름을 보내지 않음
 
 
 def test_worldjob_without_key_is_noted(tmp_path):
@@ -389,6 +409,9 @@ def test_country_lookup():
     assert rules.country("일본")["idx_0404"] == "183" and rules.country("아틀란티스") is None
     assert rules.country("캄보디아 프놈펜")["iso2"] == "KH" and rules.country("UAE")["iso2"] == "AE"
     assert rules.country("United Arab Emirates")["iso2"] == "AE" and rules.country("IT 회사") is None
+    # 낱말로는 한국어 이름만, 둘 이상이면 고르지 않음 (다른 나라의 경보로 조회하지 않게)
+    for text in ("Atlanta, Georgia", "New Mexico", "Hong Kong, China", "North Korea", "중국 홍콩"):
+        assert rules.country(text) is None, text
 
 
 def test_overseas_result_line():

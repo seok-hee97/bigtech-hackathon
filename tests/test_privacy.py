@@ -137,8 +137,10 @@ def test_level_line_has_grade_and_evidence():
 def test_unsure_line_names_what_was_not_checked():
     from agent.privacy import unsure_line
 
-    v = {"level": "확인 부족", "guidance": [{"step": "공식 안내 확인"}, {"step": "확인하지 못한 것: 국세청 (조회 실패)"}]}
-    assert unsure_line(v) == "찾은 위험 요소로는 '낮음'이지만 확인하지 못한 것이 있어 '확인 부족'입니다: 국세청 (조회 실패)"
+    v = {"level": "확인 부족", "guidance": [{"step": "공식 안내 확인"},
+                                          {"step": "확인하지 못한 것: 국세청 (조회 실패), 링크 확인, 질문"}]}
+    assert unsure_line(v) == ("찾은 위험 요소로는 '낮음'이지만 분석이나 조회가 실패해 '확인 부족'입니다: 국세청 (조회 실패) "
+                              "(하지 않은 조사: 링크 확인, 질문)")  # 하지 않은 조사는 원인이 아님 (A.3)
     assert unsure_line({**v, "level": "낮음"}) == ""
 
 

@@ -96,8 +96,9 @@ def load_jobalio(path: Path = JOBALIO_FILE) -> list[dict]:
     if not path.exists():
         return []
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return [{"id": f"jobalio:{r['id']}", "source": "jobalio", "label": 0, "raw": r["text"], "inst": r.get("inst", "")}
-            for r in rows]
+    # named: 기관 이름이 든 글. T2의 B·C에만 씀 (eval.run.t2_cases). 나누기·학습은 이름을 지운 raw만
+    return [{"id": f"jobalio:{r['id']}", "source": "jobalio", "label": 0, "raw": r["text"], "inst": r.get("inst", ""),
+             "named": r.get("text_named", "")} for r in rows]
 
 
 # ── 전처리 2·3: 가리고 묶기 ──────────────────────────────

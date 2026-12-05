@@ -304,7 +304,7 @@ def test_probs_measured_again_when_text_changes(tmp_path):
 
 
 @pytest.mark.parametrize("argv, message", [
-    (["--set", "tune", "--no-a"], "T1에만"),
+    (["--set", "tune", "--no-a"], "T1·T2와 --timing에만"),
     (["--timing", "2", "--base", "x", "--fake"], "--fake와 같이 쓰지 않습니다"),
 ])
 def test_run_flags_refused(monkeypatch, argv, message):
@@ -361,6 +361,7 @@ def test_over_limit_per_system():
     rows = [{"system": "A", "elapsed_s": 41.0}, {"system": "A", "elapsed_s": 39.0},
             {"system": "B", "elapsed_s": 40.5}, {"system": "B-fixed", "elapsed_s": 12.0}]
     assert list(over_limit(rows).items()) == [("A", 1), ("B", 1), ("B-fixed", 0)]
+    assert list(over_limit(rows[2:]).items()) == [("B", 1), ("B-fixed", 0)]  # --no-a: 잰 구성만 (A 0건으로 보이지 않게)
 
 
 def test_timing_cases_pick_forked_first(tmp_path):
@@ -799,3 +800,70 @@ def test_capture_check_stops_with_fake_claude(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["eval.capture", str(tmp_path)])
     with pytest.raises(SystemExit, match="FAKE_MODELS"):  # 가짜 Claude의 결과를 result.json에 적지 않음
         capture.main()
+
+
+def test_t2_named_text_for_b_c_and_stripped_for_local_model(tmp_path, monkeypatch):
+    """T2의 잡알리오 공고: B·C는 기관 이름이 든 글, 로컬 모델은 학습 글처럼 이름을 지운 글."""
+    from eval import run as R
+    from train import split
+
+    (tmp_path / "t2.csv").write_text("id,label\njobalio:7,0\n", encoding="utf-8")
+    monkeypatch.setattr(split, "load_laworder", lambda: [])
+    monkeypatch.setattr(split, "load_jobalio", lambda: [
+        {"id": "jobalio:7", "raw": "2026년 하반기 신입 직원 채용 공고 지원 자격: 학력 무관",
+         "named": "한국가상공단 2026년 하반기 신입 직원 채용 공고 지원 자격: 학력 무관"}])
+    case = R.t2_cases(tmp_path / "t2.csv")[0]
+    assert case["text"].startswith("한국가상공단") and "가상" not in case["model_text"]
+    seen = []
+
+    class Model:
+        threshold = 0.5
+
+        def prob(self, text):
+            seen.append(text)
+            return 0.1
+
+    R.probs([case], Model(), tmp_path / "prob.json")
+    assert "가상" not in seen[0]
+
+
+def test_half_counts_and_only_the_set_being_run(tmp_path):
+    from eval.scenarios import count_errors
+
+    scenarios = load(write(tmp_path, S1, S2, S3), strict=False)
+    errors = count_errors(scenarios, "half", ("tune",))
+    assert "tune: 3건 (필요 10건)" in errors and not any(e.startswith("t1") for e in errors)  # 조정용만 셈
+    assert "t1: 0건 (필요 30건)" in count_errors(scenarios, "half", ("t1",))
+
+
+def test_changed_text_with_records_stops(tmp_path):
+    cs = list(cases(tmp_path).values())[:1]
+    out = tmp_path / "out"
+    run_all(cs, 1, out, FakeClaude(), None, systems=("B",))
+    run_all(cs, 1, out, FakeClaude(), None, systems=("B",))  # 같은 글이면 이어 돌림
+    with pytest.raises(SystemExit, match="글이 바뀌었습니다"):
+        run_all([{**cs[0], "text": cs[0]["text"] + " 고친 문장"}], 1, out, FakeClaude(), None, systems=("B",))
+
+
+@pytest.mark.parametrize("meta, extra, message", [
+    (None, [], "run.json 없음"),
+    ({"set": "t1", "fake": False, "thresholds": {}, "systems": ["B", "B-fixed", "C"]}, [], "--no-a로"),
+])
+def test_timing_base_checked(tmp_path, monkeypatch, meta, extra, message):
+    import sys
+
+    from agent.models import FakeKcElectra
+    from eval import run as R
+
+    base = tmp_path / "base"
+    base.mkdir()
+    if meta:
+        (base / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    monkeypatch.setattr(R, "fake_names", lambda: set())
+    monkeypatch.setattr(R, "load_claude", FakeClaude)
+    monkeypatch.setattr(R, "load_kcelectra", FakeKcElectra)
+    monkeypatch.setattr(R, "load_tfidf", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["eval.run", "--path", str(write(tmp_path, S1, S2, S3)), "--timing", "1",
+                                      "--base", str(base), *extra])
+    with pytest.raises(SystemExit, match=message):
+        R.main()

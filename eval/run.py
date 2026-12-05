@@ -8,6 +8,9 @@
 python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl의 t1)
 python -m eval.run --set tune --runs 1           # 조정용 20건, B만 (위험도 규칙 맞추기. 보고에 쓰지 않음. KcELECTRA 없이 돎)
 python -m eval.run --runs 3 --no-a               # KcELECTRA가 12/6 12:00까지 없을 때: A를 빼고 B, B-정해진 순서, C (기획서 7.2)
+python -m eval.run --set t2 --no-a               # 같은 때 T2: B·C만 ('로컬 모델만' 행 없음)
+python -m eval.run --timing 5 --base eval/out/2026-12-07-noa --no-a   # 같은 때 시간: B·B-정해진 순서만
+python -m eval.run --runs 3 --half               # 30건 대안 (T1 30, 개수를 절반으로 확인, 기획서 7.3)
 python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
 python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
@@ -180,8 +183,8 @@ def probs(cases: list[dict], model, path: Path) -> dict[str, float]:
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     marks_path = path.with_name(f"{path.stem}_text.json")
     marks = json.loads(marks_path.read_text(encoding="utf-8")) if marks_path.exists() else {}
-    for case in cases:
-        text = mask(case["text"], case["inputs"])["masked_text"]
+    for case in cases:  # model_text: T2 잡알리오는 학습 글처럼 기관 이름을 지운 글 (B·C는 이름이 든 글)
+        text = mask(case.get("model_text", case["text"]), case["inputs"])["masked_text"]
         mark = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
         if case["id"] not in saved or marks.get(case["id"]) != mark:
             saved[case["id"]], marks[case["id"]] = float(model.prob(text)), mark
@@ -220,6 +223,24 @@ def log_error(out_dir: Path, run: int, case_id: str, error: Exception) -> None:
     print(f"회차 {run} {case_id}: 실패 ({error}) → errors.jsonl")
 
 
+def text_mark(case: dict) -> str:
+    return hashlib.sha256(mask(case["text"], case["inputs"])["masked_text"].encode("utf-8")).hexdigest()[:16]
+
+
+def check_texts(cases: list[dict], out_dir: Path, records_path: Path) -> None:
+    """기록이 있는 사례의 글이 바뀌었으면 멈춤 (옛 글의 기록과 새 글의 기록·확률이 한 폴더에 섞이지 않게).
+    처음 돌릴 때 글의 지문을 case_text.json에 적음."""
+    path = out_dir / "case_text.json"
+    marks = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    done = {json.loads(line)["case"] for line in records_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()} if records_path.exists() else set()
+    now = {c["id"]: text_mark(c) for c in cases}
+    changed = sorted(i for i in done & now.keys() if i in marks and marks[i] != now[i])
+    if changed:
+        raise SystemExit(f"기록이 있는 사례의 글이 바뀌었습니다: {changed[:5]}. --out으로 새 폴더에 돌리세요")
+    path.write_text(json.dumps({**marks, **now}, indent=1), encoding="utf-8")
+
+
 def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfidf=None,
             systems=ALL_SYSTEMS) -> Path:
     """kcelectra가 None이면 (조정용, --no-a) 확률을 재지 않음. A는 확률이 있어야 돌므로 systems에 A가 없어야 함."""
@@ -227,6 +248,7 @@ def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfid
         raise ValueError("A에는 KcELECTRA가 필요합니다 (없으면 --no-a)")
     out_dir.mkdir(parents=True, exist_ok=True)
     records_path = out_dir / "records.jsonl"
+    check_texts(cases, out_dir, records_path)
     prob = local_probs(cases, out_dir, kcelectra, tfidf) if kcelectra is not None else {}
     threshold = kcelectra.threshold if kcelectra is not None else None
     skip = done_keys(records_path, systems[-1])
@@ -257,16 +279,26 @@ def t2_gold(path: Path | None = None) -> dict[str, dict]:
 
 
 def t2_cases(path: Path | None = None) -> list[dict]:
-    """data/split/t2.csv의 글 ID → 원래 글을 다시 읽어 정리 (가리기는 그래프와 C가 함)."""
+    """data/split/t2.csv의 글 ID → 원래 글을 다시 읽어 정리 (가리기는 그래프와 C가 함).
+
+    잡알리오 공고는 B·C에 기관 이름이 든 글(실제 공고처럼, 없으면 '회사 정보 숨김'이 붙음)을 주고,
+    로컬 모델에는 학습 글과 같이 이름을 지운 글(model_text)을 줌."""
     from train.split import clean, load_jobalio, load_laworder
 
     ids = list(t2_gold(path))
-    raw = {r["id"]: r["raw"] for r in load_laworder() + load_jobalio()}
-    missing = [i for i in ids if i not in raw]
+    rows = {r["id"]: r for r in load_laworder() + load_jobalio()}
+    missing = [i for i in ids if i not in rows]
     if missing:
         raise SystemExit(f"원래 글이 없는 T2 글 {len(missing)}건 (data/laworder, data/jobalio 확인): {missing[:3]}")
-    return [{"id": i, "text": clean(raw[i]), "inputs": {}, "situations": [{"name": "연락만 받음"}],
-             "answers": {}, "fixed_results": {}} for i in ids]
+    out = []
+    for i in ids:
+        r = rows[i]
+        case = {"id": i, "text": clean(r.get("named") or r["raw"]), "inputs": {},
+                "situations": [{"name": "연락만 받음"}], "answers": {}, "fixed_results": {}}
+        if r.get("named"):
+            case["model_text"] = clean(r["raw"])
+        out.append(case)
+    return out
 
 
 def run_public(cases: list[dict], gold: dict[str, dict], out_dir: Path, claude, kcelectra=None, tfidf=None,
@@ -322,21 +354,27 @@ TIMING_SYSTEMS = ("A", "B", "B-fixed")
 
 
 def over_limit(rows: list[dict], limit: float = LIVE_CONFIG["time_limit"]) -> dict[str, int]:
-    """구성마다 40초를 넘은 건수 (A 먼저. 기획서 6.2: A의 건수를 결정과 함께 적음)."""
-    return {s: sum(r["elapsed_s"] > limit for r in rows if r["system"] == s) for s in TIMING_SYSTEMS}
+    """구성마다 40초를 넘은 건수 (A 먼저. 기획서 6.2: A의 건수를 결정과 함께 적음). 잰 구성만."""
+    return {s: sum(r["elapsed_s"] > limit for r in rows if r["system"] == s) for s in TIMING_SYSTEMS
+            if any(r["system"] == s for r in rows)}
 
 
 def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
-    """실제 API (TOOL_MODE=live, 40초, Claude 대기 8초)로 A, B, B-정해진 순서를 처음부터. 답 기다린 시간은 뺌."""
+    """실제 API (TOOL_MODE=live, 40초, Claude 대기 8초)로 A, B, B-정해진 순서를 처음부터. 답 기다린 시간은 뺌.
+    kcelectra가 None이면 (--no-a) B와 B-정해진 순서만."""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "timing.jsonl"
     tools = Tools(mode="live", claude=claude)
     rows = []
+    plan = (("A", "A", "claude"), ("B", "B", "claude"), ("B-fixed", "B", "fixed"))
+    if kcelectra is None:
+        plan = plan[1:]
     for case in cases:
-        for system, mode, choose in (("A", "A", "claude"), ("B", "B", "claude"), ("B-fixed", "B", "fixed")):
+        for system, mode, choose in plan:
             graph = build(claude=claude, kcelectra=kcelectra if mode == "A" else None, tools=tools,
                           checkpointer=InMemorySaver())
-            cfg = run_config(f"timing-{case['id']}-{system}", live=True, threshold=kcelectra.threshold)
+            cfg = run_config(f"timing-{case['id']}-{system}", live=True,
+                             threshold=kcelectra.threshold if kcelectra is not None else None)
             start = {"raw_text": case["text"], "inputs": case["inputs"], "situations": case["situations"],
                      "mode": mode, "choose_mode": choose}
             t0 = time.monotonic()
@@ -372,11 +410,13 @@ def main() -> None:
     parser.add_argument("--timing", type=int, default=0, help="실제 API로 시간을 잴 사례 수 (명세 9.7)")
     parser.add_argument("--base", type=Path, help="--timing: A가 B와 갈라진 사례를 고를 T1 결과 폴더")
     parser.add_argument("--no-a", action="store_true",
-                        help="T1: KcELECTRA 없이 A를 빼고 B, B-정해진 순서, C (기획서 7.2의 12/6 12:00 마감선)")
+                        help="KcELECTRA 없이 (기획서 7.2의 12/6 12:00 마감선): T1은 B, B-정해진 순서, C, "
+                             "T2는 B·C만, --timing은 B·B-정해진 순서만")
+    parser.add_argument("--half", action="store_true", help="30건 대안: 개수를 절반으로 확인 (기획서 7.3)")
     args = parser.parse_args()
 
-    if args.no_a and (args.set != "t1" or args.timing):
-        raise SystemExit("--no-a는 T1에만 씁니다 (시간 재기는 A를 재므로 KcELECTRA가 있어야 함)")
+    if args.no_a and args.set not in ("t1", "t2"):
+        raise SystemExit("--no-a는 T1·T2와 --timing에만 씁니다")
     if args.timing and args.fake:  # 가짜 시간이 실제 T1 폴더의 timing.json에 적히지 않게
         raise SystemExit("--timing은 실제 API로 잽니다. --fake와 같이 쓰지 않습니다")
     local = args.set in ("t1", "t2") and not args.no_a  # 로컬 모델이 필요한 묶음 (조정용은 B만이라 필요 없음)
@@ -401,18 +441,22 @@ def main() -> None:
         if not any(not g["scam"] for g in gold.values()):  # 오경보율을 잴 수 없음 (기획서 6.2: 정상도 같은 수)
             raise SystemExit("T2에 정상 글이 없습니다 (잡알리오 공고를 받아 python -m train.split을 다시 돌린 뒤)")
         cases = t2_cases()[: args.limit or None]
-        out = args.out or OUT_DIR / out_name(day, "t2", args.fake)
+        out = args.out or OUT_DIR / out_name(day, "t2", args.fake, no_a=args.no_a)
         write_meta(out, {"set": "t2", "fake": args.fake, "thresholds": thresholds})
         print(run_public(cases, gold, out, claude, kcelectra, tfidf))
         return
-    scenarios = load(args.path, strict=args.limit == 0 and not args.fake and not args.timing)
+    # 개수 확인은 돌리는 묶음만 (조정용을 돌릴 때 T1이 덜 써져도 됨). --limit·--fake·--timing이면 하지 않음
+    scenarios = load(args.path, strict=args.limit == 0 and not args.fake and not args.timing,
+                     size="half" if args.half else "full", sets=(args.set,))
     cases = [s.case() for s in scenarios if s.set == args.set]
     if args.timing:
         if args.base is None:
             raise SystemExit("--timing에는 --base (T1 결과 폴더)가 필요합니다")
         base = read_meta(args.base)
-        if base and (base.get("set") != "t1" or base.get("fake")):
-            raise SystemExit(f"--base는 실제 모델로 돌린 T1 폴더여야 합니다 ({args.base}: {base})")
+        if not base or base.get("set") != "t1" or base.get("fake"):
+            raise SystemExit(f"--base는 실제 모델로 돌린 T1 폴더여야 합니다 ({args.base}: {base or 'run.json 없음'})")
+        if "A" not in base.get("systems", ["A"]) and not args.no_a:  # A 기록이 없어 갈라진 사례를 고를 수 없음
+            raise SystemExit(f"--base는 A 없이 돌린 폴더입니다 ({args.base}). 시간도 --no-a로 잽니다")
         print(run_timing(timing_cases(cases, args.base, args.timing), args.out or args.base, claude, kcelectra))
         return
     if args.limit:
