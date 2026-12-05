@@ -11,7 +11,7 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태:** 부록 D 1~6, 9, 10단계와 12단계의 코드(T3, 캡처, 월드잡플러스, 공식 안내 찾기)를 했고, 7단계의 코드(합성 글, 학습)를 만들었습니다. 2단계는 Law&Order 1,027건과 잡알리오 공고 988건을 나눴습니다 (2026-12-05, 공공데이터포털 키로 받음. 기관 이름은 글에서 지움). 남은 것: 2단계의 보도 목록 나누기(`data/reports.txt`), 7단계(수법 카드 30개, 정상 50건, RunPod 실행), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건), 11단계(시험 실행), 13단계(발표·시연 준비). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다 (화면만. `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤). 12/6 12:00까지 KcELECTRA가 없으면 T1은 `--no-a`로 돌립니다.
+**지금 상태:** 부록 D 1~6, 9, 10단계와 12단계의 코드(T3, 캡처, 월드잡플러스, 공식 안내 찾기)를 했고, 7단계의 코드(합성 글, 학습)를 만들었습니다. 2단계는 Law&Order 1,027건과 잡알리오 공고 988건을 나눴습니다 (2026-12-05에 공공데이터포털 키로 받음. 학습·로컬 모델용 글에서는 기관 이름과 결격사유 마디를 지우고, T2의 B·C에는 기관 이름이 있는 글을 줌). 남은 것: 2단계의 보도 목록 나누기(`data/reports.txt`), 7단계(수법 카드 30개, 정상 50건, RunPod 실행), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건), 11단계(시험 실행), 13단계(발표·시연 준비). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다 (화면만. `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤). 12/6 12:00까지 KcELECTRA가 없으면 T1·T2와 시간 재기를 `--no-a`로 돌립니다. 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
 
 ## 설치 (노트북)
 
@@ -53,19 +53,24 @@ streamlit run app.py
 
 ```bash
 python -m eval.scenarios                        # 시나리오 파일 확인 (통과해야 시험 시작)
+python -m eval.scenarios --half                 # 30건 대안일 때 (T1 30, 조정용 10)
 python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
 python -m eval.run --set tune --runs 1          # 조정용 20건, B만 (위험도 규칙 맞추기, eval/out/{날짜}-tune. KcELECTRA 없이 돎)
 python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl (.env의 FAKE_MODELS를 비운 뒤)
 python -m eval.run --runs 3 --no-a              # KcELECTRA가 12/6 12:00까지 없을 때: A를 빼고 (eval/out/{날짜}-noa, 최종은 B)
+python -m eval.run --runs 3 --half             # 30건 대안 (팀이 쓰는 데이터가 늦을 때, 기획서 7.3)
 python -m eval.metrics eval/out/2026-12-07      # 비교표 (실패한 사례는 errors.jsonl, 경고는 metrics.json의 warnings)
 python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항)
 python -m eval.grading eval/out/2026-12-07 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2
+python -m eval.metrics eval/out/2026-12-07-noa  # --no-a로 돌렸으면 -noa 폴더 (eval.grading도 같은 폴더)
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
+python -m eval.run --set t2 --no-a              # KcELECTRA가 없을 때 T2: B·C만 (eval/out/{날짜}-t2-noa)
 python -m eval.metrics eval/out/2026-12-07-t2 --public   # T2·T3 폴더는 --public이 없어도 같음
 python -m eval.t3 --download                    # SCAMBENCH 전체, T3는 Employment만 (.env의 HF_TOKEN, 이용 조건 동의 뒤)
 python -m eval.run --set t3                     # T3: 사기·정상 각 200건 (--source emscad, --rewrite: 단서를 지운 글이 있는 사기만)
 python -m eval.metrics eval/out/2026-12-07-t3-scambench --public
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (구성마다 40초 넘은 건수, A 먼저)
+python -m eval.run --timing 5 --base eval/out/2026-12-07-noa --no-a   # A 없이 돌린 T1이면: B·B-정해진 순서만
 python -m eval.capture                          # 캡처 5장 (data/eval/captures/c01.png + c01.txt)의 글이 맞게 나오는지 (FAKE_MODELS에 claude가 없어야 함)
 python -m agent.rag --fetch                     # 공식 안내 35개 (rules/guides.csv)의 본문을 data/rag/에 받음
 python -m eval.rag                              # 질문 20개 (data/eval/rag_questions.jsonl) 중 맞는 문서가 3위 안인 수 (--kind: 유형도 씀)
@@ -81,7 +86,7 @@ RunPod 이미지에 torch가 이미 있으면 `pip install -r requirements.txt`�
 python -m train.split                                   # 노트북: 나누고 가린 글을 data/processed/에 (RunPod에 올림)
 python -m train.kcelectra --prepare                     # 노트북: 팀이 쓴 정상 50건·시나리오를 가려 data/upload/에 (RunPod에 올림)
 python -m train.synth --model gemma4:31b --first 100    # RunPod: 합성 글 100건 → check.csv를 노트북에서 '틀림(o)' 칸에 모두 표시해 (틀리면 o, 맞으면 x) 다시 올림
-python -m train.synth --model gemma4:31b                # RunPod: 600건까지 (빈칸이 있거나 본 100건이 없거나 5% 넘게 틀렸으면 멈춤 → 고친 뒤 --restart --first 100)
+python -m train.synth --model gemma4:31b                # RunPod: 600건까지 (빈칸이 있으면 멈춤 → 채워 다시 올림. 5% 넘게 틀렸을 때만 카드나 문장을 고친 뒤 --restart --first 100)
 python -m train.kcelectra                               # RunPod: 1차 학습 (최종은 --final, --prepare에 시나리오가 있어야 함)
 ```
 
@@ -100,10 +105,10 @@ agent/            서비스 코드 (노트북에서 돎)
   graph.py        노드 연결: 갈림길, 반복, 한도
   nodes.py        노드
   score.py        위험도 규칙
-  models.py       Claude (분석·고르기·웹 검색), KcELECTRA, 가짜 모델
+  models.py       Claude (분석·고르기·웹 검색·캡처 옮기기), KcELECTRA, TF-IDF, 가짜 모델
   prompts.py      Claude 분석 문장, C의 문장
   tools.py        회사·링크·해외 확인, 고정 결과 모드
-  privacy.py      가리기(mask), Claude에 보낼 입력(analysis_input, outbound, search_query, baseline_prompt)
+  privacy.py      가리기(mask), Claude에 보낼 입력(analysis_input, outbound, search_query, summary_input, baseline_prompt)
   rules.py        rules/ 표 읽기
   rag.py          공식 안내 찾기 (선택, 노트북 안에서만)
   baseline.py     C: Claude만
@@ -124,7 +129,7 @@ models/           학습한 KcELECTRA와 기준값 (git에 올리지 않음)
 - 노트북에서는 학습하지 않습니다. 학습은 RunPod(리눅스)에서만 합니다.
 - 데이터 파일과 원래 글은 git에 올리지 않습니다. `data/split/`에는 글 ID만 둡니다.
 - RunPod에는 가린 학습 데이터만 올리고, 학습이 끝나면 지웁니다.
-- Claude에는 `agent/privacy.py`가 만든 입력(가린 글, 요약, 검색어, C의 질문)만 보냅니다. 사업자번호 원래 값과 KcELECTRA 확률은 보내지 않습니다.
+- Claude에는 `agent/privacy.py`가 만든 입력(가린 글, 요약, 검색어, C의 질문)만 보냅니다. 사업자번호 원래 값과 KcELECTRA 확률은 보내지 않습니다. 예외는 캡처 옮기기로, 따로 동의를 받은 뒤 원래 이미지를 보냅니다.
 - 사용자 글은 저장하지 않습니다. 시연에는 지어낸 글만 씁니다.
 - `.env`는 git에 올리지 않습니다.
 - 화면에 "법률 자문이 아닙니다"를 적고 대한법률구조공단 132를 안내합니다.
