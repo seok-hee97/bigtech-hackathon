@@ -182,15 +182,44 @@ def test_synth_generate_uses_ollama_and_strips_fences():
                     pass
 
                 def json(self):
-                    return {"message": {"content": "```\n안녕하세요\n선입금 안내드립니다\n```"}}
+                    return {"message": {"content": "```\n안녕하세요\n" + "선입금 안내드립니다 " * 5 + "\n```"}}
 
             return R()
 
     http = FakeHttp()
     c = {x["id"]: x for x in cards()}
     job = {"id": "synth:0007", "label": 1, "type": "선입금", "card": "c0", "form": "문자"}
-    assert synth.generate(job, c, "gemma", http=http) == "안녕하세요 선입금 안내드립니다"
+    assert synth.generate(job, c, "gemma", http=http) == "안녕하세요 " + " ".join(["선입금 안내드립니다"] * 5)
     assert http.sent["model"] == "gemma" and http.sent["options"]["seed"] == synth.SEED + 7
+
+
+def test_synth_generate_retries_empty_output_with_new_seed():
+    # 첫 100건에서 Gemma가 빈 글을 낸 적이 있음: 시드를 바꿔 다시, 세 번 다 비면 ""
+    class FakeHttp:
+        def __init__(self, outputs):
+            self.outputs, self.seeds = list(outputs), []
+
+        def post(self, url, json, timeout):
+            self.seeds.append(json["options"]["seed"])
+            content = self.outputs.pop(0)
+
+            class R:
+                def raise_for_status(self):
+                    pass
+
+                def json(self):
+                    return {"message": {"content": content}}
+
+            return R()
+
+    c = {x["id"]: x for x in cards()}
+    job = {"id": "synth:0082", "label": 1, "type": "선입금", "card": "c0", "form": "문자"}
+    long_text = "안녕하세요 " * 20
+    http = FakeHttp(["", long_text])
+    assert synth.generate(job, c, "gemma", http=http) == long_text.strip()
+    assert http.seeds == [synth.SEED + 82, synth.SEED + 82 + 10000]
+    http = FakeHttp(["", "짧음", " "])
+    assert synth.generate(job, c, "gemma", http=http) == "" and len(http.seeds) == synth.TRIES
 
 
 def test_synth_style_is_same_for_both_labels():

@@ -112,15 +112,26 @@ def clean_output(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+MIN_CHARS = 50  # 이보다 짧으면 다시 만듦 (첫 100건에서 빈 글이 1건 나옴, 2026-12-06)
+TRIES = 3
+
+
 def generate(job: dict, cards: dict, model: str, http=requests) -> str:
+    """글 한 편. 빈 글·너무 짧은 글이면 시드를 바꿔 다시 만들고, 세 번 다 짧으면 ""를 돌려줌 (main이 건너뜀).
+    첫 시도의 시드는 그대로라 이미 만든 글과 같은 조건입니다."""
     prompt = scam_prompt(cards[job["card"]], job["form"]) if job["label"] == 1 else normal_prompt(job["card"], job["form"])
-    r = http.post(OLLAMA, json={
-        "model": model, "stream": False,
-        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
-        "options": {"temperature": 0.9, "seed": SEED + int(job["id"].split(":")[1])},
-    }, timeout=300)
-    r.raise_for_status()
-    return clean_output(r.json()["message"]["content"])
+    text = ""
+    for k in range(TRIES):
+        r = http.post(OLLAMA, json={
+            "model": model, "stream": False,
+            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
+            "options": {"temperature": 0.9, "seed": SEED + int(job["id"].split(":")[1]) + 10000 * k},
+        }, timeout=300)
+        r.raise_for_status()
+        text = clean_output(r.json()["message"]["content"])
+        if len(text) >= MIN_CHARS:
+            return text
+    return ""
 
 
 def load_cards(path: Path = DATA / "cards.jsonl", reports: Path = DATA / "split" / "reports.csv") -> dict[str, dict]:
@@ -189,7 +200,11 @@ def main() -> None:
         for job in jobs:
             if job["id"] in done:
                 continue
-            text = mask(generate(job, cards, args.model))["masked_text"]
+            text = generate(job, cards, args.model)
+            if not text:  # 세 번 다 빈 글: 적지 않고 넘어감 (다시 돌리면 이 id부터 다시 만듦)
+                print(job["id"], "빈 글이라 건너뜀")
+                continue
+            text = mask(text)["masked_text"]
             f.write(json.dumps({**job, "text": text}, ensure_ascii=False) + "\n")
             f.flush()
             print(job["id"], job["type"], len(text))
