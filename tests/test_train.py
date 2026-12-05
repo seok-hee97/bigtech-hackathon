@@ -58,6 +58,9 @@ def test_gather_needs_both_labels_and_final_drops_t1_institution(tmp_path):
     write_jsonl(tmp_path / "processed" / "train.jsonl", [scam, posting])
     write_jsonl(tmp_path / "synthetic" / "synth.jsonl",
                 [{"id": "synth:0001", "label": 0, "text": "편의점 주말 알바 구합니다 시급 만 원 매장으로 연락 주세요"}])
+    with pytest.raises(SystemExit, match="check.csv"):  # 사람이 본 표 없이 합성 글을 쓰지 않음
+        kcelectra.gather(final=False, data=tmp_path)
+    (tmp_path / "synthetic" / "check.csv").write_text("id,틀림(o)\nsynth:0001,\n", encoding="utf-8-sig")
     sets, removed = kcelectra.gather(final=False, data=tmp_path)
     assert len(sets["train"]) == 3 and removed["synthetic"] == 1
 
@@ -87,6 +90,52 @@ def test_prepare_masks_team_texts_before_upload(tmp_path):
         assert raw not in uploaded, raw
     assert "[전화1]" in uploaded
     assert kcelectra.read_jsonl(tmp_path / "upload" / "normal50.jsonl")[0]["text"].startswith("주말 카페 알바")
+
+
+def test_prepare_stops_when_normal50_is_like_t1(tmp_path):
+    text = "○○카페 주말 아르바이트 모집합니다. 시급 10,320원, 문의는 매장으로 와 주세요."
+    write_jsonl(tmp_path / "eval" / "normal50.jsonl", [{"id": "n07", "text": text}])
+    write_jsonl(tmp_path / "eval" / "scenarios.jsonl", [{
+        "id": "t1_n03", "set": "t1", "text": text.replace("10,320", "10,500"),
+        "inputs": {"links": [], "company": "", "biz_no": "", "country": ""}, "gold": {"scam": False}}])
+    with pytest.raises(SystemExit, match="n07"):
+        kcelectra.prepare(tmp_path)
+    assert not (tmp_path / "upload" / "normal50.jsonl").exists()
+
+
+def test_report_counts_by_source_and_normal_prob_spread():
+    sets = {"train": [{"source": "laworder", "label": 1}, {"source": "synthetic", "label": 0},
+                      {"source": "synthetic", "label": 1}, {"source": "laworder", "label": 1}], "tune": []}
+    assert kcelectra.by_source(sets) == {"train": {"laworder:1": 2, "synthetic:0": 1, "synthetic:1": 1}, "tune": {}}
+    got = kcelectra.dist([i / 100 for i in range(100)])
+    assert got == {"n": 100, "median": 0.495, "p95": 0.95, "max": 0.99} and kcelectra.dist([]) is None
+
+
+def run_synth(tmp_path, monkeypatch, *argv):
+    import sys
+
+    monkeypatch.setattr(synth, "OUT_DIR", tmp_path / "synthetic")
+    monkeypatch.setattr(synth, "load_cards", lambda: {c["id"]: c for c in cards()})
+    monkeypatch.setattr(synth, "generate", lambda job, cs, model: f"{job['type']} 글 {job['id']}")
+    monkeypatch.setattr(sys, "argv", ["train.synth", "--model", "m", *argv])
+    synth.main()
+
+
+def test_synth_needs_human_check_before_600_and_keeps_marks(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="--first 100"):  # 사람이 보기 전에는 600건을 만들지 않음
+        run_synth(tmp_path, monkeypatch)
+    run_synth(tmp_path, monkeypatch, "--first", "100")
+    check = tmp_path / "synthetic" / "check.csv"
+    marked = check.read_text(encoding="utf-8-sig").replace(",,\n", ",o,이상함\n", 3)
+    check.write_text(marked, encoding="utf-8-sig")
+    with pytest.raises(SystemExit, match="덮어쓰지 않음"):  # 표시한 표를 지움
+        run_synth(tmp_path, monkeypatch, "--first", "100")
+    assert check.read_text(encoding="utf-8-sig") == marked
+    run_synth(tmp_path, monkeypatch)  # 100건 중 3건 틀림 (5% 이하) → 600건
+    lines = (tmp_path / "synthetic" / "synth.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 600 and synth.check_marks(check)[1] == 100
+    run_synth(tmp_path, monkeypatch, "--restart", "--first", "100")  # 처음부터 다시 보기
+    assert synth.check_marks(check) == (set(), 100)
 
 
 def cards():

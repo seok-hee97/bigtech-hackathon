@@ -3,7 +3,8 @@
 정상 쪽 학습·T2 글. 받은 응답은 data/jobalio/raw/에 그대로 두고, 글로 바꾼 것은
 data/jobalio/postings.jsonl({"id", "inst", "text"})에 적습니다. 그다음 python -m train.split.
 
-공고 항목의 이름은 공공데이터포털 화면에 없어 키로 한 번 불러 보고 정합니다 (명세 12장 '확인 필요').
+글은 제목, 모집 조건 한 줄, 지원 자격, 우대, 전형 방법을 이어 붙입니다 (항목 이름은 2026-12-05에 --peek로 확인, 명세 4.4).
+결격사유는 공고마다 거의 같은 법정 문구라 빼고, 기관 이름은 글에 따로 넣지 않습니다 ('공공기관 이름 = 정상'으로 배우지 않게).
   python -m train.jobalio --peek            # 1쪽만 받아 항목 이름과 값 보기
   python -m train.jobalio --pages 10        # 100건씩 10쪽 (하루 1,000번 한도)
   python -m train.jobalio --build           # raw/에서 postings.jsonl만 다시 만들기
@@ -28,11 +29,16 @@ LIST_URL = "https://apis.data.go.kr/1051000/recruitment/list"  # 목록조회 (�
 ROWS = 100
 TIMEOUT = 20
 
-# 항목 이름을 확인하면 여기에 적습니다. 비어 있으면 한글이 든 글 값을 모두 이어 붙입니다 (명세 12장의 대응).
 ID_FIELDS = ("recrutPblntSn", "sn")
 INST_FIELDS = ("instNm",)
-TEXT_FIELDS: tuple[str, ...] = ()
-SKIP_FIELD = re.compile(r"(?:Cd|Ymd|Yn|Url|Sn|Lst|Dt|Cnt)$")
+TITLE = "recrutPbancTtl"
+CONDITIONS = (("recrutSeNm", "구분"), ("hireTypeNmLst", "고용 형태"), ("workRgnNmLst", "근무 지역"),
+              ("ncsCdNmLst", "채용 분야"), ("acbgCondNmLst", "학력"))
+BODY = (("aplyQlfcCn", "지원 자격"), ("prefCn", "우대"), ("scrnprcdrMthdExpln", "전형 방법"))
+PREF_ALT = "prefCondCn"  # 우대 칸이 비었거나 '없음'이면 우대 조건 칸
+NOTHING = re.compile(r"^[\s\-]*$|^.{0,12}(?:없음|없습니다)\.?$")  # '없음', '해당사항 없음', '특별한 우대조건 없음'
+MAX_CHARS = 1200  # Law&Order의 가장 긴 글(1,230자)쯤. 칸 경계에서 자름 (길이로 나뉘지 않게)
+MIN_CHARS = 30
 
 
 def items(payload: dict) -> list[dict]:
@@ -51,18 +57,36 @@ def first(item: dict, fields) -> str:
     return next((str(item[f]).strip() for f in fields if item.get(f) not in (None, "")), "")
 
 
+def _clean(value) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
 def posting_text(item: dict) -> str:
-    if TEXT_FIELDS:
-        parts = [str(item[f]) for f in TEXT_FIELDS if item.get(f)]
-    else:
-        parts = [v for k, v in item.items()
-                 if isinstance(v, str) and not SKIP_FIELD.search(k) and re.search(r"[가-힣]", v)]
-    return re.sub(r"\s+", " ", " ".join(parts)).strip()
+    """제목과 모집 조건 한 줄, 그다음 지원 자격·우대·전형 방법. MAX_CHARS를 넘으면 그 칸 앞에서 멈춤
+    (본문 칸이 하나도 들어가지 않았으면 그 칸을 띄어쓰기에서 자름)."""
+    conditions = [f"{label}: {_clean(item.get(k)).replace(',', ', ')}" for k, label in CONDITIONS if _clean(item.get(k))]
+    head = " ".join(filter(None, [_clean(item.get(TITLE)), " / ".join(conditions)]))
+    body = []
+    for key, label in BODY:
+        value = _clean(item.get(key))
+        if key == "prefCn" and NOTHING.match(value):
+            value = _clean(item.get(PREF_ALT))
+        if not NOTHING.match(value):
+            body.append(f"{label}: {value}")
+    text = head[:MAX_CHARS]
+    for part in body:
+        joined = f"{text} {part}".strip()
+        if len(joined) > MAX_CHARS:
+            if text == head:
+                text = joined[:MAX_CHARS].rsplit(" ", 1)[0]
+            break
+        text = joined
+    return text
 
 
 def posting(item: dict) -> dict | None:
     pid, text = first(item, ID_FIELDS), posting_text(item)
-    if not pid or not text:
+    if not pid or len(text) < MIN_CHARS:
         return None
     return {"id": pid, "inst": first(item, INST_FIELDS), "text": text}
 

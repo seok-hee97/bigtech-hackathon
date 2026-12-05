@@ -9,7 +9,8 @@ Claude가 만든 글은 학습에 쓰지 않습니다 (6.1). 합성 글은 KcELE
         data/synthetic/check.csv     사람이 볼 표 (--first)
 
 python -m train.synth --model gemma4:31b --first 100   # 먼저 100건 → 사람이 check.csv의 '틀림(o)'에 표시
-python -m train.synth --model gemma4:31b               # 600건 (사기 300 / 정상 300). 5% 넘게 틀렸으면 멈춤
+python -m train.synth --model gemma4:31b               # 600건 (사기 300 / 정상 300). 사람이 100건을 본 check.csv가
+                                                        # 있어야 하고, 5% 넘게 틀렸으면 멈춤
 python -m train.synth --model gemma4:31b --restart --first 100   # 카드·문장을 고친 뒤: 만든 글을 지우고 다시
 '틀림'으로 표시한 글은 학습에서 뺍니다 (train/kcelectra.py). 카드가 바뀌면 만든 글의 계획과 달라지므로 --restart로 다시 만듭니다.
 모델 이름은 RunPod에서 `ollama list`로 확인합니다.
@@ -53,6 +54,7 @@ PLAIN = (
     "학원·과외 강사 모집",
 )
 
+FIRST = 100  # 600건 전에 사람이 보는 건수 (부록 B.3)
 MAX_WRONG = 0.05  # 사람이 본 글 중 틀린 비율이 이보다 크면 방법을 고침 (B.3의 5)
 # 말투는 사기·정상에 같게: 한쪽에만 맞춤법 틀림·이모티콘을 허용하면 모델이 그것만 보고 나눌 수 있음 (5장 전처리 1·5)
 STYLE = ("공고문처럼 딱딱하게 쓰지 말고 사람이 직접 보내는 말투로 씁니다. "
@@ -156,12 +158,18 @@ def main() -> None:
     jobs = plan(list(cards.values()), args.first or None)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / "synth.jsonl"
+    check_path = OUT_DIR / "check.csv"
     if args.restart:
         path.unlink(missing_ok=True)
-        (OUT_DIR / "check.csv").unlink(missing_ok=True)
-    wrong, seen = check_marks()
-    if not args.first and seen and len(wrong) > MAX_WRONG * seen:
-        raise SystemExit(f"사람이 본 {seen}건 중 {len(wrong)}건이 틀림 (5% 넘음): 카드나 문장을 고치고 --restart로 다시 만드세요")
+        check_path.unlink(missing_ok=True)
+    if args.first and check_path.exists():
+        raise SystemExit("check.csv가 이미 있습니다 (표시한 것을 지키려고 덮어쓰지 않음). 처음부터 다시 보려면 --restart --first 100")
+    wrong, seen = check_marks(check_path)
+    if not args.first:
+        if seen < FIRST:  # 사람이 먼저 보지 않고 600건을 만들지 않음 (부록 B.3의 5)
+            raise SystemExit(f"사람이 본 check.csv가 {seen}건입니다. 600건 전에 --first {FIRST}로 만든 글을 사람이 봐야 합니다")
+        if len(wrong) > MAX_WRONG * seen:
+            raise SystemExit(f"사람이 본 {seen}건 중 {len(wrong)}건이 틀림 (5% 넘음): 카드나 문장을 고치고 --restart로 다시 만드세요")
     made = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] \
         if path.exists() else []
     if changed := plan_changed(made, plan(list(cards.values()))):
@@ -177,7 +185,7 @@ def main() -> None:
             print(job["id"], job["type"], len(text))
     if args.first:
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        with open(OUT_DIR / "check.csv", "w", encoding="utf-8-sig", newline="") as f:
+        with open(check_path, "w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f)
             w.writerow(["id", "label", "type", "card", "form", "text", "틀림(o)", "이유"])
             for r in rows[: args.first]:

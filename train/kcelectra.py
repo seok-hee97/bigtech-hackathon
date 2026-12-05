@@ -11,7 +11,7 @@
   models/kcelectra/       모델과 토크나이저
   models/tfidf.joblib     비교 기준
   models/threshold.json   {"kcelectra": 기준값, "tfidf": 기준값}
-  models/report.json      설정, 건수, 시험 쪽·T2의 재현율과 오경보율
+  models/report.json      설정, 건수(쪽마다 '출처:라벨'), 시험 쪽·T2의 재현율과 오경보율, 정상 글의 확률 분포
 
 python -m train.kcelectra --prepare  # 노트북: 팀이 쓴 글을 가려 data/upload/에 (RunPod에 올림)
 python -m train.kcelectra            # 1차 (시나리오 전)
@@ -23,10 +23,13 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import statistics
 import random
 import re
 import time
 from pathlib import Path
+
+from collections import Counter
 
 from rapidfuzz import fuzz, process
 
@@ -84,9 +87,15 @@ def prepare(data: Path = DATA) -> dict:
     기준값은 서비스처럼 가린 글로 정해야 하고(전화번호·메신저 ID가 그대로면 모양이 다름, 5장 전처리 4),
     RunPod에는 가린 글만 올립니다 (부록 D.1). 원래 글(data/eval/)은 노트북에만 둡니다.
     """
+    normal = [{"id": r["id"], "text": mask(r["text"])["masked_text"]} for r in read_jsonl(data / "eval" / "normal50.jsonl")]
+    t1 = [{"id": s["id"], "text": mask(s["text"], s.get("inputs"))["masked_text"]}
+          for s in read_jsonl(data / "eval" / "scenarios.jsonl") if s.get("set") == "t1"]
+    kept, near = remove_similar(normal, [r["text"] for r in t1])
+    if near:  # 기준값을 정하는 글이 시험 글과 겹치면 기준값이 시험에 맞춰짐 (6.1). 올릴 파일을 쓰기 전에 멈춤
+        same = sorted({r["id"] for r in normal} - {r["id"] for r in kept})
+        raise SystemExit(f"팀이 쓴 정상 50건 중 {near}건이 T1 시나리오 글과 85% 이상 비슷합니다: {same[:10]}. 고쳐 쓴 뒤 다시")
     out = data / "upload"
     out.mkdir(parents=True, exist_ok=True)
-    normal = [{"id": r["id"], "text": mask(r["text"])["masked_text"]} for r in read_jsonl(data / "eval" / "normal50.jsonl")]
     (out / "normal50.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in normal),
                                         encoding="utf-8")
     texts, insts = scenario_refs(data / "eval" / "scenarios.jsonl")
@@ -99,6 +108,8 @@ def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
     """쪽마다 글 목록과 뺀 건수."""
     sets = {side: read_jsonl(data / "processed" / f"{side}.jsonl") for side in ("train", "tune", "test")}
     synth = read_jsonl(data / "synthetic" / "synth.jsonl")
+    if synth and not (data / "synthetic" / "check.csv").exists():  # 없으면 '틀림' 표시가 조용히 사라짐
+        raise SystemExit("합성 글은 있는데 사람이 확인한 data/synthetic/check.csv가 없습니다 (README '학습'의 올릴 파일)")
     wrong, _ = check_marks(data / "synthetic" / "check.csv")  # 사람이 '틀림'으로 표시한 합성 글은 뺌 (B.3의 5)
     kept = [r for r in synth if r["id"] not in wrong]
     sets["train"] = sets["train"] + [{**r, "source": "synthetic"} for r in kept]
@@ -143,6 +154,21 @@ def threshold_for(normal_sets: list[list[float]], rate: float = FP_RATE) -> floa
         t = ranked[allowed] + 1e-9 if allowed < len(ranked) else 0.0
         out = max(out, min(t, 1.0))
     return out
+
+
+def dist(probs: list[float]) -> dict | None:
+    """정상 글의 확률 분포. 기준값이 너무 높게 정해졌는지 볼 때 (예: 사람 말투 정상을 사기 쪽으로 봄)."""
+    if not probs:
+        return None
+    ranked = sorted(probs)
+    return {"n": len(ranked), "median": round(statistics.median(ranked), 4),
+            "p95": round(ranked[min(len(ranked) - 1, int(0.95 * len(ranked)))], 4), "max": round(ranked[-1], 4)}
+
+
+def by_source(sets: dict[str, list[dict]]) -> dict[str, dict[str, int]]:
+    """쪽마다 '출처:라벨' 건수 (사람 말투 글이 한쪽 라벨에 몰렸는지 보려고)."""
+    return {side: dict(sorted(Counter(f"{r.get('source', '?')}:{r['label']}" for r in rows).items()))
+            for side, rows in sets.items()}
 
 
 def scores(probs: list[float], labels: list[int], threshold: float) -> dict:
@@ -270,24 +296,31 @@ def main() -> None:
         print("주의: 팀이 쓴 정상 50건이 없어 조정 쪽 정상만으로 기준값을 정합니다 (1차만 허용)")
         if args.final:
             raise SystemExit("--final에는 data/upload/normal50.jsonl이 필요합니다 (노트북에서 --prepare)")
+    if not removed["synthetic"]:
+        print("주의: 합성 글 없이 학습합니다 (정상 쪽이 공문 말투뿐이라 모델이 약할 수 있음. 6.1)")
     args.out.mkdir(parents=True, exist_ok=True)
     t2 = t2_ids()
     report = {"base": args.base, "config": CONFIG, "final": args.final, "removed": removed,
-              "counts": {k: len(v) for k, v in sets.items()}, "models": {}}
+              "counts": {k: len(v) for k, v in sets.items()}, "by_source": by_source(sets), "models": {}}
+    print(json.dumps({"removed": removed, "by_source": report["by_source"]}, ensure_ascii=False))
 
     t0 = time.time()
     tfidf = fit_tfidf(sets["train"])
     p = {side: tfidf_probs(tfidf, sets[side]) for side in ("test",)}
-    th_tfidf = threshold_for([tfidf_probs(tfidf, tune_normal), tfidf_probs(tfidf, sets["normal50"])])
+    normal_p = [tfidf_probs(tfidf, tune_normal), tfidf_probs(tfidf, sets["normal50"])]
+    th_tfidf = threshold_for(normal_p)
     report["models"]["tfidf"] = {"threshold": th_tfidf, **evaluate(p, sets, th_tfidf, t2),
+                                 "normal_probs": {"tune": dist(normal_p[0]), "normal50": dist(normal_p[1])},
                                  "seconds": round(time.time() - t0, 1)}
     joblib.dump(tfidf, args.out / "tfidf.joblib")
 
     t0 = time.time()
     model, tok = fit_kcelectra(sets["train"], args.base)
     p = {"test": kcelectra_probs(model, tok, sets["test"])}
-    th_kc = threshold_for([kcelectra_probs(model, tok, tune_normal), kcelectra_probs(model, tok, sets["normal50"])])
+    normal_p = [kcelectra_probs(model, tok, tune_normal), kcelectra_probs(model, tok, sets["normal50"])]
+    th_kc = threshold_for(normal_p)
     report["models"]["kcelectra"] = {"threshold": th_kc, **evaluate(p, sets, th_kc, t2),
+                                     "normal_probs": {"tune": dist(normal_p[0]), "normal50": dist(normal_p[1])},
                                      "seconds": round(time.time() - t0, 1)}
     model.save_pretrained(args.out / "kcelectra")
     tok.save_pretrained(args.out / "kcelectra")

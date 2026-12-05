@@ -90,12 +90,28 @@ def test_write_keeps_ids_only_in_split(tmp_path):
     assert len(processed) == len(rows) and all("010-1234" not in r["text"] for r in processed)
 
 
-def test_jobalio_posting_text_without_known_fields():
-    payload = {"resultCode": 200, "result": [
-        {"recrutPblntSn": 101, "instNm": "한국가상공단", "recrutPbancTtl": "2026년 하반기 신입 채용",
-         "hireTypeLst": "R1010", "pbancBgngYmd": "2026-11-01", "srcUrl": "https://example.go.kr"},
-        {"instNm": "번호 없는 공고"},
-    ]}
+def test_jobalio_posting_text_uses_chosen_fields():
+    """실제 응답 모양 (2026-12-05 --peek). 결격사유·기관 이름·코드·날짜·주소는 글에 넣지 않음."""
+    item = {"recrutPblntSn": 307865, "instNm": "한국가상공단", "recrutPbancTtl": "[○○센터] 2027년 시설관리원 채용",
+            "recrutSeNm": "신입+경력", "hireTypeNmLst": "비정규직", "workRgnNmLst": "전북", "hireTypeLst": "R1040",
+            "ncsCdNmLst": "경비.청소,환경.에너지.안전", "acbgCondNmLst": "학력무관",
+            "aplyQlfcCn": "□ 학력, 전공, 나이 제한 없음\r\n□ 공단 인사규정 결격사유에 해당되지 않는 자",
+            "prefCn": "해당사항 없음", "prefCondCn": "취업지원대상자, 장애인",
+            "scrnprcdrMthdExpln": "1. 서류전형\r\n2. 면접전형", "disqlfcRsn": "1. 피성년후견인 2. 파산선고를 받고",
+            "srcUrl": "https://example.go.kr/recruit", "pbancBgngYmd": "20261204", "nonatchRsn": "첨부 없음 사유"}
+    payload = {"resultCode": 200, "result": [item, {"instNm": "번호 없는 공고", "recrutPbancTtl": "제목만 있는 아주 짧은 공고"},
+                                             {**item, "recrutPblntSn": 9, "aplyQlfcCn": "", "scrnprcdrMthdExpln": "",
+                                              "prefCondCn": "없음", "hireTypeNmLst": "", "ncsCdNmLst": "",
+                                              "workRgnNmLst": "", "recrutSeNm": "", "acbgCondNmLst": ""}]}
     found = [p for p in map(jobalio.posting, jobalio.items(payload)) if p]
-    assert found == [{"id": "101", "inst": "한국가상공단", "text": "한국가상공단 2026년 하반기 신입 채용"}]
+    assert found == [{"id": "307865", "inst": "한국가상공단", "text":
+                      "[○○센터] 2027년 시설관리원 채용 구분: 신입+경력 / 고용 형태: 비정규직 / 근무 지역: 전북 / "
+                      "채용 분야: 경비.청소, 환경.에너지.안전 / 학력: 학력무관 "
+                      "지원 자격: □ 학력, 전공, 나이 제한 없음 □ 공단 인사규정 결격사유에 해당되지 않는 자 "
+                      "우대: 취업지원대상자, 장애인 전형 방법: 1. 서류전형 2. 면접전형"}]  # 번호 없는 것, 30자 미만은 버림
+    long = {**item, "aplyQlfcCn": "가나다 " * 300, "scrnprcdrMthdExpln": "서류 면접"}
+    text = jobalio.posting_text(long)
+    assert len(text) <= jobalio.MAX_CHARS and "우대:" not in text and text.endswith("가나다")  # 첫 본문 칸은 잘라 넣음
+    mid = {**item, "prefCn": "우대 " * 500}
+    assert "전형 방법" not in jobalio.posting_text(mid) and "지원 자격" in jobalio.posting_text(mid)  # 넘는 칸 앞에서 멈춤
     assert jobalio.items({"result": {"list": payload["result"]}}) == payload["result"]
