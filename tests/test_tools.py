@@ -8,7 +8,7 @@ import requests
 
 from agent import tools as T
 from agent.models import EXAMPLES, ClaudeFailed, FakeClaude
-from agent.nodes import parse_answer, question_payload
+from agent.nodes import answer_problem, parse_answer, question_payload
 from agent.privacy import mask
 
 EX1, EX2 = EXAMPLES["tune_example_1"], EXAMPLES["tune_example_2"]
@@ -315,7 +315,11 @@ def test_question_payload():
 def test_parse_answer():
     q = question_payload("채용 사칭·정보 탈취")
     assert parse_answer(EX2["answers"]["q_fake"], q) == (EX2["answers"]["q_fake"], 0.0)
-    assert parse_answer(["이 회사에 지원한 적 없음", "모르겠음"], q) == (["모르겠음"], 0.0)
+    # 함께 오면 위험 답을 남김 (화면은 answer_problem으로 막음)
+    assert parse_answer(["이 회사에 지원한 적 없음", "모르겠음"], q) == (["이 회사에 지원한 적 없음"], 0.0)
+    assert parse_answer(["해당 없음", "모르겠음"], q) == (["해당 없음"], 0.0)
+    assert answer_problem(["이 회사에 지원한 적 없음", "모르겠음"], q) == "'모르겠음'는 다른 답과 함께 고를 수 없습니다"
+    assert answer_problem(["이 회사에 지원한 적 없음"], q) == ""
     assert parse_answer({"buttons": ["없는 버튼"], "waited": 4.5}, q) == ([], 4.5)
     assert parse_answer([], q) == ([], 0.0)
     single = question_payload("선입금")

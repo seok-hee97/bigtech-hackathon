@@ -7,6 +7,7 @@ docs/implementation_spec.md 1장·3장을 따릅니다. 모든 곳이 이 파일
 from __future__ import annotations
 
 import operator
+import re
 from enum import StrEnum
 from typing import Annotated, Literal, Optional, TypedDict
 
@@ -165,8 +166,8 @@ def check_text(text: str) -> str:
     value = (text or "").strip()
     if not value:
         raise ValueError("받은 글을 넣어 주세요")
-    if len(value) < MIN_TEXT:
-        raise ValueError(f"글이 너무 짧습니다 ({MIN_TEXT}자 이상)")
+    if len(re.sub(r"\s", "", value)) < MIN_TEXT:  # 띄어쓰기를 뺀 글자 수 (기획서 4.1 분기 1)
+        raise ValueError(f"글이 너무 짧습니다 (띄어쓰기를 빼고 {MIN_TEXT}자 이상)")
     if len(value) > MAX_TEXT:
         raise ValueError(f"글이 너무 깁니다 ({MAX_TEXT:,}자 이하)")
     return value

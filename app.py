@@ -15,9 +15,10 @@ import streamlit as st
 from langgraph.types import Command
 
 from agent import rules
-from agent.graph import build, choose_mode, run_config, system_mode
+from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, load_claude, load_kcelectra
-from agent.privacy import TOOL_LABELS, result_line
+from agent.nodes import answer_problem
+from agent.privacy import TOOL_LABELS, check_links, result_line, unmask
 from agent.score import TRAVEL_NOTE
 from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
 from agent.tools import Tools
@@ -76,6 +77,7 @@ def read_situations() -> list[dict]:
 def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     try:
         check_text(text)
+        check_links(inputs["links"])
         check_situations([SituationIn.model_validate(s) for s in situations])
     except ValueError as e:  # pydantic ValidationError도 ValueError
         ss.error = str(e).splitlines()[0] if "validation error" not in str(e) else "함께 고르는 것을 골라 주세요"
@@ -109,7 +111,8 @@ def advance(ss, value) -> None:
 def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
-    ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations})
+    ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations},
+                               timeout=LIVE_CONFIG["claude_timeout"])
     ss.phase = "baseline"
 
 
@@ -121,7 +124,9 @@ def input_view(ss) -> None:
         if col.button(f"예시 {key[-1]} 넣기", key=f"example_{key}"):
             st.session_state.text = ex["text"]
             st.session_state.company = ex["inputs"]["company"]
-    text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160, max_chars=4000)
+    text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160)
+    st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가립니다. 사람 이름은 모두 가릴 수 없으니 "
+               "**이름은 지우고 넣어 주세요.**")
     with st.expander("따로 넣을 것 (선택)"):
         links = st.text_input("링크 (여러 개면 쉼표로)", key="links")
         company = st.text_input("회사 이름", key="company")
@@ -129,8 +134,9 @@ def input_view(ss) -> None:
         country = st.text_input("근무 국가 (해외 근무면)", key="country")
     situations = read_situations()
     agree = st.checkbox(
-        "개인정보(전화번호, 링크 주소, 이름 등)를 가린 글만 Claude(Anthropic)에 보내 분석하는 데 동의합니다. "
-        "원래 사업자번호는 국세청, 회사 이름은 국민연금, 도메인은 도메인 등록 정보 조회에만 씁니다.",
+        "전화번호·계좌·주민번호·이메일·메신저 ID·국내 주소·이름을 가린 글을 Claude(Anthropic)에 보내 분석하는 데 "
+        "동의합니다. 회사 이름과 링크의 도메인은 조사에 필요해 가리지 않고, Claude의 분석과 웹 검색, 국민연금 조회, "
+        "도메인 등록 정보(RDAP) 조회에 씁니다. 사업자번호는 국세청 조회에만 씁니다. 받은 글은 저장하지 않습니다.",
         key="agree",
     )
     if ss.error:
@@ -154,8 +160,11 @@ def question_view(ss) -> None:
     else:
         one = st.radio("하나를 고르세요", q["buttons"], index=None, key="answer_one")
         picked = [one] if one else []
+    problem = answer_problem(picked, q)
+    if problem:
+        st.warning(problem)
     left, right = st.columns(2)
-    if left.button("답하기", type="primary", key="answer"):
+    if left.button("답하기", type="primary", key="answer", disabled=bool(problem)):
         advance(ss, Command(resume={"buttons": picked, "waited": time.monotonic() - ss.shown_at}))
         st.rerun()
     if right.button("건너뛰기", key="skip"):
@@ -166,13 +175,16 @@ def question_view(ss) -> None:
 # ── 결과 ─────────────────────────────────────────────────
 
 
-def highlighted(masked_text: str, factors: dict) -> str:
-    out = html.escape(masked_text)
+def highlighted(masked_text: str, factors: dict, redaction_map: dict) -> str:
+    """원래 값을 되살린 글에 근거를 색칠 (기획서 4.2 ⑦: 원래 값은 화면에서만 되살림)."""
+    shown = unmask(masked_text, redaction_map)
+    out = html.escape(shown)
     for f in factors.values():
         if "글" not in f["sources"] and "코드" not in f["sources"]:
             continue
         for ev in f["evidence"]:
-            if ev and ev in masked_text:
+            ev = unmask(ev, redaction_map) if ev else ev
+            if ev and ev in shown:
                 out = out.replace(html.escape(ev), f"<mark title='{html.escape(f['name'])}'>{html.escape(ev)}</mark>")
     return out.replace("\n", "<br>")
 
@@ -202,12 +214,12 @@ def result_view(ss) -> None:
         with st.container(border=True):
             st.markdown(f"**{name}** ({f['grade']}, 찾은 곳: {'·'.join(f['sources'])})")
             for ev in f["evidence"]:
-                st.write(f"근거: {ev}")
+                st.write(f"근거: {unmask(ev, v['redaction_map'])}")
             if f.get("detail"):
                 st.write(f["detail"])
             st.caption(f"{table[name]['meaning']} — 공식 근거: {source_links(table[name]['sources'])}")
-    st.markdown("**가린 글** (색칠한 곳이 근거)")
-    st.markdown(highlighted(v["masked_text"], v["factors"]), unsafe_allow_html=True)
+    st.markdown("**받은 글** (색칠한 곳이 근거. 원래 값은 이 화면에서만 보이고 Claude에는 가린 글만 보냈습니다)")
+    st.markdown(highlighted(v["masked_text"], v["factors"], v["redaction_map"]), unsafe_allow_html=True)
 
     st.subheader("조사 결과")
     actions = [d for d in v["done"] if d["action"] in TOOL_LABELS]
@@ -215,11 +227,12 @@ def result_view(ss) -> None:
         st.write("조사를 하지 않았습니다.")
     for d in actions:
         with st.container(border=True):
-            st.write(result_line(d["action"], v))
+            st.write(unmask(result_line(d["action"], v), v["redaction_map"]))
             st.caption(f"고른 이유: {d['reason']} · 위험도 {d['level_before']} → {d['level_after']}")
             envelope = v.get("results", {}).get(d["action"])
             if envelope:
-                st.caption(f"조회 시각: {envelope['queried_at'] or '고정 결과'} · 출처: {source_links(envelope['sources'])}")
+                when = envelope["queried_at"] or "정해진 결과 (시연용)"
+                st.caption(f"조회 시각: {when} · 출처: {source_links(envelope['sources']) or '없음'}")
     company = (v.get("results", {}).get("check_company") or {}).get("result") or {}
     if company.get("국세청") == "계속" or isinstance(company.get("국민연금"), dict):
         st.info("확인된 것: 회사는 있지만 연락한 사람이 그 회사 직원인지는 모릅니다. 회사 대표번호로 직접 확인하세요.")

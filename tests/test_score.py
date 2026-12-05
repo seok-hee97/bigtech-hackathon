@@ -335,9 +335,15 @@ def test_example_2_steps():
 
 def test_intake_rejects_bad_text():
     nodes = Nodes(FakeClaude())
-    for text in ("", "짧은 글", "가" * 4001):
+    # "알바 구함 연락 줘요"는 띄어쓰기를 빼면 8자 (기획서 4.1 분기 1)
+    for text in ("", "짧은 글", "알바 구함 연락 줘요", "가" * 4001):
         with pytest.raises(ValueError):
             nodes.intake({"raw_text": text, "situations": [{"name": "연락만 받음"}]}, {})
+    with pytest.raises(ValueError, match="링크 모양"):  # 전화번호가 [링크1: …]로 Claude에 가지 않게
+        nodes.intake({"raw_text": "재택 부업 하루 1시간 카톡 문의", "inputs": {"links": ["010-1234-5678"]}}, {})
+    ok = nodes.intake({"raw_text": "재택 부업 하루 1시간 카톡 문의",
+                       "inputs": {"links": ["oo-recruit.com/apply", "http://1.2.3.4/a"]}}, {})
+    assert ok["inputs"]["links"] == ["oo-recruit.com/apply", "http://1.2.3.4/a"]
 
 
 def test_analysis_failure_is_unsure():

@@ -45,7 +45,17 @@ def test_example_2_reaches_question_after_tools(app):
     app.button(key="answer").click().run()
     page = " ".join(m.value for m in app.markdown)
     assert app.session_state.phase == "done" and "위험도: 주의" in page  # 답으로 요소가 생기지 않음 → 2점
-    assert "링크 확인: [링크1: oo-recruit-hr.com] KISA 없음, 등록 9일 전" in page
+    # 화면에서만 원래 값을 되살림 (기획서 4.2 ⑦)
+    assert "링크 확인: https://oo-recruit-hr.com/apply?id=7 KISA 없음, 등록 9일 전" in page
+    assert "[링크1" not in page
+    captions = " ".join(c.value for c in app.caption)
+    assert "정해진 결과 (시연용)" in captions and "KISA 피싱사이트 목록" in captions
+
+
+def test_answer_with_exclusive_button_is_blocked(app):
+    submit(app, "tune_example_1")
+    app.multiselect(key="answer_multi").select("현금·물건 전달").select("모르겠음").run()
+    assert app.button(key="answer").disabled and app.warning
 
 
 def test_needs_consent_and_text(app):

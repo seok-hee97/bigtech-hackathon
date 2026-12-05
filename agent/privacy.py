@@ -268,6 +268,30 @@ class _Masker:
         return NAME.sub(name, text)
 
 
+LABEL = re.compile(r"\[([가-힣]+\d+)(?:: [^\]]*)?\]")
+
+
+def unmask(text: str, redaction_map: dict) -> str:
+    """화면에서만 원래 값을 되살림 (기획서 4.2 ⑦). Claude에 보내는 값에는 쓰지 않습니다."""
+    return LABEL.sub(lambda m: redaction_map.get(f"[{m.group(1)}]", m.group()), text)
+
+
+def check_links(links: list[str]) -> list[str]:
+    """따로 넣은 링크가 주소 모양인지 (도메인 또는 IP). 아니면 ValueError (전화번호 등이 [링크N: …]로 나가지 않게)."""
+    import ipaddress
+
+    for link in links:
+        host = url_host(link)
+        try:
+            ipaddress.ip_address(host)
+            continue
+        except ValueError:
+            pass
+        if not registered_domain(host):
+            raise ValueError(f"링크 모양이 아닙니다: {link}")
+    return links
+
+
 def mask(raw_text: str, inputs: dict | None = None) -> dict:
     """글과 따로 넣은 입력을 함께 가립니다 (명세 4.1).
 

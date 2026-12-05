@@ -210,7 +210,8 @@ min_level = 3             # 여행경보 3단계(출국권고) 이상
 
 - **위험 요소는 모두 `agent/score.py`의 함수가 만듭니다** (5장). 노드는 함수를 부르기만 합니다. 같은 함수로 시험 기록을 다시 계산할 수 있어야 하기 때문입니다 (9.6).
 - **`done`은 `score`만 덧붙입니다.** `score`는 직전 행동(`next_action`, 처음에는 `analyze`)과 그 전후 위험도를 적습니다. `finish`는 `respond`가 적습니다.
-- 분기 1(빈 글, 10자 미만, 4,000자 초과)은 `app.py`가 그래프 전에 막고, `intake`도 같은 검사로 `ValueError`를 냅니다.
+- 분기 1(빈 글, 띄어쓰기를 뺀 10자 미만, 4,000자 초과)은 `app.py`가 그래프 전에 막고, `intake`도 같은 검사로 `ValueError`를 냅니다. 따로 넣은 링크도 도메인이나 IP 모양인지 확인합니다 (`privacy.check_links`. 전화번호 같은 값이 `[링크N: …]`로 Claude에 가지 않게).
+- 화면은 결과의 가린 글·근거·조사 결과 줄에서만 `privacy.unmask(text, redaction_map)`로 원래 값을 되살립니다 (기획서 4.2 ⑦). Claude에 보내는 값에는 쓰지 않습니다.
 
 ### 3.3 갈림길과 반복
 
@@ -303,7 +304,7 @@ def mask(raw_text: str, inputs: dict) -> Masked:
 |---|---|---|
 | Claude (분석, 고르기, 웹 검색, C) | 7장의 입력만 | `privacy.py` |
 | 국세청 | 원래 사업자번호 | `tools.py`가 번호표에서 꺼냄 |
-| 국민연금 | 회사 이름, 사업자번호 앞 6자리 | `tools.py` |
+| 국민연금 | 회사 이름 (사업자번호는 보내지 않음. 기획서 4.1 '사업자번호는 국세청에만') | `tools.py` |
 | 외교부 | 국가 이름 | `tools.py` |
 | RDAP | 링크와 공식 도메인의 등록 도메인 | `tools.py` |
 
@@ -436,7 +437,7 @@ def decide(factors, failed):
  "result": { ...도구마다 6.2~6.5... }}
 ```
 
-- 시나리오의 `fixed_results[도구]`는 `result` 부분만 적습니다. 고정 결과 모드에서는 `mode: "fixed"`, `queried_at`은 시나리오 파일의 값 또는 빈 값입니다.
+- 시나리오의 `fixed_results[도구]`는 `result` 부분만 적습니다. 고정 결과 모드에서는 `mode: "fixed"`, `queried_at`은 빈 값, `sources`는 그 도구가 실제로 조회하는 곳입니다 (회사: 국세청·국민연금, 링크: KISA·RDAP, 해외: 외교부, 웹 검색: 결과의 `출처` URL). 화면은 '정해진 결과 (시연용)'으로 보여줍니다.
 - 고정 결과 모드에서 도구가 열렸는데 그 도구의 고정 결과가 없으면 `FixedResultMissing` 오류로 멈춥니다. 시나리오를 고치고 그 사례만 다시 돌립니다 (조용히 '조회 실패'로 두면 위험도가 바뀌기 때문).
 - `TOOL_MODE=fixed`이면 도구는 네트워크를 부르지 않습니다 (시험: `requests`를 막고 돌림).
 - 조회마다 시간 제한 5초, 다시 시도 없음 (웹 검색은 6.5). 시간이 넘거나, HTTP 오류이거나, 키가 없으면 그 항목은 `조회 실패`입니다.
@@ -457,7 +458,7 @@ def decide(factors, failed):
 | 조회 | 요청 | 응답에서 쓰는 것 |
 |---|---|---|
 | 국세청 상태조회 | `POST https://api.odcloud.kr/api/nts-businessman/v1/status?serviceKey={DATA_GO_KR_KEY}`, 본문 `{"b_no": ["1234567890"]}` (숫자 10자리) | `data[0].b_stt_cd`: `01` 계속, `02` 휴업, `03` 폐업. 빈 값이고 `tax_type`이 "국세청에 등록되지 않은 사업자등록번호입니다"이면 `국세청에 없음`. `end_dt`는 폐업일 |
-| 국민연금 사업장 | `GET http://apis.data.go.kr/B552015/NpsBplcInfoInqireServiceV2/getBassInfoSearchV2?serviceKey=…&wkplNm={회사}&dataType=json&numOfRows=20&pageNo=1` (사업자번호가 있으면 `bzowrRgstNo`=앞 6자리도) | `items.item[]`의 `seq`, `wkplNm`, `wkplJnngStcd` (1 등록, 2 탈퇴). 이름은 `(주)`, `주식회사`, 띄어쓰기를 빼고 같은 것만 셈 |
+| 국민연금 사업장 | `GET http://apis.data.go.kr/B552015/NpsBplcInfoInqireServiceV2/getBassInfoSearchV2?serviceKey=…&wkplNm={회사}&dataType=json&numOfRows=20&pageNo=1` (사업자번호는 보내지 않음. 월별 파일로 대신 조회할 때만 노트북 안에서 앞 6자리를 비교) | `items.item[]`의 `seq`, `wkplNm`, `wkplJnngStcd` (1 등록, 2 탈퇴). 이름은 `(주)`, `주식회사`, 띄어쓰기를 빼고 같은 것만 셈 |
 | 국민연금 상세 | `…/getDetailInfoSearchV2?seq={seq}` (같은 이름의 처음 3곳만) | `jnngpCnt` 가입자 수, `adptDt` 등록일, `scsnDt` 탈퇴일 |
 | 국민연금 월별 파일 | API가 실패하면 `data/nps/`의 CSV에서 같은 규칙으로 찾음 | 같은 항목 |
 
@@ -504,7 +505,7 @@ def decide(factors, failed):
 ### 6.6 `ask_user`
 
 - 질문은 `analysis.유형`으로 고르고, 분석이 실패했으면 `q_unknown`입니다.
-- `interrupt({"qid", "question", "buttons", "multi", "exclusive"})`로 멈춥니다. 이어 갈 때는 `Command(resume=[고른 버튼])` 또는 화면이 잰 대기 시간을 함께 넣은 `Command(resume={"buttons": [...], "waited": 초})`이고, 빈 목록은 건너뛰기입니다. 노드가 다시 실행되므로 대기 시간은 화면이 잽니다. 노드는 처음부터 다시 실행되므로 `interrupt` 앞에서 API를 부르거나 State를 바꾸지 않습니다.
+- `interrupt({"qid", "question", "buttons", "multi", "exclusive"})`로 멈춥니다. 이어 갈 때는 `Command(resume=[고른 버튼])` 또는 화면이 잰 대기 시간을 함께 넣은 `Command(resume={"buttons": [...], "waited": 초})`이고, 빈 목록은 건너뛰기입니다. `exclusive` 버튼('아니요'·'해당 없음'·'없음'·'모르겠음')은 다른 버튼과 함께 고를 수 없어 화면이 막습니다 (`answer_problem`). 그래도 함께 오면 위험 요소가 있는 버튼만 남깁니다. 위험 답을 버리면 위험도가 내려가기 때문입니다 (A.5 "'모르겠음'은 위험도를 바꾸지 않음"). 노드가 다시 실행되므로 대기 시간은 화면이 잽니다. 노드는 처음부터 다시 실행되므로 `interrupt` 앞에서 API를 부르거나 State를 바꾸지 않습니다.
 - 시험에서는 `eval/run.py`가 시나리오의 `answers[qid]`로 이어 가고, 없으면 `["모르겠음"]`입니다.
 
 ## 7. Claude 호출
@@ -570,8 +571,8 @@ EMERGENCY_ORDER = ["해외에 있음", "수거·전달 일을 함", "통장·카
 def guidance(situations, level, type_, missing):
     out = []
     damage = sorted([s for s in situations if s["name"] != "연락만 받음"], key=EMERGENCY_ORDER.index)
-    if damage and level in ("낮음", "확인 부족"):
-        out += rows("안내: 낮음의 예방 조치")
+    if damage and level in ("낮음", "확인 부족") and all(s["name"] in ("개인정보를 보냄", "해외에 있음") for s in damage):
+        out += rows("안내: 낮음의 예방 조치")  # 돈·통장·수거·전달이 있으면 붙이지 않음 (급한 일)
     for s in damage:
         if s["name"] == "돈을 보냄":
             if s["reason"] == "모르겠음":

@@ -52,10 +52,12 @@ class Nodes:
         situations = [SituationIn.model_validate(s) for s in state.get("situations") or [{"name": "연락만 받음"}]]
         check_situations(situations)
         sits = [s.model_dump(mode="json", exclude_defaults=True) for s in situations]
+        inputs = Inputs.model_validate(state.get("inputs") or {}).model_dump()
+        privacy.check_links(inputs["links"])
         return {
             "raw_text": text,
             "situations": sits,
-            "inputs": Inputs.model_validate(state.get("inputs") or {}).model_dump(),
+            "inputs": inputs,
             "mode": state.get("mode") or "B",
             "choose_mode": state.get("choose_mode") or "claude",
             "factors": score.merge(score.situation_factors(sits)),
@@ -245,12 +247,17 @@ def guide_rows(cell: str) -> list[dict]:
     return out
 
 
+PREVENTABLE = (Situation.SENT_INFO, Situation.ABROAD)
+
+
 def build_guidance(situations: list[dict], level: str, type_: str, missing: list[str]) -> list[dict]:
     order = {str(s): i for i, s in enumerate(EMERGENCY_ORDER)}
     damage = sorted((s for s in situations if s["name"] != Situation.CONTACT_ONLY), key=lambda s: order[s["name"]])
     low = level in (Level.LOW, Level.UNSURE)
     out = []
-    if damage and low:
+    # '꼭 하지 않아도 되는 예방 조치'는 정상 채용에서도 생기는 상황(입사 서류, 정식 해외 취업)만일 때 (A.6의 1).
+    # 돈·통장·수거·전달이 있으면 지급정지 3영업일처럼 급한 일이라 붙이지 않음
+    if damage and low and all(s["name"] in PREVENTABLE for s in damage):
         out += guide_rows(NOTE_LOW)
     for s in damage:
         if s["name"] == Situation.SENT_MONEY:
@@ -311,8 +318,17 @@ def parse_answer(answer, q: dict) -> tuple[list[str], float]:
         answer = answer.get("buttons", [])
     picked = [b for b in dict.fromkeys(answer or []) if b in q["buttons"]]
     exclusive = [b for b in picked if b in q["exclusive"]]
-    if exclusive:  # '아니요'·'모르겠음' 등은 다른 버튼과 함께 고를 수 없음
-        picked = exclusive[:1]
+    if exclusive:  # '아니요'·'모르겠음' 등은 다른 버튼과 함께 고를 수 없음 (화면이 막음)
+        # 그래도 함께 오면 위험 요소가 있는 답을 남김. 위험 답을 버려 위험도가 내려가지 않게
+        picked = [b for b in picked if b not in q["exclusive"]] or exclusive[:1]
     if not q["multi"]:
         picked = picked[:1]
     return picked, waited
+
+
+def answer_problem(picked: list[str], q: dict) -> str:
+    """화면에서 답하기 전에 확인. 문제가 없으면 빈 문자열."""
+    exclusive = [b for b in picked if b in q["exclusive"]]
+    if exclusive and len(picked) > 1:
+        return f"'{exclusive[0]}'는 다른 답과 함께 고를 수 없습니다"
+    return ""

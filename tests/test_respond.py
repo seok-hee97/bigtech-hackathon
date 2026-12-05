@@ -47,6 +47,13 @@ def test_low_with_damage_shows_prevention_note_and_extra_check():
     assert rows[-1]["step"] == "확인하지 못한 것: 링크 확인"
 
 
+def test_low_with_money_sent_has_no_prevention_note():
+    # 지급정지 3영업일 같은 급한 일에는 '꼭 하지 않아도 되는' 안내를 붙이지 않음
+    rows = build_guidance([{"name": "돈을 보냄", "reason": "대출·수사기관·가족 사칭 등"},
+                           {"name": "개인정보를 보냄", "sent": ["신분증·주민번호"]}], "낮음", "모름", [])
+    assert "안내: 낮음의 예방 조치" not in cells(rows)
+
+
 def test_unsure_contact_only():
     rows = build_guidance([{"name": "연락만 받음"}], "확인 부족", "모름", ["국민연금 (조회 실패)"])
     assert cells(rows) == ["추가 확인 사항"]

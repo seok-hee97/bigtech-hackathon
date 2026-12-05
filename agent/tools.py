@@ -40,6 +40,13 @@ SOURCES = {
     "nps": {"name": "국민연금 가입 사업장", "url": "https://www.data.go.kr/data/3046071/openapi.do"},
     "kisa": {"name": "KISA 피싱사이트 목록", "url": "https://www.data.go.kr/data/15143094/fileData.do"},
     "mofa": {"name": "외교부 여행경보", "url": "https://www.0404.go.kr"},
+    "rdap": {"name": "RDAP 도메인 등록 정보", "url": "https://data.iana.org/rdap/dns.json"},
+}
+# 고정 결과(시험·시연)에 붙이는 출처: 그 도구가 실제로 조회하는 곳 (명세 6.1)
+FIXED_SOURCES = {
+    "check_company": [SOURCES["nts"], SOURCES["nps"]],
+    "check_url": [SOURCES["kisa"], SOURCES["rdap"]],
+    "check_overseas": [SOURCES["mofa"]],
 }
 
 
@@ -100,7 +107,9 @@ class Tools:
             fixed = conf.get("fixed_results") or {}
             if name not in fixed:
                 raise FixedResultMissing(f"{name}의 고정 결과가 시나리오에 없음")
-            envelope = {"tool": name, "mode": "fixed", "queried_at": "", "sources": [], "result": fixed[name]}
+            result = fixed[name]
+            sources = FIXED_SOURCES.get(name) or [{"name": "웹 검색", "url": u} for u in (result or {}).get("출처", [])]
+            envelope = {"tool": name, "mode": "fixed", "queried_at": "", "sources": sources, "result": result}
             return {"results": {name: envelope}, "counts": {"lookups": 1}}
         if self.mode == "off":
             raise RuntimeError("TOOL_MODE=off에서는 도구가 열리지 않습니다")
@@ -159,9 +168,8 @@ class Tools:
     def nps_api(self, company: str, biz: str):
         if not self.key:
             return FAILED
+        # 사업자번호는 국세청에만 보냄 (기획서 4.1). 국민연금에는 회사 이름만
         params = {"wkplNm": company, "numOfRows": 20, "pageNo": 1}
-        if biz:
-            params["bzowrRgstNo"] = biz[:6]
         try:
             rows = [r for r in self._nps_items("getBassInfoSearchV2", params) if same_name(r.get("wkplNm"), company)]
             if not rows:
