@@ -16,10 +16,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 GEMMA="${GEMMA:-gemma4:31b}"
+# 기본 문맥 32,768토큰이면 KV 캐시가 커져 24GB GPU에서 모델 일부가 CPU로 내려가 매우 느려짐 (3090에서 4토큰/초).
+# 글 한 편은 1,000토큰 안이라 4,096이면 충분함
+CTX="${CTX:-4096}"
 
 ollama_up() {
   if ! curl -sf http://localhost:11434/api/tags >/dev/null; then
-    nohup ollama serve >/tmp/ollama.log 2>&1 &
+    OLLAMA_CONTEXT_LENGTH="$CTX" nohup ollama serve >/tmp/ollama.log 2>&1 &
     for _ in $(seq 1 30); do curl -sf http://localhost:11434/api/tags >/dev/null && return 0; sleep 1; done
     echo "Ollama가 켜지지 않았습니다 (/tmp/ollama.log)" >&2; exit 1
   fi
