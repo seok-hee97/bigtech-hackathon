@@ -10,7 +10,8 @@ TYPE_DEFINITIONS = {
     ScamType.FEE: "교육비·장비비·보증금·등록비를 먼저 요구",
     ScamType.FAKE: "실제 회사를 사칭하거나 면접을 핑계로 개인정보·앱 설치를 요구",
     ScamType.ACCOUNT: "통장·체크카드·유심·법인을 만들어 넘기게 함",
-    ScamType.COURIER: "현금이나 물건을 받아 전달·입금하게 함",
+    # '서류 전달'은 수법 카드 보도(card01, card03)의 위장. 조정용 예시 1에서 실제 Claude가 '모름'으로 봐서 더함 (2026-12-06)
+    ScamType.COURIER: "현금이나 물건을 받아 전달·입금하게 함. '서류 전달'·'수금' 업무로 감추기도 함",
     ScamType.ABROAD: "항공권·숙소를 대 주며 해외 고수익 근무를 제안",
     ScamType.UNKNOWN: "위 유형에 맞지 않거나 정상으로 보임",
 }
