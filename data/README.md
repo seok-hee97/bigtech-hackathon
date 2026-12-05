@@ -19,19 +19,20 @@
 | `t3/scambench/` | SCAMBENCH (전체를 받고 Employment만 씀) | 영어 | 전체 사기 1,836 / 정상 1,834. Employment 사기 566 / 정상 899 | CC BY-NC 4.0 | T3 |
 | `t3/fake_job_postings.csv` | EMSCAD 채용공고 (선택) | 영어 | 17,880건 (사기 866). 400건만 씀 | 표시 없음. 시험에만 | T3 보조 |
 | `jobalio/` | 잡알리오 공공기관 채용정보 | 한국어 | API, 하루 1,000건 | 제한 없음 | KcELECTRA 학습(정상 쪽), T2 |
-| `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 (지금은 2023년 파일이 있음) | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
-| `nps/` | 국민연금 가입 사업장 월별 파일 | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
-| `eval/` | 시나리오 시험 글 60, 조정용 20 | 한국어 | 80건 | 팀 작성 | T1, 규칙 맞추기 (부록 B.4) |
+| `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 (`한국인터넷진흥원_피싱사이트_20241231.csv`. 2023년 파일은 `kisa_phishing_url_2023/`으로 옮김, 조회에 쓰지 않음) | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
+| `nps/` | 국민연금 가입 사업장 월별 파일 (`국민연금공단_국민연금 가입 사업장 내역_20261123.csv`) | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
+| `eval/` | 시나리오 시험 글 60, 조정용 20 (`scenarios.jsonl`) | 한국어 | 80건 | Claude 초안 + 팀 확인 (`writer`, `checker`) | T1, 규칙 맞추기 (부록 B.4) |
 | `synthetic/` | 합성 글 (RunPod에서 만듦) | 한국어 | 600건 | 팀이 만든 글 | KcELECTRA 학습만 |
 | `split/` | 나눈 글 ID, T2 ID, 보도 나눔 (git에 올림) | - | `split.csv` 2,015줄 (Law&Order 1,027 + 잡알리오 988), `t2.csv` 199줄 | - | 2단계 (부록 B.2) |
 | `processed/` | 정리하고 가린 학습·조정·시험 글 | 한국어 | 위와 같음 | 원래 데이터를 따름 | RunPod에 올림 |
-| `reports.txt` | 출처 보도 목록 (팀이 적음, 한 줄에 URL 하나) | - | - | - | 수법 카드 쪽 / T1 쪽 나누기 |
-| `cards.jsonl` | 수법 카드 (팀이 씀, '카드' 쪽 보도로만) | 한국어 | 30개 | 팀 작성 | 합성 글 (부록 B.3) |
-| `eval/normal50.jsonl` | 팀이 쓴 정상 제안 `{"id", "text"}` (원래 글, 노트북에만) | 한국어 | 50건 | 팀 작성 | KcELECTRA 기준값만 (학습에 넣지 않음) |
+| `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 36 / T1 쪽 36) | Claude 초안 + 팀 확인 | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
+| `cards.jsonl` | 수법 카드 ('카드' 쪽 보도로만) | 한국어 | 30개 | Claude 초안 + 팀 확인 | 합성 글 (부록 B.3) |
+| `eval/normal50.jsonl` | 정상 제안 `{"id", "text"}` (원래 글, 노트북에만) | 한국어 | 50건 | Claude 초안 + 팀 확인 | KcELECTRA 기준값만 (학습에 넣지 않음) |
 | `rag/` | 공식 예방 안내 본문 `docs.jsonl` (`python -m agent.rag --fetch`, 목록은 `rules/guides.csv`) | 한국어 | 35개 | 표시 없음 20, 공공누리 4유형 13, 1유형 2. git에 올리지 않음 | 공식 안내 찾기 (선택, 12단계) |
-| `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | 팀 작성 | 캡처 확인 (`python -m eval.capture`, 12단계) |
-| `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | 팀 작성 | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
+| `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | Claude 초안 + 팀 확인 | 캡처 확인 (`python -m eval.capture`, 12단계) |
+| `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | Claude 초안 + 팀 확인 | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
 | `upload/` | `normal50.jsonl`, `refs.json`: 팀이 쓴 정상 50건과 시나리오를 서비스의 `mask`로 가린 것 (`python -m train.kcelectra --prepare`) | 한국어 | - | 팀 작성 | RunPod에 올림 (기준값, `--final`의 비슷한 글 빼기) |
+| `bundle/` | RunPod에 올리는 묶음 `runpod_upload.tar.gz`와 받는 묶음 `runpod_back.tar.gz` (`python -m train.bundle`, `--back`) | - | - | - | 원래 글과 `.env`는 넣지 않음 (`train/bundle.py`가 확인) |
 
 ## 데이터별 설명
 
@@ -87,7 +88,7 @@
 
 - **출처:** [공공데이터포털 15143094, 한국인터넷진흥원 피싱사이트 URL (2024)](https://www.data.go.kr/data/15143094/fileData.do)
 - **주의:** 짧은 주소 서비스의 호스트가 많습니다. 링크는 호스트만이 아니라 전체 주소(호스트 + 경로)로 비교합니다 (부록 A.4). 2024년 목록이라 새로 만든 사기 주소는 거의 없습니다.
-- 이 폴더에 있던 2023년 파일(15109780)은 2024년 파일로 바꿉니다. 2024년 파일을 받기 전까지는 2023년 파일로 조회합니다 (도구는 폴더의 CSV를 모두 읽음. UTF-8과 CP949를 차례로 열어 보고, '홈페이지주소' 열이 없거나 열리지 않는 파일이 있으면 모두 '없음'이 되지 않게 조회 실패로 셈).
+- 2024년 파일을 받아 두었습니다 (2026-12-05). 예전 2023년 파일(15109780)은 `kisa_phishing_url_2023/`으로 옮겨 조회에 쓰지 않습니다 (도구는 폴더의 CSV를 모두 읽음. UTF-8과 CP949를 차례로 열어 보고, '홈페이지주소' 열이 없거나 열리지 않는 파일이 있으면 모두 '없음'이 되지 않게 조회 실패로 셈).
 
 ### nps
 

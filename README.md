@@ -11,7 +11,7 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태:** 부록 D 1~6, 9, 10단계와 12단계의 코드(T3, 캡처, 월드잡플러스, 공식 안내 찾기)를 했고, 7단계의 코드(합성 글, 학습)를 만들었습니다. 2단계는 Law&Order 1,027건과 잡알리오 공고 988건을 나눴습니다 (2026-12-05에 공공데이터포털 키로 받음. 학습·로컬 모델용 글에서는 기관 이름과 결격사유 마디를 지우고, T2의 B·C에는 기관 이름이 있는 글을 줌). 남은 것: 2단계의 보도 목록 나누기(`data/reports.txt`), 7단계(수법 카드 30개, 정상 50건, RunPod 실행), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건), 11단계(시험 실행), 13단계(발표·시연 준비). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다 (화면만. `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤). 12/6 12:00까지 KcELECTRA가 없으면 T1·T2와 시간 재기를 `--no-a`로 돌립니다. 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
+**지금 상태 (2026-12-06):** 부록 D 1~6, 9, 10단계와 12단계의 코드(T3, 캡처, 월드잡플러스, 공식 안내 찾기), 7단계의 코드(합성 글, 학습, RunPod 묶음)를 했습니다. 2단계는 Law&Order 1,027건, 잡알리오 공고 988건, 보도 목록 72건(수법 카드 쪽 36 / T1 쪽 36)을 나눴습니다. 8단계: `rules/` 표의 출처를 열어 확인했고('지원하지 않은 회사의 연락'의 출처만 팀이 정함), 시나리오 60 + 20건의 실제 회사·나라 조회 결과를 저장했습니다 (`python -m eval.fixed`). 팀이 쓰는 데이터(시나리오 60 + 20건, 정상 50건, 수법 카드 30개, 보도 목록, 캡처 5장, RAG 질문 20개)는 모두 Claude 초안이고 팀 확인이 남았습니다 (기획서 부록 B.4의 한계). 남은 것: 팀 확인, 7단계 RunPod 실행(아래 '학습'), 11단계(시험 실행), 13단계(발표·시연 준비). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다 (화면만. `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤). 12/6 12:00까지 KcELECTRA가 없으면 T1·T2와 시간 재기를 `--no-a`로 돌립니다. 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
 
 ## 설치 (노트북)
 
@@ -54,6 +54,8 @@ streamlit run app.py
 ```bash
 python -m eval.scenarios                        # 시나리오 파일 확인 (통과해야 시험 시작)
 python -m eval.scenarios --half                 # 30건 대안일 때 (T1 30, 조정용 10)
+python -m eval.fixed --dry-run                  # 실제로 조회해 채울 고정 결과 (real인데 빈 것)
+FAKE_MODELS=kcelectra python -m eval.fixed      # 채움 (웹 검색은 진짜 Claude로. 원래 파일은 scenarios.jsonl.bak)
 python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
 python -m eval.run --set tune --runs 1          # 조정용 20건, B만 (위험도 규칙 맞추기, eval/out/{날짜}-tune. KcELECTRA 없이 돎)
 python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl (.env의 FAKE_MODELS를 비운 뒤)
@@ -78,16 +80,28 @@ python -m eval.rag                              # 질문 20개 (data/eval/rag_qu
 
 ## 학습 (RunPod만)
 
-RunPod에 올리는 것: `data/processed/`, `data/upload/`, `data/cards.jsonl`(합성 글을 만들 때), 사람이 표시한 `data/synthetic/check.csv`(600건과 학습 전). `data/split/`은 `git pull`로 받습니다. **`data/` 전체를 올리지 않습니다** (원래 글과 RunPod에 올릴 수 없는 데이터가 있음, `data/README.md`). 노트북으로 받는 것: `data/synthetic/`(합성 글과 `check.csv`, `--final` 때 다시 올림)과 `models/`.
+저장소가 비공개라 RunPod에서 `git clone`하지 않고 묶음 하나를 올립니다. 묶음에는 git이 관리하는 코드와 가린 데이터(`data/processed/`, `data/upload/`, `data/cards.jsonl`, 있으면 `data/synthetic/`)만 들어갑니다. 원래 글(`data/laworder/`, `data/jobalio/`, `data/eval/`, `data/t3/`, `data/nps/`, `data/rag/`)과 `.env`가 들어가면 `train/bundle.py`가 멈춥니다 (`data/README.md`). 노트북으로 받는 것은 `data/synthetic/`(합성 글과 `check.csv`)과 `models/`입니다.
 
-RunPod 이미지에 torch가 이미 있으면 `pip install -r requirements.txt`가 다른 판으로 바꿀 수 있습니다. 깐 뒤 GPU를 쓰는지 봅니다: `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"`
+노트북:
 
 ```bash
-python -m train.split                                   # 노트북: 나누고 가린 글을 data/processed/에 (RunPod에 올림)
-python -m train.kcelectra --prepare                     # 노트북: 팀이 쓴 정상 50건·시나리오를 가려 data/upload/에 (RunPod에 올림)
-python -m train.synth --model gemma4:31b --first 100    # RunPod: 합성 글 100건 → check.csv를 노트북에서 '틀림(o)' 칸에 모두 표시해 (틀리면 o, 맞으면 x) 다시 올림
-python -m train.synth --model gemma4:31b                # RunPod: 600건까지 (빈칸이 있으면 멈춤 → 채워 다시 올림. 5% 넘게 틀렸을 때만 카드나 문장을 고친 뒤 --restart --first 100)
-python -m train.kcelectra                               # RunPod: 1차 학습 (최종은 --final, --prepare에 시나리오가 있어야 함)
+python -m train.split                   # 나누고 가린 글을 data/processed/에
+python -m train.kcelectra --prepare     # 정상 50건·시나리오를 가려 data/upload/에 (시나리오가 바뀌면 다시)
+python -m train.bundle                  # data/bundle/runpod_upload.tar.gz → RunPod의 /workspace에 올림
+```
+
+RunPod (4090. 이미지의 torch(CUDA 판)가 있으면 `setup`이 그대로 둠):
+
+```bash
+mkdir -p /workspace/app && tar xzf /workspace/runpod_upload.tar.gz -C /workspace/app && cd /workspace/app
+bash train/runpod.sh setup    # 패키지, GPU 확인, Ollama와 Gemma 4 (GEMMA=gemma4:26b로 바꿀 수 있음, ollama list로 이름 확인)
+bash train/runpod.sh first    # 합성 글 100건 → data/synthetic/check.csv를 노트북으로 받아 '틀림(o)' 칸을 모두 표시 (틀리면 o, 맞으면 x)
+                              # 표시한 check.csv를 RunPod의 data/synthetic/check.csv로 다시 올림
+bash train/runpod.sh synth    # 600건까지 (빈칸이 있거나 5% 넘게 틀렸으면 멈춤. 틀렸으면 카드나 문장을 고친 뒤 --restart --first 100)
+bash train/runpod.sh train    # 1차 학습 (TF-IDF + KcELECTRA)
+bash train/runpod.sh final    # 최종 학습 (data/upload/refs.json이 있어야 함)
+bash train/runpod.sh back     # data/bundle/runpod_back.tar.gz (합성 글 + models/) → 노트북에서 tar xzf로 풀기
+bash train/runpod.sh clean    # 받은 것을 확인한 뒤 RunPod의 데이터와 모델 지우기
 ```
 
 `models/`를 노트북으로 옮긴 뒤 글 1건이 1초 안인지 봅니다:
