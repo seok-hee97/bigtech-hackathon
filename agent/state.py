@@ -157,6 +157,21 @@ EMERGENCY_ORDER = (
 )
 
 
+MIN_TEXT, MAX_TEXT = 10, 4000  # 분기 1 (부록 A.3 앞의 4.2)
+
+
+def check_text(text: str) -> str:
+    """받은 글 거르기. app.py와 intake가 같이 씀."""
+    value = (text or "").strip()
+    if not value:
+        raise ValueError("받은 글을 넣어 주세요")
+    if len(value) < MIN_TEXT:
+        raise ValueError(f"글이 너무 짧습니다 ({MIN_TEXT}자 이상)")
+    if len(value) > MAX_TEXT:
+        raise ValueError(f"글이 너무 깁니다 ({MAX_TEXT:,}자 이하)")
+    return value
+
+
 def normalize_dot(text: str) -> str:
     """가운뎃점을 U+00B7 하나로 맞춥니다 (명세 1.1)."""
     return text.replace("ㆍ", "·").replace("・", "·")

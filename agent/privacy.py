@@ -297,3 +297,41 @@ def group_key(masked_text: str) -> str:
     text = re.sub(r"\[링크\d+: [^\]]*\]", "[링크]", masked_text)
     text = re.sub(r"\[([가-힣]+)\d+\]", r"[\1]", text)
     return re.sub(r"[\d\s]", "", text)
+
+
+# ── Claude에 보낼 입력 (명세 7장) ─────────────────────────
+
+TAG_OPEN, TAG_CLOSE = "<받은글>", "</받은글>"
+
+
+def wrap(text: str) -> str:
+    """받은 글을 태그로 감쌉니다. 글 안의 같은 태그는 무너뜨려 태그를 빠져나가지 못하게 합니다."""
+    inner = text.replace(TAG_OPEN, "<받은 글>").replace(TAG_CLOSE, "</받은 글>")
+    return f"{TAG_OPEN}{inner}{TAG_CLOSE}"
+
+
+def situation_text(situations: list[dict]) -> str:
+    parts = []
+    for s in situations:
+        extra = s.get("sent") or ([s["reason"]] if s.get("reason") else []) or s.get("handed") or []
+        parts.append(f"{s['name']} ({', '.join(extra)})" if extra else s["name"])
+    return ", ".join(parts) or "연락만 받음"
+
+
+def inputs_text(masked_inputs: dict) -> str:
+    lines = []
+    if masked_inputs.get("links"):
+        lines.append("링크: " + ", ".join(masked_inputs["links"]))
+    for key, title in (("company", "회사 이름"), ("biz_no", "사업자번호"), ("country", "근무 국가")):
+        if masked_inputs.get(key):
+            lines.append(f"{title}: {masked_inputs[key]}")
+    return "\n".join(lines) or "없음"
+
+
+def analysis_input(masked_text: str, masked_inputs: dict, situations: list[dict]) -> str:
+    """분석 호출의 사용자 입력: 상황, 가린 입력, 가린 글만."""
+    return (
+        f"[지금 상황]\n{situation_text(situations)}\n\n"
+        f"[따로 넣은 입력]\n{inputs_text(masked_inputs)}\n\n"
+        f"[받은 글]\n{wrap(masked_text)}"
+    )

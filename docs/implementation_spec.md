@@ -184,7 +184,7 @@ min_level = 3             # 여행경보 3단계(출국권고) 이상
 | `inputs` | `{"links": [str], "company": str, "biz_no": str, "country": str}` (빈 값은 `""`, `[]`) | 안 보냄 |
 | `masked_inputs` | `inputs`를 가린 것. `{"links": ["[링크2: x.com]"], "company": "○○물류", "biz_no": "[사업자1]", "country": "캄보디아"}` | 보냄 |
 | `analysis` | Claude의 분석 답 **그대로** (거르기 전). 실패하면 `None` | 요약에 넣음 |
-| `factors` | `{이름: {"grade", "sources": [찾은 곳], "evidence": [str], "detail": str}}` | 요약에 넣음 |
+| `factors` | `{이름: {"name", "grade", "sources": [찾은 곳], "evidence": [str], "detail": str, "tools": [만든 도구]}}` | 요약에 넣음 |
 | `rejected` | 근거가 가린 글에 없어 버린 Claude 요소 `[{"name", "evidence"}]` | 안 보냄 |
 | `next_action`, `next_reason` | `choose`가 고른 행동과 이유. 고를 것이 없으면 `None` | - |
 | `done` | `[{"action", "reason", "level_before", "level_after"}]` (덧붙이기만 함) | 요약에 넣음 |
@@ -316,9 +316,10 @@ situation_factors(situations) -> list[Factor]
 text_factors(analysis, masked_text, masked_inputs, pay_check=True) -> (list[Factor], rejected)
 answer_factors(answers) -> list[Factor]
 tool_factors(results, targets, masked_inputs) -> (list[Factor], notes)
-merge(*factor_lists) -> dict[str, Factor]     # 이름별 하나, 갈래는 높은 쪽, sources·evidence는 합침
+merge(*factor_lists) -> dict[str, Factor]     # 이름별 하나, 갈래는 높은 쪽, sources·evidence·tools는 합침
 decide(factors, failed: bool) -> (score, level, level_reason)
 failed(analysis, results) -> bool             # 분석 실패 또는 결과 어딘가에 "조회 실패"
+all_factors(state, pay_check) -> (factors, rejected, notes)   # 위 함수로 State에서 처음부터 다시 만듦 (score 노드)
 ```
 
 ### 5.2 상황에서 생기는 것 (`찾은 곳: 상황`)
