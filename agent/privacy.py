@@ -52,7 +52,9 @@ SENDER_TAGS = re.compile(r"\[(?:Web발신|웹발신|국외발신|국제발신|�
 EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])")
 
 _URL_CHARS = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]"
-URL = re.compile(rf"(?i)\bhttps?://{_URL_CHARS}+")
+URL = re.compile(  # 한글에 붙은 주소 (상담받기http://…), 한글 도메인, 오타 hhttp://
+    rf"(?i)(?<![A-Za-z0-9])h?https?://(?:(?:[가-힣a-z0-9-]+\.)+[a-z]{{2,}}(?::\d{{2,5}})?(?:[/?#]{_URL_CHARS}*)?|{_URL_CHARS}+)"
+)
 BARE_URL = re.compile(
     rf"(?i)(?<![A-Za-z0-9@._\-/])(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
     rf"(?::\d{{2,5}})?(?:/{_URL_CHARS}*)?"
@@ -99,22 +101,24 @@ ADDRESS = re.compile(
     )
 )
 
-_MESSENGER_KW = r"(?:카카오톡|카톡|텔레그램|텔레|라인|오픈채팅|위챗|ID|id|Id|아이디)"
+_MESSENGER_KW = r"(?:카카오\s?톡|카\s?톡|[Kk]akao(?:[Tt]alk)?|[Kk]atok|텔레그램|텔레|라인|오픈채팅|위챗|ID|id|Id|아이디)"
 MESSENGER = re.compile(
-    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:추가|검색))?\s*[:：]?\s*)"
+    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|추가|검색))?\s*[:：]?\s*)"
     rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
 )
 AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
 
 TITLES = ("과장", "대리", "팀장", "실장", "부장", "차장", "이사", "대표", "매니저", "주임", "사원", "담당자", "님", "씨")
-NAME = re.compile(rf"(?<![가-힣])(?P<name>[가-힣]{{2,4}})(?P<sp>\s?)(?P<title>{'|'.join(TITLES)})")
+NAME = re.compile(
+    rf"(?<![가-힣])(?P<open>[\[(【]?)(?P<name>[가-힣]{{2,4}})(?P<close>[\])】]?)(?P<sp>\s?)(?P<title>{'|'.join(TITLES)})"
+)
 NOT_NAMES = {
     "고객", "회원", "지원자", "구직자", "담당자", "담당", "여러분", "사장", "선생", "학생", "기사", "본인",
     "상담", "관리자", "직원", "알바", "근무자", "신청자", "합격자", "면접자", "부모", "친구", "손님", "사모",
     "강사", "교수", "의사", "원장", "소장", "점장", "센터장", "인사", "채용", "모집", "포장", "아가", "작가",
     "대표", "고객센터", "어르신", "환자", "보호자", "기업", "업체", "협력", "파트너", "신입", "정규직", "계약직",
     "경력", "일반", "현장", "사무", "영업", "생산", "물류", "배송", "판매", "정식", "공동", "우수", "모든", "업무",
-    "상담원", "온라인", *TITLES,
+    "상담원", "온라인", "광고", "공지", "안내", "알림", "긴급", "필독", "급구", "구인", "구직", *TITLES,
 }
 NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국")
 NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
@@ -226,7 +230,7 @@ class _Masker:
         text = ADDRESS.sub(lambda m: self.put("주소", " ".join(m.group().split()), m.group().strip()), text)
 
         def messenger(m):
-            value = m.group("id").rstrip(".")
+            value = m.group("id").rstrip(".-")
             rest = m.group("id")[len(value):]
             return m.group("kw") + self.put("메신저", value.lstrip("@").lower(), value) + rest
 
@@ -242,7 +246,10 @@ class _Masker:
                 or (value[-2:] + title) in NOT_NAME_WORDS
             ):
                 return m.group()
-            return self.put("이름", value, value) + m.group("sp") + title
+            open_, close = m.group("open"), m.group("close")
+            if open_ and close:  # "[김소율] 매니저" → "[이름1] 매니저"
+                open_ = close = ""
+            return open_ + self.put("이름", value, value) + close + m.group("sp") + title
 
         return NAME.sub(name, text)
 

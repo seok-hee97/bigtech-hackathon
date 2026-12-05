@@ -11,7 +11,7 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태:** 부록 D 1, 3, 4, 5, 6, 9, 10단계(공통 약속, 가리기, 점수, 조회 도구, 그래프, 화면, C와 시험 코드)를 했습니다. 남은 것: 2단계(데이터 나누기), 7단계(KcELECTRA 학습, RunPod), 8단계(`rules/` 출처 확인과 시나리오 60 + 20건 작성), 11단계(시험 실행). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다.
+**지금 상태:** 부록 D 1~6, 9, 10단계(공통 약속, 데이터 나누기, 가리기, 점수, 조회 도구, 그래프, 화면, C와 시험 코드)를 했습니다. 2단계는 Law&Order만 나눴고, 잡알리오 공고는 `DATA_GO_KR_KEY`를 넣은 뒤 받아서 다시 나눕니다. 남은 것: 7단계(합성 글과 KcELECTRA 학습, RunPod), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건, 보도 목록), 11단계(시험 실행). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다.
 
 ## 설치 (노트북)
 

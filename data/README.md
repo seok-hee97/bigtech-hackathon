@@ -23,6 +23,9 @@
 | `nps/` | 국민연금 가입 사업장 월별 파일 | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
 | `eval/` | 시나리오 시험 글 60, 조정용 20 | 한국어 | 80건 | 팀 작성 | T1, 규칙 맞추기 (부록 B.4) |
 | `synthetic/` | 합성 글 (RunPod에서 만듦) | 한국어 | 600건 | 팀이 만든 글 | KcELECTRA 학습만 |
+| `split/` | 나눈 글 ID, T2 ID, 보도 나눔 (git에 올림) | - | `split.csv` 1,026줄 (잡알리오 전) | - | 2단계 (부록 B.2) |
+| `processed/` | 정리하고 가린 학습·조정·시험 글 | 한국어 | 위와 같음 | 원래 데이터를 따름 | RunPod에 올림 |
+| `reports.txt` | 출처 보도 목록 (팀이 적음, 한 줄에 URL 하나) | - | - | - | 수법 카드 쪽 / T1 쪽 나누기 |
 
 ## 데이터별 설명
 
@@ -82,7 +85,8 @@ hf download Shouninger/ScamBench --repo-type dataset --local-dir scambench
 
 - **공공데이터포털 파일 2개** (KISA 2024, 국민연금 월별): 위 출처 페이지에서 '다운로드' 버튼을 누릅니다.
 - **EMSCAD (선택):** Kaggle 페이지에서 로그인하고 받습니다.
-- **잡알리오:** API로 받습니다 (2단계 코드).
+- **잡알리오:** API로 받습니다. 프로젝트 폴더에서 `python -m train.jobalio --peek`으로 항목 이름을 먼저 보고, `python -m train.jobalio --pages 10`으로 받습니다.
+- **나누기:** 받은 뒤 프로젝트 폴더에서 `python -m train.split`. `split/`과 `processed/`를 다시 만들고, 이미 나눈 Law&Order 글의 쪽은 바뀌지 않습니다.
 
 ## 쓰지 않는 데이터
 
