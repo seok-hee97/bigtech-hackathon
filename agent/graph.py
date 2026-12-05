@@ -1,0 +1,73 @@
+"""노드 연결: 갈림길, 반복, 한도 (기획서 부록 A.8, 구현 상세 명세 3.3).
+
+intake → mask → analyze → verify → score → (높음·시간 초과면 respond, 아니면 choose)
+choose → 조사 도구 4개 / ask_user → score → ... / finish·열린 조사 없음 → respond → 끝
+"""
+
+from __future__ import annotations
+
+import os
+
+from dotenv import load_dotenv
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+
+from agent.models import ENV_FILE, load_claude, load_threshold
+from agent.nodes import Nodes, after_choose, after_score
+from agent.state import TOOLS, AgentState
+from agent.tools import Tools
+
+LIVE_CONFIG = {"time_limit": 40, "claude_timeout": 8, "pay_check": True}  # 서비스 (명세 3.4)
+EVAL_CONFIG = {"time_limit": None, "claude_timeout": 30, "pay_check": True}  # 시험
+
+
+def build(claude=None, kcelectra=None, tools: Tools | None = None, checkpointer=None):
+    claude = claude if claude is not None else load_claude()
+    tools = tools if tools is not None else Tools(claude=claude)
+    nodes = Nodes(claude, kcelectra, tools)
+
+    g = StateGraph(AgentState)
+    for name in ("intake", "mask", "analyze", "verify", "score", "choose", "ask_user", "respond"):
+        g.add_node(name, getattr(nodes, name))
+    for name in TOOLS:
+        g.add_node(name, nodes.tool(name))
+
+    g.add_edge(START, "intake")
+    g.add_edge("intake", "mask")
+    g.add_edge("mask", "analyze")
+    g.add_edge("analyze", "verify")
+    g.add_edge("verify", "score")
+    g.add_conditional_edges("score", after_score, ["respond", "choose"])
+    g.add_conditional_edges("choose", after_choose, [*TOOLS, "ask_user", "respond"])
+    for name in (*TOOLS, "ask_user"):
+        g.add_edge(name, "score")
+    g.add_edge("respond", END)
+    return g.compile(checkpointer=checkpointer if checkpointer is not None else InMemorySaver())
+
+
+def run_config(thread_id: str, live: bool = True, **extra) -> dict:
+    base = LIVE_CONFIG if live else EVAL_CONFIG
+    return {"configurable": {"thread_id": thread_id, **base, **extra}}
+
+
+def system_mode() -> str:
+    load_dotenv(ENV_FILE)
+    mode = os.getenv("SYSTEM_MODE", "B")
+    if mode not in ("A", "B", "C"):
+        raise ValueError(f"SYSTEM_MODE는 A, B, C 중 하나: {mode}")
+    return mode
+
+
+def choose_mode() -> str:
+    load_dotenv(ENV_FILE)
+    mode = os.getenv("CHOOSE_MODE", "claude")
+    if mode not in ("claude", "fixed"):
+        raise ValueError(f"CHOOSE_MODE는 claude 또는 fixed: {mode}")
+    return mode
+
+
+def threshold_or_none() -> float | None:
+    try:
+        return load_threshold()
+    except (OSError, KeyError, ValueError):
+        return None

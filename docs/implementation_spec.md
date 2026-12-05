@@ -522,6 +522,7 @@ def decide(factors, failed):
 <받은글>…</받은글>
 ```
 
+- 따로 넣은 입력이 있으면 `[가린 글]` 앞에 `[따로 넣은 입력]`(가린 링크·사업자번호, 회사 이름, 국가)을 넣습니다.
 - 위험 요소는 찾은 곳과 상관없이 모두 '분석 결과'에 적고, 갈래와 찾은 곳을 괄호에 씁니다. 질문을 했으면 '조사 결과'에 `질문: q_side → 예`처럼 적습니다.
 - 링크는 늘 `[링크N: 호스트]`로 쓰고, 번호표의 원래 값, 확률, 기준값은 넣지 않습니다.
 
@@ -556,7 +557,7 @@ def guidance(situations, level, type_, missing):
     return out
 ```
 
-- `rows(cell)`은 `guide.csv`의 그 칸을 `order` 순으로 돌려줍니다. 각 줄에 연락처(`contacts.csv`)와 근거를 붙입니다.
+- `rows(cell)`은 `guide.csv`의 그 칸을 `order` 순으로 돌려줍니다. 각 줄에 연락처(`contacts.csv`)와 근거를 붙입니다. 줄 모양: `{"cell", "step", "sent", "contacts": [{"id", "name", "phone", "url"}], "sources": [{"name", "url"}]}`
 - `unchecked_item`: '확인하지 못한 항목 목록' 줄입니다. 열려 있었지만 하지 않은 조사와 `조회 실패`가 난 조사를 적습니다 (예: "확인하지 못한 것: 링크 확인, 국민연금 (조회 실패)").
 - **피해 상황이 있어도 위험도가 낮음·확인 부족이면 '추가 확인 사항'을 긴급 대응 아래에 보여줍니다.** 정상 입사 뒤 서류를 보낸 경우에도 회사 대표번호로 확인하는 단계가 나와야 하기 때문입니다 (부록 B.4의 정상 4건).
 
@@ -585,6 +586,7 @@ def guidance(situations, level, type_, missing):
 
 - `prob`은 글마다 한 번 계산해 `eval/out/{날짜}/prob.json`에 저장하고 회차마다 씁니다.
 - `as_node="score"`로 넣으면 `score` 다음의 갈림길(`after_score`)을 다시 지나 `choose`로 갑니다. 다른 State 값은 바뀌지 않습니다.
+- 갈라진 가지는 같은 thread의 맨 끝이 됩니다. 이어 간 뒤의 `get_state`와 `Command(resume=...)`는 checkpoint_id가 없는 thread 설정으로 부릅니다 (`update_state`가 돌려준 설정은 갈라진 지점에 고정됨). 그래서 B의 기록과 두 체크포인트는 갈라지기 전에 먼저 저장합니다.
 
 ### 9.3 기록 한 줄
 

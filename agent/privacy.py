@@ -304,10 +304,13 @@ def group_key(masked_text: str) -> str:
 TAG_OPEN, TAG_CLOSE = "<받은글>", "</받은글>"
 
 
+def defuse(text: str) -> str:
+    """글 안의 <받은글> 태그를 무너뜨려 태그를 빠져나가지 못하게 합니다."""
+    return text.replace(TAG_OPEN, "<받은 글>").replace(TAG_CLOSE, "</받은 글>")
+
+
 def wrap(text: str) -> str:
-    """받은 글을 태그로 감쌉니다. 글 안의 같은 태그는 무너뜨려 태그를 빠져나가지 못하게 합니다."""
-    inner = text.replace(TAG_OPEN, "<받은 글>").replace(TAG_CLOSE, "</받은 글>")
-    return f"{TAG_OPEN}{inner}{TAG_CLOSE}"
+    return f"{TAG_OPEN}{defuse(text)}{TAG_CLOSE}"
 
 
 def situation_text(situations: list[dict]) -> str:
@@ -352,3 +355,104 @@ def summary_input(answer: str, sources: list[dict]) -> str:
     """웹 검색 요약 호출의 입력: 검색 답과 검색 결과 목록만 (받은 글은 넣지 않음)."""
     listing = "\n".join(f"- {s.get('title', '')}: {s['url']}" for s in sources) or "없음"
     return f"[검색 답]\n{answer}\n\n[검색 결과 목록]\n{listing}"
+
+
+# ── 조사 고르기 요약 (명세 7.2) ───────────────────────────
+
+TOOL_LABELS = {"check_company": "회사 확인", "check_url": "링크 확인", "check_overseas": "해외 확인",
+               "search_web": "웹 검색", "ask_user": "질문"}
+
+
+def _points(value: float) -> str:
+    return f"{value:g}점"
+
+
+def _factor_line(factors: dict, points: float) -> str:
+    if not factors:
+        return "없음 (0점)"
+    items = [f"{n} ({f['grade']}, {'·'.join(f['sources'])})" for n, f in factors.items()]
+    return ", ".join(items) + f" → {_points(points)}"
+
+
+def result_line(action: str, state: dict) -> str:
+    """조사 결과 한 줄 (요약과 화면이 같이 씀). 원래 값은 넣지 않음."""
+    if action == "ask_user":
+        answers = state.get("answers", {})
+        if not answers:
+            return "질문: 답 없음"
+        qid, picked = next(iter(answers.items()))
+        return f"질문: {qid} → {', '.join(picked) if picked else '건너뜀'}"
+    r = (state.get("results", {}).get(action) or {}).get("result")
+    label = TOOL_LABELS[action]
+    if r is None:
+        return f"{label}: 결과 없음"
+    if action == "check_company":
+        nps = r.get("국민연금")
+        if isinstance(nps, dict):
+            members = [p["가입자"] for p in nps.get("사업장", []) if p.get("가입자") is not None]
+            nps_text = f"같은 이름 {nps.get('같은이름', 0)}곳" + (f" (가입자 {members[0]}명)" if members else "")
+        else:
+            nps_text = str(nps)
+        return f"{label}: 국세청 {r.get('국세청')}, 국민연금 {nps_text}"
+    if action == "check_url":
+        parts = []
+        for link, item in r.items():
+            shown = f"{link[:-1]}: {item.get('도메인', '')}]"
+            if item.get("종류") != "보통":
+                parts.append(f"{shown} {item.get('종류')}, KISA {item.get('KISA')}")
+            elif isinstance(item.get("등록일수"), int):
+                parts.append(f"{shown} KISA {item.get('KISA')}, 등록 {item['등록일수']}일 전")
+            else:
+                parts.append(f"{shown} KISA {item.get('KISA')}, 등록일 {item.get('등록일')}")
+        return f"{label}: " + ("; ".join(parts) or "링크 없음")
+    if action == "check_overseas":
+        level = r.get("단계")
+        if not isinstance(level, int):
+            return f"{label}: {r.get('국가', '')} 여행경보 {level}"
+        return f"{label}: {r.get('국가', '')} 여행경보 {level}단계 ({r.get('범위', '')})"
+    if action == "search_web":
+        found = r.get("회사찾음")
+        if found not in ("있음", "없음"):
+            return f"{label}: {found}"
+        official = ", ".join(r.get("공식도메인", [])) or "없음"
+        reports = f"{len(r['사기보도'])}건" if r.get("사기보도") else "없음"
+        return f"{label}: 회사 {'찾음' if found == '있음' else '못 찾음'}, 공식 도메인 {official}, 사기 보도 {reports}"
+    return f"{label}: {r}"
+
+
+def outbound(state: dict, choices: list[str]) -> str:
+    """조사 고르기 호출의 입력. 번호표의 원래 값, 확률, 기준값은 넣지 않습니다."""
+    analysis = state.get("analysis")
+    targets = state.get("targets", {})
+    actions = [d["action"] for d in state.get("done", []) if d["action"] in TOOL_LABELS]
+    lines = [
+        "[상황]", situation_text(state.get("situations", [])), "",
+        "[분석 결과]",
+        f"유형: {analysis.get('유형', '모름') if analysis else '분석 실패'}",
+        f"위험 요소: {_factor_line(state.get('factors', {}), state.get('score', 0))}",
+        f"회사: {', '.join(targets.get('companies', [])) or '없음'}",
+        f"국가: {targets.get('country') or '없음'}", "",
+        "[조사 결과]", *([result_line(a, state) for a in actions] or ["아직 없음"]), "",
+        "[지금 상태]",
+        f"위험도: {state.get('level', '')}",
+        f"고를 수 있는 행동: {', '.join(choices)}",
+        "(도구는 각 1번, 질문은 1번)", "",
+    ]
+    if inputs_text(state.get("masked_inputs", {})) != "없음":
+        lines += ["[따로 넣은 입력]", inputs_text(state["masked_inputs"]), ""]
+    lines += ["[가린 글]", wrap(state["masked_text"])]
+    return "\n".join(lines)
+
+
+def baseline_prompt(masked_text: str, masked_inputs: dict, situations: list[dict]) -> str:
+    """C(Claude만)의 질문 (부록 C.1)."""
+    from agent import prompts
+
+    return prompts.BASELINE_TEMPLATE.format(
+        situations=situation_text(situations),
+        inputs=inputs_text(masked_inputs).replace("\n", ", "),
+        text=defuse(masked_text),
+        types=prompts.BASELINE_TYPES,
+        factors=prompts.BASELINE_FACTORS,
+        injection=prompts.INJECTION_RULE,
+    )

@@ -13,7 +13,25 @@ from langgraph.types import interrupt
 
 from agent import privacy, rules, score
 from agent.models import ClaudeFailed
-from agent.state import COUNT_KEYS, Inputs, SituationIn, check_situations, check_text
+from agent.state import (
+    CELL_EMERGENCY,
+    CELL_EXTRA,
+    CELL_MONEY,
+    CELL_STOP_COMMON,
+    CELL_STOP_TYPE,
+    COUNT_KEYS,
+    EMERGENCY_ORDER,
+    FIXED_ORDER,
+    NOTE_LOW,
+    NOTE_MONEY_UNKNOWN,
+    Inputs,
+    Level,
+    Reason,
+    Situation,
+    SituationIn,
+    check_situations,
+    check_text,
+)
 
 
 def opt(config: RunnableConfig | None, key: str, default=None):
@@ -120,6 +138,158 @@ class Nodes:
         q = question_payload((state.get("analysis") or {}).get("유형") or "모름")
         picked, waited = parse_answer(interrupt(q), q)
         return {"answers": {q["qid"]: picked}, "waited": state.get("waited", 0.0) + waited}
+
+
+    # ── 반복과 대응 (6단계) ──
+
+    @property
+    def tool_mode(self) -> str:
+        return self.tools.mode if self.tools is not None else "off"
+
+    def choose(self, state: dict, config: RunnableConfig) -> dict:
+        """분기 5 (명세 3.3): 열린 조사와 finish 중 하나."""
+        opts = open_actions(state, self.tool_mode)
+        if not opts:
+            return {"next_action": None, "next_reason": "열린 조사 없음"}
+        if state.get("choose_mode") == "fixed":
+            return {"next_action": first_in(FIXED_ORDER, opts), "next_reason": "정해진 순서"}
+        threshold = opt(config, "threshold", getattr(self.kcelectra, "threshold", None))
+        prob = state.get("prob")
+        blocked = state.get("mode") == "A" and prob is not None and threshold is not None and prob >= threshold
+        choices = opts if blocked else opts + ["finish"]
+        if len(choices) == 1:
+            return {"next_action": choices[0], "next_reason": "고를 것이 하나"}
+        try:
+            reply = self.claude.choose(privacy.outbound(state, choices), choices,
+                                       timeout=opt(config, "claude_timeout", 8))
+        except ClaudeFailed as e:
+            return {
+                "next_action": first_in(FIXED_ORDER, opts),
+                "next_reason": f"Claude 실패로 정해진 순서 ({e.reason})",
+                "counts": {"claude": e.calls, "fallback": 1},
+                "notes": [f"조사 고르기 실패 ({e.reason}), 정해진 순서로 대체"],
+            }
+        action = reply.value["행동"]
+        if action not in choices:  # 구조화 출력이라 생기지 않지만, 생기면 정해진 순서
+            action = first_in(FIXED_ORDER, opts)
+        return {"next_action": action, "next_reason": reply.value.get("이유", ""), "counts": {"claude": reply.calls}}
+
+    def respond(self, state: dict, config: RunnableConfig) -> dict:
+        """대응 고르기 (명세 8장)."""
+        type_ = (state.get("analysis") or {}).get("유형") or "모름"
+        out = {"guidance": build_guidance(state["situations"], state["level"], type_,
+                                          unchecked(state, self.tool_mode))}
+        if state.get("next_action") == "finish":
+            out["done"] = [{"action": "finish", "reason": state.get("next_reason", ""),
+                            "level_before": state["level"], "level_after": state["level"]}]
+        return out
+
+
+def open_actions(state: dict, tool_mode: str) -> list[str]:
+    """분기 4: 지금 할 수 있는 행동. 한 번 쓴 행동은 빠짐."""
+    if tool_mode == "off":
+        return []
+    used = {d["action"] for d in state.get("done", [])}
+    t = state.get("targets", {})
+    acts = []
+    if t.get("companies") or t.get("biz_nos"):
+        acts.append("check_company")
+    if t.get("links"):
+        acts.append("check_url")
+    if t.get("country"):
+        acts.append("check_overseas")
+    if t.get("companies"):
+        acts.append("search_web")
+    acts.append("ask_user")
+    return [a for a in acts if a not in used]
+
+
+def first_in(order, opts: list[str]) -> str:
+    return next(a for a in order if a in opts)
+
+
+def over_time(state: dict, config: RunnableConfig | None) -> bool:
+    limit = opt(config, "time_limit", 40)
+    if limit is None:
+        return False
+    return time.monotonic() - state.get("started_at", time.monotonic()) - state.get("waited", 0.0) > limit
+
+
+def after_score(state: dict, config: RunnableConfig) -> str:
+    """분기 3·6: 높음이거나 시간이 넘으면 respond."""
+    if state.get("level") == Level.HIGH or over_time(state, config):
+        return "respond"
+    return "choose"
+
+
+def after_choose(state: dict) -> str:
+    action = state.get("next_action")
+    return "respond" if action in (None, "finish") else action
+
+
+# ── 대응 (명세 8장) ──────────────────────────────────────
+
+
+def guide_rows(cell: str) -> list[dict]:
+    """guide.csv의 칸을 order 순으로. 연락처와 근거를 붙임."""
+    contacts = rules.contacts()
+    out = []
+    for row in rules.guide()[cell]:
+        out.append({
+            "cell": cell,
+            "step": row["step"],
+            "sent": row["sent"],
+            "contacts": [{k: contacts[c][k] for k in ("id", "name", "phone", "url")} for c in row["contacts"]],
+            "sources": row["sources"],
+        })
+    return out
+
+
+def build_guidance(situations: list[dict], level: str, type_: str, missing: list[str]) -> list[dict]:
+    order = {str(s): i for i, s in enumerate(EMERGENCY_ORDER)}
+    damage = sorted((s for s in situations if s["name"] != Situation.CONTACT_ONLY), key=lambda s: order[s["name"]])
+    low = level in (Level.LOW, Level.UNSURE)
+    out = []
+    if damage and low:
+        out += guide_rows(NOTE_LOW)
+    for s in damage:
+        if s["name"] == Situation.SENT_MONEY:
+            if s.get("reason") == Reason.UNKNOWN:
+                out += guide_rows(NOTE_MONEY_UNKNOWN)
+                out += guide_rows(CELL_MONEY[Reason.WORK]) + guide_rows(CELL_MONEY[Reason.IMPERSONATION])
+            else:
+                out += guide_rows(CELL_MONEY[Reason(s["reason"])])
+        elif s["name"] == Situation.SENT_INFO:
+            out += [r for r in guide_rows(CELL_EMERGENCY[Situation.SENT_INFO])
+                    if not r["sent"] or r["sent"] in s.get("sent", [])]
+        else:
+            out += guide_rows(CELL_EMERGENCY[Situation(s["name"])])
+    if not low:
+        out += guide_rows(CELL_STOP_COMMON)
+        if type_ in CELL_STOP_TYPE:
+            out += guide_rows(CELL_STOP_TYPE[type_])
+    else:
+        out += guide_rows(CELL_EXTRA)
+        step = "확인하지 못한 것: " + ", ".join(missing) if missing else "확인하지 못한 것: 없음"
+        out.append({"cell": CELL_EXTRA, "step": step, "sent": "", "contacts": [], "sources": []})
+    return out
+
+
+FAIL_LABELS = {"국세청": "국세청", "국민연금": "국민연금"}
+
+
+def unchecked(state: dict, tool_mode: str) -> list[str]:
+    """열려 있었지만 하지 않은 조사와 '조회 실패'가 난 조사 (명세 8장)."""
+    out = [privacy.TOOL_LABELS[a] for a in open_actions(state, tool_mode)]
+    if state.get("analysis") is None:
+        out.insert(0, "글 분석 (실패)")
+    for tool, envelope in (state.get("results") or {}).items():
+        r = envelope.get("result")
+        if tool == "check_company" and isinstance(r, dict):
+            out += [f"{k} (조회 실패)" for k in ("국세청", "국민연금") if r.get(k) == score.FAILED]
+        elif score.failed({}, {tool: envelope}):
+            out.append(f"{privacy.TOOL_LABELS[tool]} (조회 실패)")
+    return out
 
 
 def question_payload(type_: str) -> dict:

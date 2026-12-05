@@ -1,0 +1,202 @@
+"""6단계: 에이전트 반복 (구현 상세 명세 3.3, 9.2, 10장). 가짜 모델과 고정 결과만 씁니다."""
+
+import pytest
+from langgraph.types import Command
+
+from agent.graph import build, run_config
+from agent.models import EXAMPLES, FakeClaude, FakeKcElectra, Reply
+from agent.tools import FixedResultMissing, Tools
+
+EX1, EX2 = EXAMPLES["tune_example_1"], EXAMPLES["tune_example_2"]
+
+
+class Spy(FakeClaude):
+    """고르기에 넘어온 choices를 적어 둠. finish_first면 finish를 먼저 고름."""
+
+    def __init__(self, fail=(), finish_first=False):
+        super().__init__(fail)
+        self.choices, self.summaries, self.finish_first = [], [], finish_first
+
+    def choose(self, summary, choices, timeout=8):
+        self.choices.append(list(choices))
+        self.summaries.append(summary)
+        if self.finish_first and "finish" in choices:
+            self._start("choose")
+            return Reply({"행동": "finish", "이유": "더 볼 것 없음 (가짜)"})
+        return super().choose(summary, choices, timeout)
+
+
+def make(example, mode="B", choose_mode="claude", claude=None, tool_mode="fixed", situations=None, **conf):
+    claude = claude or Spy()
+    graph = build(claude=claude, kcelectra=FakeKcElectra(), tools=Tools(mode=tool_mode, claude=claude))
+    cfg = run_config(f"{example.get('id', 'x')}-{mode}", live=False, fixed_results=example["fixed_results"], **conf)
+    start = {"raw_text": example["text"], "inputs": example["inputs"],
+             "situations": situations or example["situations"], "mode": mode, "choose_mode": choose_mode}
+    return graph, cfg, start, claude
+
+
+def run(graph, cfg, start, answers):
+    """질문에서 멈추면 시나리오의 답으로 이어 감 (없으면 모르겠음)."""
+    out = graph.invoke(start, cfg)
+    while (snap := graph.get_state(cfg)).next:
+        qid = snap.interrupts[0].value["qid"]
+        out = graph.invoke(Command(resume=answers.get(qid, ["모르겠음"])), cfg)
+    return out
+
+
+def actions(out):
+    return [d["action"] for d in out["done"]]
+
+
+def test_example_1_end_to_end():
+    graph, cfg, start, claude = make(EX1)
+    graph.invoke(start, cfg)
+    snap = graph.get_state(cfg)
+    assert snap.next == ("ask_user",)
+    q = snap.interrupts[0].value
+    assert q["qid"] == "q_courier" and q["multi"] is True and "모르겠음" in q["exclusive"]
+    out = graph.invoke(Command(resume=EX1["answers"]["q_courier"]), cfg)
+    assert graph.get_state(cfg).next == ()
+    assert out["level"] == "높음" and out["level_reason"] == ["현금 수거·전달"]
+    assert actions(out) == ["analyze", "ask_user"]
+    assert out["counts"]["claude"] == 2 and claude.calls == ["analyze", "choose"]
+    cells = list(dict.fromkeys(r["cell"] for r in out["guidance"]))
+    assert cells == ["거래 중단 및 검증: 공통", "거래 중단 및 검증: 현금 수거·전달"]
+    assert claude.choices[0] == ["check_company", "search_web", "ask_user", "finish"]
+
+
+def test_example_2_end_to_end():
+    graph, cfg, start, claude = make(EX2)
+    out = run(graph, cfg, start, EX2["answers"])
+    assert [(d["action"], d["level_after"]) for d in out["done"]] == [
+        ("analyze", "낮음"), ("search_web", "낮음"), ("check_url", "주의"), ("ask_user", "높음")]
+    assert out["factors"]["공식과 다른 주소"]["sources"] == ["도구"]
+    assert out["counts"]["lookups"] == 2
+    assert [r["cell"] for r in out["guidance"]][-1] == "거래 중단 및 검증: 채용 사칭·정보 탈취"
+
+
+def test_each_action_once():
+    graph, cfg, start, claude = make(EX2, claude=Spy(finish_first=False))
+    out = run(graph, cfg, start, {})  # 질문에 모르겠음 → 주의에서 남은 회사 확인까지
+    assert sorted(actions(out)) == sorted(set(actions(out)))
+    assert "check_company" in actions(out)
+    for c in claude.choices:
+        assert len(c) == len(set(c))
+
+
+def test_high_goes_straight_to_respond():
+    graph, cfg, start, claude = make(EX1, situations=[{"name": "수거·전달 일을 함"}])
+    out = graph.invoke(start, cfg)
+    assert graph.get_state(cfg).next == ()
+    assert actions(out) == ["analyze"] and claude.calls == ["analyze"]
+    assert out["guidance"][0]["cell"] == "긴급: 수거·전달 일을 함"
+
+
+def test_mode_a_removes_finish():
+    graph, cfg, start, claude = make(EX1, mode="A")
+    graph.invoke(start, cfg)
+    assert graph.get_state(cfg).values["prob"] == 0.9
+    assert "finish" not in claude.choices[0]
+
+
+def test_mode_a_low_prob_keeps_finish():
+    graph, cfg, start, claude = make(EX2, mode="A")
+    graph.invoke(start, cfg)
+    assert graph.get_state(cfg).values["prob"] == 0.2 and "finish" in claude.choices[0]
+
+
+def test_single_choice_skips_claude():
+    example = {**EX1, "text": "재택 부업 하실 분 하루 1시간 카톡 문의 주세요", "inputs": {}, "fixed_results": {}}
+    graph, cfg, start, claude = make(example, mode="A", threshold=0.05)  # 다른 글의 확률 0.1 ≥ 0.05
+    graph.invoke(start, cfg)
+    assert graph.get_state(cfg).next == ("ask_user",)
+    assert "choose" not in claude.calls
+
+
+def test_claude_failure_falls_back_to_fixed_order():
+    graph, cfg, start, claude = make(EX2, claude=Spy(fail=("choose",)))
+    graph.invoke(start, cfg)
+    values = graph.get_state(cfg).values
+    assert values["next_action"] == "ask_user"  # 정해진 순서의 첫 행동
+    assert values["counts"]["fallback"] == 1 and values["notes"]
+
+
+def test_fixed_choose_mode_never_calls_claude():
+    graph, cfg, start, claude = make(EX2, choose_mode="fixed")
+    out = run(graph, cfg, start, EX2["answers"])
+    assert actions(out) == ["analyze", "ask_user"] and out["level"] == "높음"
+    assert claude.calls == ["analyze"]
+
+
+def test_tool_mode_off():
+    graph, cfg, start, claude = make(EX2, tool_mode="off")
+    out = graph.invoke(start, cfg)
+    assert graph.get_state(cfg).next == () and actions(out) == ["analyze"]
+    assert claude.calls == ["analyze"]
+
+
+def test_time_limit():
+    graph, cfg, start, claude = make(EX2, time_limit=0)
+    out = graph.invoke(start, cfg)
+    assert graph.get_state(cfg).next == () and actions(out) == ["analyze"]
+
+
+def test_fixed_result_missing_stops():
+    example = {**EX2, "fixed_results": {}}
+    graph, cfg, start, _ = make(example)
+    with pytest.raises(FixedResultMissing):
+        graph.invoke(start, cfg)
+
+
+def test_skip_question_keeps_level():
+    graph, cfg, start, _ = make(EX1)
+    graph.invoke(start, cfg)
+    out = graph.invoke(Command(resume=[]), cfg)
+    asked = [d for d in out["done"] if d["action"] == "ask_user"][0]
+    assert asked["level_before"] == asked["level_after"] == "낮음"
+    assert out["answers"] == {"q_courier": []}
+
+
+def test_waited_from_screen():
+    graph, cfg, start, _ = make(EX1)
+    graph.invoke(start, cfg)
+    graph.invoke(Command(resume={"buttons": ["현금·물건 전달"], "waited": 12.5}), cfg)
+    assert graph.get_state(cfg).values["waited"] == 12.5
+
+
+# ── 시험: B의 체크포인트에서 이어 가기 (명세 9.2) ────────
+
+
+def choose_points(graph, cfg):
+    history = list(graph.get_state_history(cfg))  # 새 것부터
+    chooses = [s for s in history if s.next == ("choose",)]
+    return chooses[-1], chooses[0]  # first_choose, last_choose
+
+
+def test_fork_b_fixed_from_first_choose():
+    graph, cfg, start, claude = make(EX2)
+    b = run(graph, cfg, start, EX2["answers"])
+    first, _ = choose_points(graph, cfg)
+    n_calls = len(claude.calls)
+    fork = graph.update_state(first.config, {"choose_mode": "fixed"}, as_node="score")
+    graph.invoke(None, fork)
+    q = graph.get_state(cfg).interrupts[0].value["qid"]  # 갈라진 가지가 이 thread의 맨 끝
+    bf = graph.invoke(Command(resume=EX2["answers"][q]), cfg)
+    assert actions(bf) == ["analyze", "ask_user"] and bf["level"] == "높음"
+    assert len(claude.calls) == n_calls  # Claude를 더 부르지 않음
+    assert actions(b) == ["analyze", "search_web", "check_url", "ask_user"]  # B는 그대로
+
+
+def test_fork_a_from_last_choose():
+    claude = Spy(finish_first=True)
+    graph, cfg, start, _ = make(EX1, claude=claude)
+    b = run(graph, cfg, start, EX1["answers"])
+    assert actions(b) == ["analyze", "finish"] and b["level"] == "낮음"
+    _, last = choose_points(graph, cfg)
+    fork = graph.update_state(last.config, {"mode": "A", "prob": 0.9}, as_node="score")
+    graph.invoke(None, fork)
+    assert "finish" not in claude.choices[-1]
+    snap = graph.get_state(cfg)
+    a = graph.invoke(Command(resume=EX1["answers"][snap.interrupts[0].value["qid"]]), cfg)
+    assert a["level"] == "높음" and "finish" not in actions(a)
+    assert a["analysis"] == b["analysis"]  # 분석은 B의 것 그대로
