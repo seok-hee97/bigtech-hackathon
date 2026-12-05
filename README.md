@@ -11,14 +11,14 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태:** 부록 D 1~6, 9, 10단계(공통 약속, 데이터 나누기, 가리기, 점수, 조회 도구, 그래프, 화면, C와 시험 코드)를 했고, 7단계의 코드(합성 글, 학습)를 만들었습니다. 2단계는 Law&Order만 나눴고, 잡알리오 공고는 `DATA_GO_KR_KEY`를 넣은 뒤 받아서 다시 나눕니다. 남은 것: 7단계 실행(RunPod), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건, 보도 목록, 수법 카드 30개, 정상 50건), 11단계(시험 실행). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다.
+**지금 상태:** 부록 D 1~6, 9, 10단계(공통 약속, 데이터 나누기, 가리기, 점수, 조회 도구, 그래프, 화면, C와 시험 코드)를 했고, 7단계의 코드(합성 글, 학습)를 만들었습니다. 2단계는 Law&Order 1,027건과 잡알리오 공고 989건을 나눴습니다 (2026-12-05, 공공데이터포털 키로 받음). 남은 것: 7단계 실행(RunPod), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건, 보도 목록, 수법 카드 30개, 정상 50건), 11단계(시험 실행). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다 (화면만. 시험은 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤).
 
 ## 설치 (노트북)
 
 준비물: Python 3.11, Anthropic API 키, 공공데이터포털 키
 
 ```bash
-# 1. 가상 환경과 패키지 (학습 패키지는 리눅스에서만 깔립니다)
+# 1. 가상 환경과 패키지 (torch·transformers도 깔리지만 노트북에서는 학습하지 않습니다. KcELECTRA 추론에만 씀)
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -52,9 +52,11 @@ streamlit run app.py
 시험 (시나리오는 `data/eval/scenarios.jsonl`, 8단계에서 팀이 씀):
 
 ```bash
-python -m eval.run --set tune --runs 1 --fake   # 가짜 모델로 흐름만 확인
-python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl
-python -m eval.metrics eval/out/2026-12-07      # 비교표 (실패한 사례는 errors.jsonl)
+python -m eval.scenarios                        # 시나리오 파일 확인 (통과해야 시험 시작)
+python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
+python -m eval.run --set tune --runs 1          # 조정용 20건, B만 (위험도 규칙 맞추기, eval/out/{날짜}-tune)
+python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl (.env의 FAKE_MODELS를 비운 뒤)
+python -m eval.metrics eval/out/2026-12-07      # 비교표 (실패한 사례는 errors.jsonl, 경고는 metrics.json의 warnings)
 python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항)
 python -m eval.grading eval/out/2026-12-07 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
@@ -70,11 +72,15 @@ python -m eval.rag                              # 질문 20개 (data/eval/rag_qu
 
 ## 학습 (RunPod만)
 
+RunPod에 올리는 것: `data/processed/`, `data/upload/`, `data/cards.jsonl`(합성 글을 만들 때), 사람이 표시한 `data/synthetic/check.csv`(600건과 학습 전). `data/split/`은 `git pull`로 받습니다. **`data/` 전체를 올리지 않습니다** (원래 글과 RunPod에 올릴 수 없는 데이터가 있음, `data/README.md`). 노트북으로 받는 것: `data/synthetic/`(합성 글과 `check.csv`, `--final` 때 다시 올림)과 `models/`.
+
+RunPod 이미지에 torch가 이미 있으면 `pip install -r requirements.txt`가 다른 판으로 바꿀 수 있습니다. 깐 뒤 GPU를 쓰는지 봅니다: `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"`
+
 ```bash
 python -m train.split                                   # 노트북: 나누고 가린 글을 data/processed/에 (RunPod에 올림)
 python -m train.kcelectra --prepare                     # 노트북: 팀이 쓴 정상 50건·시나리오를 가려 data/upload/에 (RunPod에 올림)
-python -m train.synth --model gemma4:31b --first 100    # RunPod: 합성 글 100건 → data/synthetic/check.csv의 '틀림(o)'에 표시
-python -m train.synth --model gemma4:31b                # RunPod: 600건까지 (5% 넘게 틀렸으면 멈춤 → 고친 뒤 --restart --first 100)
+python -m train.synth --model gemma4:31b --first 100    # RunPod: 합성 글 100건 → check.csv를 노트북에서 '틀림(o)'에 표시해 다시 올림
+python -m train.synth --model gemma4:31b                # RunPod: 600건까지 (본 100건이 없거나 5% 넘게 틀렸으면 멈춤 → 고친 뒤 --restart --first 100)
 python -m train.kcelectra                               # RunPod: 1차 학습 (최종은 --final, --prepare에 시나리오가 있어야 함)
 ```
 
