@@ -464,9 +464,13 @@ def result_line(action: str, state: dict) -> str:
         return f"{label}: 결과 없음"
     if action == "check_company":
         nps = r.get("국민연금")
-        if isinstance(nps, dict):
-            members = [p["가입자"] for p in nps.get("사업장", []) if p.get("가입자") is not None]
-            nps_text = f"같은 이름 {nps.get('같은이름', 0)}곳" + (f" (가입자 {members[0]}명)" if members else "")
+        if isinstance(nps, dict):  # 이름으로 찾으므로 같은 회사인지는 모름 (기획서 A.2)
+            places = " / ".join(
+                (f"가입자 {p['가입자']}명" if p.get("가입자") is not None else "가입자 모름")
+                + f", 등록 {p.get('등록', '모름')}" + (", 탈퇴" if p.get("탈퇴") else "")
+                for p in nps.get("사업장", []))
+            nps_text = f"같은 이름의 사업장 {nps.get('같은이름', 0)}곳 (같은 회사인지는 모름" + (
+                f"; {places})" if places else ")")
         else:
             nps_text = str(nps)
         return f"{label}: 국세청 {r.get('국세청')}, 국민연금 {nps_text}"
@@ -474,7 +478,9 @@ def result_line(action: str, state: dict) -> str:
         parts = []
         for link, item in r.items():
             shown = f"{link[:-1]}: {item.get('도메인', '')}]"
-            if item.get("종류") != "보통":
+            if item.get("종류") == "짧은 주소":  # 열지 않으므로 실제 주소를 모름 (기획서 A.4)
+                parts.append(f"{shown} 짧은 주소, 실제 주소를 알 수 없음 (열지 않음), KISA {item.get('KISA')}")
+            elif item.get("종류") != "보통":
                 parts.append(f"{shown} {item.get('종류')}, KISA {item.get('KISA')}")
             elif isinstance(item.get("등록일수"), int):
                 parts.append(f"{shown} KISA {item.get('KISA')}, 등록 {item['등록일수']}일 전")
@@ -497,10 +503,44 @@ def result_line(action: str, state: dict) -> str:
         found = r.get("회사찾음")
         if found not in ("있음", "없음"):
             return f"{label}: {found}"
-        official = ", ".join(r.get("공식도메인", [])) or "없음"
+        official = ", ".join(r.get("공식도메인", []))
+        official = f"{official} (검색으로 추정)" if official else "없음"
         reports = f"{len(r['사기보도'])}건" if r.get("사기보도") else "없음"
-        return f"{label}: 회사 {'찾음' if found == '있음' else '못 찾음'}, 공식 도메인 {official}, 사기 보도 {reports}"
+        return (f"{label}: 회사 {'찾음' if found == '있음' else '못 찾음'}, 공식 도메인 {official}, "
+                f"공식 채용 페이지에 같은 공고 {r.get('공식공고') or '모름'}, 사기 보도 {reports}")
     return f"{label}: {r}"
+
+
+GRADE_WORDS = {"강": "강한 요소", "보통": "보통 요소", "약함": "약한 요소"}
+FROM_WORDS = {"글": "글", "코드": "코드 계산", "답": "사용자 답", "상황": "고른 상황", "도구": "조사 결과"}
+
+
+def level_line(v: dict) -> str:
+    """위험도를 정한 요소 (기획서 A.3): 강한 요소 '돈 먼저 요구' (근거: '…') → 높음."""
+    parts = []
+    for name in v.get("level_reason") or []:
+        f = v["factors"][name]
+        ev = next((unmask(e, v["redaction_map"]) for e in f["evidence"] if e), "")
+        why = f"근거: '{ev}'" if ev and set(f["sources"]) & {"글", "코드"} else "·".join(
+            FROM_WORDS.get(s, s) for s in f["sources"])
+        parts.append(f"{GRADE_WORDS.get(f['grade'], f['grade'])} '{name}' ({why})")
+    return ", ".join(parts) + f" → {v['level']}" if parts else ""
+
+
+def confirmed_line(company: dict) -> str:
+    """조사로 확인된 것 (기획서 A.2). 폐업·휴업이거나 국세청에 없으면 '회사는 있음'으로 보이지 않음."""
+    nts, nps = company.get("국세청"), company.get("국민연금")
+    if nts in ("폐업", "휴업", "국세청에 없음"):
+        return ""
+    found = []
+    if nts == "계속":
+        found.append("국세청: 계속사업자")
+    if isinstance(nps, dict):
+        active = [p for p in nps.get("사업장", []) if not p.get("탈퇴")]
+        if active:
+            members = active[0].get("가입자")
+            found.append(f"국민연금: 같은 이름 {nps.get('같은이름', 0)}곳" + (f", 가입자 {members}명" if members else ""))
+    return ", ".join(found)
 
 
 def _done_line(d: dict, state: dict) -> str:

@@ -1,9 +1,9 @@
 name,grade,grade_alt,detector,meaning,basis,basis_url,quote,checked_on
-돈 먼저 요구,강,,claude,교육비·장비비·보증금·등록비·미션 입금,직업안정법 제32조,https://www.law.go.kr/법령/직업안정법/제32조,어떠한 명목으로든 응모자로부터 그 모집과 관련하여 금품을 받거나 그 밖의 이익을 취하여서는 아니 된다,
+돈 먼저 요구,강,,claude,교육비·장비비·보증금·등록비·미션 입금,직업안정법 제32조|채용절차법 제9조,https://www.law.go.kr/법령/직업안정법/제32조|https://www.law.go.kr/법령/채용절차의공정화에관한법률/제9조,어떠한 명목으로든 응모자로부터 그 모집과 관련하여 금품을 받거나 그 밖의 이익을 취하여서는 아니 된다,
 통장·카드 요구,강,,claude,통장·체크카드·비밀번호·OTP를 넘기거나 빌려 달라고 함,전자금융거래법 제6조 제3항|금감원 2020-07-06,https://www.law.go.kr/법령/전자금융거래법/제6조|https://www.fss.or.kr/fss/bbs/B0000188/view.do?nttId=15827&menuNo=200218,"정식 채용 이전 단계에서 신분증 사본, 통장 계좌번호 등을 요구시 무조건 거절",
 유심·휴대폰 요구,강,,claude,유심·휴대폰을 개통해 넘기라고 함,전기통신사업법 제30조,https://www.law.go.kr/법령/전기통신사업법/제30조,,
-현금 수거·전달,강,,claude,모르는 사람에게서 현금·물건을 받아 전달·입금,형법 제347조|대법원 2024도10141|금감원 2026-10-26,https://www.law.go.kr/법령/형법/제347조|https://www.law.go.kr/LSW/precInfoP.do?precSeq=599817|https://www.fss.or.kr/fss/bbs/B0000188/view.do?nttId=243940&menuNo=200218,,
-받은 돈 이체·환전,강,,claude,내 계좌로 받은 돈을 다른 계좌로 보내거나 상품권·코인으로 바꾸라고 함,형법 제347조|대법원 2024도10141,https://www.law.go.kr/법령/형법/제347조|https://www.law.go.kr/LSW/precInfoP.do?precSeq=599817,,
+현금 수거·전달,강,,claude,모르는 사람에게서 현금·물건을 받아 전달·입금,형법 제347조|형법 제32조|대법원 2024도10141|금감원 2026-10-26,https://www.law.go.kr/법령/형법/제347조|https://www.law.go.kr/법령/형법/제32조|https://www.law.go.kr/LSW/precInfoP.do?precSeq=599817|https://www.fss.or.kr/fss/bbs/B0000188/view.do?nttId=243940&menuNo=200218,,
+받은 돈 이체·환전,강,,claude,내 계좌로 받은 돈을 다른 계좌로 보내거나 상품권·코인으로 바꾸라고 함,형법 제347조|형법 제32조|대법원 2024도10141,https://www.law.go.kr/법령/형법/제347조|https://www.law.go.kr/법령/형법/제32조|https://www.law.go.kr/LSW/precInfoP.do?precSeq=599817,,
 인증번호·앱 설치 요구,강,,claude,면접·채용을 핑계로 링크의 앱 설치나 인증번호를 요구,금감원 소비자경보 2024-37호,https://www.fss.or.kr/fss/bbs/B0000188/view.do?nttId=189001&menuNo=200218,,
 면접·계약 없음,보통,,claude,면접이나 근로계약서 없이 바로 일을 시작,경찰청 해외 취업사기 주의 2025-10-21|대법원 2024도10141,https://www.korea.kr/news/policyNewsView.do?newsId=148952596|https://www.law.go.kr/LSW/precInfoP.do?precSeq=599817,서면 계약서와 회사 등록번호 확인하기,
 채용 전 신분증·계좌번호 요구,보통,,claude,정식 채용 전에 신분증 사본이나 계좌번호를 요구,금감원 2020-07-06|고용노동부 거짓 구인광고 안내 (정책브리핑 2025-12-24),https://www.fss.or.kr/fss/bbs/B0000188/view.do?nttId=15827&menuNo=200218|https://www.korea.kr/news/policyNewsView.do?newsId=148957053,,

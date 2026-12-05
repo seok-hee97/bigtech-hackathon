@@ -16,14 +16,14 @@ import uuid
 import streamlit as st
 from langgraph.types import Command
 
-from agent import rag, rules
+from agent import rag, rules, score
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, load_claude, load_kcelectra
 from agent.nodes import answer_problem
-from agent.privacy import TOOL_LABELS, check_links, result_line, unmask
+from agent.privacy import TOOL_LABELS, check_links, confirmed_line, level_line, result_line, unmask
 from agent.score import TRAVEL_NOTE
 from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
-from agent.tools import Tools
+from agent.tools import Tools, mofa_page
 
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
 DATA_SOURCES = (
@@ -126,7 +126,7 @@ def run_baseline(ss, text, inputs, situations) -> None:
 def capture_view(ss) -> None:
     """캡처 이미지 → 글 (12단계 선택 기능). 원래 이미지가 Claude에 가므로 따로 동의받고, 옮긴 글은 사용자가 고친 뒤 확인."""
     with st.expander("캡처 이미지로 넣기 (선택)"):
-        image = st.file_uploader("문자·메신저 대화 캡처 (PNG, JPG, WEBP, 5MB 이하)", type=["png", "jpg", "jpeg", "webp"],
+        image = st.file_uploader("문자·메신저 대화 캡처 (PNG, JPG, WEBP, GIF, 5MB 이하)", type=["png", "jpg", "jpeg", "webp", "gif"],
                                  key="capture")
         agree = st.checkbox(
             "캡처 이미지는 **가리기 전 그대로**(보이는 이름·번호·계좌 포함) Claude(Anthropic)에 보내 글로 옮기는 데 "
@@ -208,15 +208,23 @@ def question_view(ss) -> None:
 def highlighted(masked_text: str, factors: dict, redaction_map: dict) -> str:
     """원래 값을 되살린 글에 근거를 색칠 (기획서 4.2 ⑦: 원래 값은 화면에서만 되살림)."""
     shown = unmask(masked_text, redaction_map)
-    out = html.escape(shown)
+    spans = []
     for f in factors.values():
         if "글" not in f["sources"] and "코드" not in f["sources"]:
             continue
         for ev in f["evidence"]:
-            ev = unmask(ev, redaction_map) if ev else ev
-            if ev and ev in shown:
-                out = out.replace(html.escape(ev), f"<mark title='{html.escape(f['name'])}'>{html.escape(ev)}</mark>")
-    return out.replace("\n", "<br>")
+            span = score.evidence_span(shown, unmask(ev, redaction_map)) if ev else None
+            if span:
+                spans.append((*span, f["name"]))
+    out, end = [], 0
+    for start, stop, name in sorted(spans):
+        if start < end:  # 겹치면 앞의 것만
+            continue
+        out += [html.escape(shown[end:start]),
+                f"<mark title='{html.escape(name)}'>{html.escape(shown[start:stop])}</mark>"]
+        end = stop
+    out.append(html.escape(shown[end:]))
+    return "".join(out).replace("\n", "<br>")
 
 
 def source_links(sources: list[dict]) -> str:
@@ -232,7 +240,7 @@ def result_view(ss) -> None:
         unsafe_allow_html=True,
     )
     if v.get("level_reason"):
-        st.write("정한 요소: " + ", ".join(v["level_reason"]))
+        st.write(level_line(v))
     if v.get("analysis"):
         st.caption(f"유형 (추정): {v['analysis']['유형']}")
 
@@ -264,10 +272,13 @@ def result_view(ss) -> None:
                 when = envelope["queried_at"] or "정해진 결과 (시연용)"
                 st.caption(f"조회 시각: {when} · 출처: {source_links(envelope['sources']) or '없음'}")
     company = (v.get("results", {}).get("check_company") or {}).get("result") or {}
-    if company.get("국세청") == "계속" or isinstance(company.get("국민연금"), dict):
-        st.info("확인된 것: 회사는 있지만 연락한 사람이 그 회사 직원인지는 모릅니다. 회사 대표번호로 직접 확인하세요.")
+    if found := confirmed_line(company):
+        st.info(f"확인된 것: {found}. 회사는 있지만 연락한 사람이 그 회사 직원인지는 모릅니다. "
+                "회사 대표번호로 직접 확인하세요.")
     if TRAVEL_NOTE in v.get("notes", []):
-        st.warning(f"{TRAVEL_NOTE}: [외교부 해외안전여행](https://www.0404.go.kr)에서 그 나라의 경보 지역을 보세요.")
+        overseas = (v.get("results", {}).get("check_overseas") or {}).get("result") or {}
+        page = mofa_page(overseas.get("국가") or v.get("targets", {}).get("country", ""))
+        st.warning(f"{TRAVEL_NOTE}: [외교부 해외안전여행]({page})에서 그 나라의 경보 지역을 보세요.")
     for note in v.get("notes", []):
         if note != TRAVEL_NOTE:
             st.caption(f"참고: {note}")

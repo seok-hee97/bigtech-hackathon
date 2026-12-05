@@ -54,6 +54,8 @@ FIXED_SOURCES = {
     "check_url": [SOURCES["kisa"], SOURCES["rdap"]],
     "check_overseas": [SOURCES["mofa"]],
 }
+# 고정 결과에도 실제 조회와 같은 호출 수를 셈 (웹 검색 = 검색 1번 + 요약 1번의 Claude 호출). 시험의 비용 비교가 기울지 않게
+FIXED_COUNTS = {"search_web": {"web_search": 1, "claude": 2}}
 
 
 class FixedResultMissing(Exception):
@@ -70,6 +72,26 @@ def tool_mode() -> str:
 
 def now_kst() -> str:
     return datetime.now(KST).isoformat(timespec="seconds")
+
+
+def time_left(state: dict, conf: dict) -> float | None:
+    """40초 한도(명세 3.4)에서 남은 초. 시험처럼 한도가 없으면 None. 사용자가 답한 시간은 뺌."""
+    limit = conf.get("time_limit", 40)
+    if limit is None:
+        return None
+    return limit - (time.monotonic() - state.get("started_at", time.monotonic()) - state.get("waited", 0.0))
+
+
+def wait_for(state: dict, conf: dict, longest: float, attempts: int = 1) -> float:
+    """기다릴 초: 정한 값과 남은 시간 중 작은 값 (다시 묻는 호출은 두 번이 남은 시간 안에 들도록 나눔). 최소 1초."""
+    left = time_left(state, conf)
+    return longest if left is None else max(1.0, min(longest, left / attempts))
+
+
+def mofa_page(country: str) -> str:
+    """0404의 그 나라 페이지 (명세 2.7). 나라 표에 없거나 번호가 없으면 0404 첫 화면."""
+    row = rules.country(country)
+    return MOFA_PAGE.format(idx=row["idx_0404"]) if row and row["idx_0404"] else SOURCES["mofa"]["url"]
 
 
 def company_name(state: dict) -> str:
@@ -127,8 +149,10 @@ class Tools:
                 raise FixedResultMissing(f"{name}의 고정 결과가 시나리오에 없음")
             result = fixed[name]
             sources = FIXED_SOURCES.get(name) or [{"name": "웹 검색", "url": u} for u in (result or {}).get("출처", [])]
+            if name == "check_overseas":  # 시연에서도 0404의 그 나라 페이지로
+                sources = [{"name": SOURCES["mofa"]["name"], "url": mofa_page((result or {}).get("국가", ""))}]
             envelope = {"tool": name, "mode": "fixed", "queried_at": "", "sources": sources, "result": result}
-            return {"results": {name: envelope}, "counts": {"lookups": 1}}
+            return {"results": {name: envelope}, "counts": {"lookups": 1, **FIXED_COUNTS.get(name, {})}}
         if self.mode == "off":
             raise RuntimeError("TOOL_MODE=off에서는 도구가 열리지 않습니다")
         result, sources, counts, notes = getattr(self, name)(state, conf)
@@ -332,8 +356,7 @@ class Tools:
         country = state["targets"].get("country", "")
         row = rules.country(country)
         result = {"국가": country, "단계": FAILED, "범위": "", "지역": "", "작성일": ""}
-        page = MOFA_PAGE.format(idx=row["idx_0404"]) if row and row["idx_0404"] else SOURCES["mofa"]["url"]
-        sources = [{"name": SOURCES["mofa"]["name"], "url": page}]
+        sources = [{"name": SOURCES["mofa"]["name"], "url": mofa_page(country)}]
         notes: list[str] = []
         if row is None:
             notes.append(f"해외 확인: 나라 이름을 찾지 못함 ({country})")
@@ -382,7 +405,7 @@ class Tools:
     def worldjob(self, company: str) -> tuple[str, list[str]]:
         """같은 이름의 회사 공고가 있는지: 있음 / 없음 / 모름. 선택 기능이라 실패해도 '확인 부족'으로 만들지 않음."""
         if not self.key:
-            return UNKNOWN, []
+            return UNKNOWN, ["월드잡플러스: 키가 없어 조회하지 않음"]
         params = {"serviceKey": self.key, "pageNo": 1, "numOfRows": 100, "searchEntNm": company}
         for url in WORLDJOB_URLS:
             try:
@@ -403,11 +426,12 @@ class Tools:
         fail = {"회사찾음": FAILED, "공식도메인": [], "공식공고": "모름", "사기보도": [], "출처": []}
         counts = {"claude": 0, "web_search": 1}
         try:
-            search = self.claude.search(privacy.search_query(company, type_), timeout=SEARCH_TIMEOUT)
+            search = self.claude.search(privacy.search_query(company, type_),
+                                        timeout=wait_for(state, conf, SEARCH_TIMEOUT))
             counts["claude"] += search.calls
             answer, found = search.value
             reply = self.claude.summarize(privacy.summary_input(answer, found),
-                                          timeout=conf.get("claude_timeout", 8))
+                                          timeout=wait_for(state, conf, conf.get("claude_timeout", 8), attempts=2))
             counts["claude"] += reply.calls
         except ClaudeFailed as e:
             counts["claude"] += e.calls

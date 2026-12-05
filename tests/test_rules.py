@@ -103,6 +103,8 @@ def test_guide_rows():
             if r["sent"]:
                 assert cell == f"긴급: {Situation.SENT_INFO}"
                 assert r["sent"] in {s.value for s in Sent}
+            if r["country"]:  # 그 나라일 때만 보이는 줄 (대사관 번호)
+                assert cell == f"긴급: {Situation.ABROAD}" and rules.country(r["country"]), (cell, r["order"])
 
 
 def test_guide_numbers_are_contacts():

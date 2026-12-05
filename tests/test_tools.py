@@ -82,9 +82,14 @@ def test_fixed_mode_no_network(monkeypatch):
     for name in ("check_url", "search_web", "check_company"):
         out = t.run(name, state, config)
         assert out["results"][name]["result"] == EX2["fixed_results"][name]
-        assert out["results"][name]["mode"] == "fixed" and out["counts"] == {"lookups": 1}
+        assert out["results"][name]["mode"] == "fixed"
+        # 웹 검색은 실제와 같은 호출 수 (검색 1번 = Claude 2번)를 셈. 시험의 비용 비교가 기울지 않게
+        want = {"lookups": 1, "web_search": 1, "claude": 2} if name == "search_web" else {"lookups": 1}
+        assert out["counts"] == want, name
     with pytest.raises(T.FixedResultMissing):
         t.run("check_overseas", state, config)
+    kh = t.run("check_overseas", state, {"configurable": {"fixed_results": {"check_overseas": {"국가": "캄보디아", "단계": 3}}}})
+    assert kh["results"]["check_overseas"]["sources"][0]["url"] == "https://www.0404.go.kr/ntnSafetyInfo/259/detail"
 
 
 def test_off_mode_never_runs():
@@ -307,6 +312,13 @@ def test_worldjob(tmp_path, route, expected, noted):
     assert sources[-1]["name"] == "월드잡플러스 해외취업 모집공고"
     if isinstance(route, requests.ConnectionError):
         assert sum("worldjob31" in c for c in t.http.calls) == 2  # https 다음 http
+
+
+def test_worldjob_without_key_is_noted(tmp_path):
+    t = tools(tmp_path, {})
+    t.key = ""
+    assert t.worldjob("(주)한빛글로벌") == ("모름", ["월드잡플러스: 키가 없어 조회하지 않음"])
+    assert t.http.calls == []
 
 
 def test_country_lookup():

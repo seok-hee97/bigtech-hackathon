@@ -13,7 +13,7 @@ import unicodedata
 
 from agent import rules
 from agent.privacy import link_kind, registered_domain
-from agent.state import FACTORS, Grade, Level, Source
+from agent.state import FACTORS, Grade, Handed, Level, Reason, Sent, Situation, Source
 
 GRADE_RANK = {Grade.WEAK: 0, Grade.MEDIUM: 1, Grade.STRONG: 2}
 FAILED = "조회 실패"
@@ -53,24 +53,31 @@ def evidence_ok(evidence: str, masked_text: str) -> bool:
     return bool(n) and n in norm(masked_text)
 
 
+def evidence_span(text: str, evidence: str) -> tuple[int, int] | None:
+    """evidence_ok와 같이 띄어쓰기·문장부호를 무시하고 글에서 근거의 자리 (시작, 끝). 화면의 색칠에 씀."""
+    kept = [i for i, ch in enumerate(text) if norm(ch)]
+    key = norm(evidence or "")
+    at = "".join(text[i] for i in kept).find(key) if key else -1
+    return None if at < 0 else (kept[at], kept[at + len(key) - 1] + 1)
+
+
 # ── 상황 (명세 5.2) ──────────────────────────────────────
 
 
 def situation_factors(situations: list[dict]) -> list[dict]:
     out = []
     for s in situations:
-        name = s["name"]
-        if name == "개인정보를 보냄" and "인증번호·앱 설치" in s.get("sent", []):
-            out.append(factor("인증번호·앱 설치 요구", Source.SITUATION, "상황: 개인정보를 보냄 (인증번호·앱 설치)"))
-        elif name == "돈을 보냄" and s.get("reason") == "일·수익":
-            out.append(factor("돈 먼저 요구", Source.SITUATION, "상황: 돈을 보냄 (일·수익)"))
-        elif name == "통장·카드·유심을 넘김":
-            if "통장·카드" in s.get("handed", []):
-                out.append(factor("통장·카드 요구", Source.SITUATION, "상황: 통장·카드·유심을 넘김 (통장·카드)"))
-            if "유심·휴대폰" in s.get("handed", []):
-                out.append(factor("유심·휴대폰 요구", Source.SITUATION, "상황: 통장·카드·유심을 넘김 (유심·휴대폰)"))
-        elif name == "수거·전달 일을 함":
-            out.append(factor("현금 수거·전달", Source.SITUATION, "상황: 수거·전달 일을 함"))
+        name = s["name"]  # 이름은 agent/state.py의 것만 씀 (기획서 A.1)
+        if name == Situation.SENT_INFO and Sent.CODE_APP in s.get("sent", []):
+            out.append(factor("인증번호·앱 설치 요구", Source.SITUATION, f"상황: {name} ({Sent.CODE_APP})"))
+        elif name == Situation.SENT_MONEY and s.get("reason") == Reason.WORK:
+            out.append(factor("돈 먼저 요구", Source.SITUATION, f"상황: {name} ({Reason.WORK})"))
+        elif name == Situation.HANDED:
+            for item, fname in ((Handed.BANK, "통장·카드 요구"), (Handed.SIM, "유심·휴대폰 요구")):
+                if item in s.get("handed", []):
+                    out.append(factor(fname, Source.SITUATION, f"상황: {name} ({item})"))
+        elif name == Situation.COURIER:
+            out.append(factor("현금 수거·전달", Source.SITUATION, f"상황: {name}"))
     return out
 
 

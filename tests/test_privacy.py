@@ -117,3 +117,44 @@ def test_tags_cannot_be_closed_from_inside():
     wrapped = privacy.wrap(text)
     assert wrapped.count("<받은글>") == 1 and wrapped.count("</받은글>") == 1
     assert privacy.baseline_prompt(text, {}, []).count("</받은글>") == 1
+
+
+# ── 화면에 보이는 줄 (기획서 A.2, A.3, A.4) ──────────────
+
+
+def test_level_line_has_grade_and_evidence():
+    from agent.privacy import level_line
+
+    v = {"level": "높음", "level_reason": ["돈 먼저 요구"], "redaction_map": {},
+         "factors": {"돈 먼저 요구": {"grade": "강", "sources": ["글"], "evidence": ["교육비 30만 원 입금 후 업무 시작"]}}}
+    assert level_line(v) == "강한 요소 '돈 먼저 요구' (근거: '교육비 30만 원 입금 후 업무 시작') → 높음"
+    v = {"level": "높음", "level_reason": ["현금 수거·전달"], "redaction_map": {},
+         "factors": {"현금 수거·전달": {"grade": "강", "sources": ["답"], "evidence": []}}}
+    assert level_line(v) == "강한 요소 '현금 수거·전달' (사용자 답) → 높음"  # 기획서 4.1 예시 1
+    assert level_line({"level": "낮음", "level_reason": [], "factors": {}, "redaction_map": {}}) == ""
+
+
+def test_confirmed_line_not_for_closed_company():
+    from agent.privacy import confirmed_line
+
+    nps = {"같은이름": 1, "사업장": [{"가입자": 12, "등록": "2019-03", "탈퇴": False}]}
+    assert confirmed_line({"국세청": "계속", "국민연금": nps}) == "국세청: 계속사업자, 국민연금: 같은 이름 1곳, 가입자 12명"
+    assert confirmed_line({"국세청": "폐업", "국민연금": nps}) == ""  # 강한 요소 옆에 '회사는 있음'이 뜨지 않게
+    assert confirmed_line({"국세청": "사업자번호 없음", "국민연금": {**nps, "사업장": [{"탈퇴": True}]}}) == ""
+    assert confirmed_line({"국세청": "사업자번호 없음", "국민연금": "없음"}) == ""
+
+
+def test_result_lines_use_plan_wording():
+    from agent.privacy import result_line
+
+    def line(action, r):
+        return result_line(action, {"results": {action: {"result": r}}})
+
+    company = line("check_company", {"국세청": "사업자번호 없음", "국민연금": {
+        "같은이름": 2, "사업장": [{"가입자": 12, "등록": "2019-03", "탈퇴": False}, {"가입자": None, "등록": "모름", "탈퇴": True}]}})
+    assert company == ("회사 확인: 국세청 사업자번호 없음, 국민연금 같은 이름의 사업장 2곳 (같은 회사인지는 모름; "
+                       "가입자 12명, 등록 2019-03 / 가입자 모름, 등록 모름, 탈퇴)")
+    short = line("check_url", {"[링크1]": {"도메인": "bit.ly", "종류": "짧은 주소", "KISA": "없음"}})
+    assert "실제 주소를 알 수 없음 (열지 않음)" in short
+    web = line("search_web", {"회사찾음": "있음", "공식도메인": ["oo.co.kr"], "공식공고": "없음", "사기보도": [], "출처": []})
+    assert web == "웹 검색: 회사 찾음, 공식 도메인 oo.co.kr (검색으로 추정), 공식 채용 페이지에 같은 공고 없음, 사기 보도 없음"

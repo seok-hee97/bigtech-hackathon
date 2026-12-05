@@ -35,6 +35,7 @@ def test_example_1_question_then_result(app):
     assert app.session_state.phase == "done"
     page = " ".join(m.value for m in app.markdown)
     assert "위험도: 높음" in page
+    assert "강한 요소 '현금 수거·전달' (사용자 답) → 높음" in page  # 기획서 4.1의 예시 1
     assert "거래 중단 및 검증: 현금 수거·전달" in page
     assert "법률 자문이 아닙니다" in " ".join(c.value for c in app.caption)
 

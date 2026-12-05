@@ -67,7 +67,7 @@ def test_unknown_type_only_common():
 def test_rows_carry_contacts_and_sources():
     rows = build_guidance([{"name": "해외에 있음"}], "높음", "해외 고수익 취업", [])
     first = rows[0]
-    assert {c["id"] for c in first["contacts"]} == {"mofa_consular", "kh_embassy"}
+    assert {c["id"] for c in first["contacts"]} == {"mofa_consular"}
     assert first["sources"] and first["sources"][0]["url"].startswith("https://")
 
 
@@ -80,3 +80,21 @@ def test_unchecked_lists_open_and_failed():
     }
     assert unchecked(state, "fixed") == ["링크 확인", "웹 검색", "질문", "국민연금 (조회 실패)"]
     assert unchecked({**state, "analysis": None}, "off")[0] == "글 분석 (실패)"
+
+
+def test_embassy_row_only_for_that_country():
+    # 캄보디아 대사관 번호는 근무 국가가 캄보디아일 때만 (다른 나라에서 틀린 연락처가 되지 않게)
+    def steps(country):
+        rows = build_guidance([{"name": "해외에 있음"}], "높음", "해외 고수익 취업", [], country)
+        return [r["step"] for r in rows if r["cell"] == "긴급: 해외에 있음"]
+    assert any("+855-92-555-235" in s for s in steps("캄보디아"))
+    assert any("+855-92-555-235" in s for s in steps("KH"))
+    for other in ("라오스", "미얀마", "", "없는 나라"):
+        assert not any("+855" in s for s in steps(other)), other
+        assert any("+82-2-3210-0404" in s for s in steps(other))
+
+
+def test_courier_reduction_keeps_legal_condition():
+    rows = build_guidance([{"name": "수거·전달 일을 함"}], "높음", "현금 수거·전달", [])
+    step = next(r["step"] for r in rows if "감경" in r["step"])
+    assert step.startswith("통신사기피해환급법·범죄수익은닉법 위반으로 처벌될 때")

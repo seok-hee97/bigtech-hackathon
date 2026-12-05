@@ -13,6 +13,7 @@ from langgraph.types import interrupt
 
 from agent import privacy, rules, score
 from agent.models import ClaudeFailed
+from agent.tools import time_left, wait_for
 from agent.state import (
     CELL_EMERGENCY,
     CELL_EXTRA,
@@ -161,9 +162,12 @@ class Nodes:
         choices = opts if blocked else opts + ["finish"]
         if len(choices) == 1:
             return {"next_action": choices[0], "next_reason": "고를 것이 하나"}
+        if (state.get("counts") or {}).get("fallback"):  # 앞에서 고르기가 실패했으면 다시 기다리지 않음 (A.7)
+            return {"next_action": first_in(FIXED_ORDER, opts), "next_reason": "앞의 고르기 실패로 정해진 순서"}
         try:
             reply = self.claude.choose(privacy.outbound(state, choices), choices,
-                                       timeout=opt(config, "claude_timeout", 8))
+                                       timeout=wait_for(state, conf(config), opt(config, "claude_timeout", 8),
+                                                        attempts=2))
         except ClaudeFailed as e:
             return {
                 "next_action": first_in(FIXED_ORDER, opts),
@@ -180,7 +184,8 @@ class Nodes:
         """대응 고르기 (명세 8장)."""
         type_ = (state.get("analysis") or {}).get("유형") or "모름"
         out = {"guidance": build_guidance(state["situations"], state["level"], type_,
-                                          unchecked(state, self.tool_mode))}
+                                          unchecked(state, self.tool_mode),
+                                          (state.get("targets") or {}).get("country", ""))}
         if state.get("next_action") == "finish":
             out["done"] = [{"action": "finish", "reason": state.get("next_reason", ""),
                             "level_before": state["level"], "level_after": state["level"]}]
@@ -210,11 +215,13 @@ def first_in(order, opts: list[str]) -> str:
     return next(a for a in order if a in opts)
 
 
+def conf(config: RunnableConfig | None) -> dict:
+    return (config or {}).get("configurable") or {}
+
+
 def over_time(state: dict, config: RunnableConfig | None) -> bool:
-    limit = opt(config, "time_limit", 40)
-    if limit is None:
-        return False
-    return time.monotonic() - state.get("started_at", time.monotonic()) - state.get("waited", 0.0) > limit
+    left = time_left(state, conf(config))
+    return left is not None and left < 0
 
 
 def after_score(state: dict, config: RunnableConfig) -> str:
@@ -241,6 +248,7 @@ def guide_rows(cell: str) -> list[dict]:
             "cell": cell,
             "step": row["step"],
             "sent": row["sent"],
+            "country": row["country"],
             "contacts": [{k: contacts[c][k] for k in ("id", "name", "phone", "url")} for c in row["contacts"]],
             "sources": row["sources"],
         })
@@ -250,7 +258,15 @@ def guide_rows(cell: str) -> list[dict]:
 PREVENTABLE = (Situation.SENT_INFO, Situation.ABROAD)
 
 
-def build_guidance(situations: list[dict], level: str, type_: str, missing: list[str]) -> list[dict]:
+def build_guidance(situations: list[dict], level: str, type_: str, missing: list[str],
+                   country: str = "") -> list[dict]:
+    """country는 근무 국가 이름. country 열이 있는 줄(그 나라의 대사관 번호 등)은 그 나라일 때만 보임."""
+    found = rules.country(country)
+    iso = found["iso2"] if found else ""
+    return [r for r in _guidance(situations, level, type_, missing) if not r.get("country") or r["country"] == iso]
+
+
+def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]) -> list[dict]:
     order = {str(s): i for i, s in enumerate(EMERGENCY_ORDER)}
     damage = sorted((s for s in situations if s["name"] != Situation.CONTACT_ONLY), key=lambda s: order[s["name"]])
     low = level in (Level.LOW, Level.UNSURE)

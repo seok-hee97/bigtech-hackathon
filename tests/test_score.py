@@ -359,3 +359,14 @@ def test_analysis_failure_is_unsure():
 
 def test_mask_matches_example():
     assert mask(EX2["text"])["masked_text"] == EX2["masked"]
+
+
+def test_evidence_span_ignores_spacing_like_evidence_ok():
+    from agent.score import evidence_ok, evidence_span
+
+    text = "안녕하세요.\n교육비 30만원 입금 후, 업무 시작합니다"
+    ev = "교육비 30만 원 입금 후 업무 시작"
+    assert evidence_ok(ev, text)
+    start, end = evidence_span(text, ev)
+    assert text[start:end] == "교육비 30만원 입금 후, 업무 시작"  # 통과한 근거는 화면에서도 색칠됨
+    assert evidence_span(text, "없는 문장") is None and evidence_span(text, "") is None

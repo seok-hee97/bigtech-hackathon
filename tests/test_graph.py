@@ -121,6 +121,27 @@ def test_claude_failure_falls_back_to_fixed_order():
     assert values["counts"]["fallback"] == 1 and values["notes"]
 
 
+def test_after_choose_failure_no_more_claude_waits():
+    # Claude가 멈췄으면 다음 고르기에서 다시 기다리지 않고 정해진 순서로 (40초 안에 끝나게, A.7)
+    claude = Spy(fail=("choose",))
+    graph, cfg, start, _ = make(EX2, claude=claude)
+    out = run(graph, cfg, start, {"q_fake": ["해당 없음"]})
+    assert len(claude.choices) == 1  # 첫 고르기만 Claude에 물음
+    assert out["counts"]["fallback"] == 1 and len([a for a in actions(out) if a != "analyze"]) >= 2
+
+
+def test_claude_wait_fits_time_left():
+    import time
+
+    from agent.tools import wait_for
+
+    state = {"started_at": time.monotonic() - 35, "waited": 0.0}
+    assert wait_for(state, {"time_limit": 40}, 8, attempts=2) <= 2.6  # 남은 5초를 두 번에 나눔
+    assert wait_for(state, {"time_limit": None}, 8) == 8  # 시험은 한도 없음
+    assert wait_for({"started_at": time.monotonic() - 60}, {"time_limit": 40}, 8) == 1.0
+    assert wait_for({"started_at": time.monotonic() - 30, "waited": 20}, {"time_limit": 40}, 20) == 20  # 답한 시간은 뺌
+
+
 def test_fixed_choose_mode_never_calls_claude():
     graph, cfg, start, claude = make(EX2, choose_mode="fixed")
     out = run(graph, cfg, start, EX2["answers"])

@@ -22,6 +22,8 @@ from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 
+from agent.state import ScamType
+
 ROOT = Path(__file__).resolve().parents[1]
 GUIDES = ROOT / "rules" / "guides.csv"
 DOCS = ROOT / "data" / "rag" / "docs.jsonl"
@@ -43,9 +45,9 @@ BOILERPLATE = re.compile(r"자주쓰는 메뉴|공공누리|저작권|무단|개
 NOT_BODY = re.compile(r"(?:\s>\s.*){2}|(?:\s\|\s.*){2}|\.(?:pdf|hwpx?|docx?|xlsx?|jpe?g|png|zip)$", re.I)  # 메뉴 경로, 첨부
 PRIVATE_USE = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")  # 글머리 그림 글자
 LABEL = re.compile(r"\[[가-힣]+\d+(?::[^\]]*)?\]")
-TOPICS = {  # 분석의 유형 → guides.csv의 주제
-    "부업·팀미션": "부업·팀미션", "선입금": "선입금", "채용 사칭·정보 탈취": "채용 사칭", "명의 대여": "명의 대여",
-    "현금 수거·전달": "수거책", "해외 고수익 취업": "해외 취업",
+TOPICS = {  # 분석의 유형 (agent/state.py) → guides.csv의 주제
+    ScamType.SIDE: "부업·팀미션", ScamType.FEE: "선입금", ScamType.FAKE: "채용 사칭", ScamType.ACCOUNT: "명의 대여",
+    ScamType.COURIER: "수거책", ScamType.ABROAD: "해외 취업",
 }
 
 
