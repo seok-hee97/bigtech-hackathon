@@ -313,6 +313,7 @@ def run_public(cases: list[dict], gold: dict[str, dict], out_dir: Path, claude, 
     (out_dir / "gold.json").write_text(json.dumps(gold, ensure_ascii=False, indent=1), encoding="utf-8")
     if summary:
         (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    check_texts(cases, out_dir, records_path)  # 잡알리오 글을 다시 만들었으면 옛 기록과 섞지 않음
     prob = local_probs(cases, out_dir, kcelectra, tfidf) if kcelectra is not None else {}
     threshold = kcelectra.threshold if kcelectra is not None else None
     skip = done_keys(records_path)

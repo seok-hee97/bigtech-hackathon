@@ -845,6 +845,17 @@ def test_changed_text_with_records_stops(tmp_path):
         run_all([{**cs[0], "text": cs[0]["text"] + " 고친 문장"}], 1, out, FakeClaude(), None, systems=("B",))
 
 
+def test_changed_public_text_with_records_stops(tmp_path):
+    from eval import run as R
+
+    case = {"id": "jobalio:7", "text": "가상연구원 2026년 하반기 신입 직원 채용 공고 지원 자격: 학력 무관",
+            "inputs": {}, "situations": [{"name": "연락만 받음"}], "answers": {}, "fixed_results": {}}
+    gold = {"jobalio:7": {"scam": False, "type": None, "factors": []}}
+    R.run_public([case], gold, tmp_path, FakeClaude())
+    with pytest.raises(SystemExit, match="글이 바뀌었습니다"):  # 잡알리오 글을 다시 만든 뒤 같은 T2 폴더
+        R.run_public([{**case, "text": case["text"] + " 우대: 없음"}], gold, tmp_path, FakeClaude())
+
+
 @pytest.mark.parametrize("meta, extra, message", [
     (None, [], "run.json 없음"),
     ({"set": "t1", "fake": False, "thresholds": {}, "systems": ["B", "B-fixed", "C"]}, [], "--no-a로"),

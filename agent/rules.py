@@ -112,15 +112,6 @@ def country(name: str) -> dict | None:
             if word and word in _country_names(row, english=False):
                 found[row["iso2"]] = row
     return next(iter(found.values())) if len(found) == 1 else None
-    for row in countries():
-        if key == row["iso2"].casefold() or key in _country_names(row):
-            return row
-    for word in re.split(r"[\s,·/()]+", name):
-        word = word.casefold()
-        for row in countries():
-            if word and word in _country_names(row):
-                return row
-    return None
 
 
 def contacts() -> dict[str, dict]:
