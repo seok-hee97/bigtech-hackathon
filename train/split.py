@@ -38,7 +38,7 @@ REPORTS_FILE = DATA / "reports.txt"
 SEED = 20261205
 SIDES = ("train", "tune", "test")
 SHARE = {"tune": 0.1, "test": 0.1}  # 나머지는 train
-MAX_PER_GROUP = 3
+MAX_PER_GROUP = 3  # Law&Order만 (전처리 3). 같은 틀에 이름·ID만 바꾼 글이 많음
 SIMILAR = 85  # 비슷한 글 기준 (부록 B.2, 7단계와 같음)
 T2_MAX = 100
 JOB_LABEL = "구인구직 스팸신고 내역"
@@ -104,7 +104,7 @@ def load_jobalio(path: Path = JOBALIO_FILE) -> list[dict]:
 
 
 def prepare(rows: list[dict]) -> list[dict]:
-    """정리 → mask → 묶음 키. 띄어쓰기만 다른 같은 글은 하나만, 묶음마다 최대 3건만 남김."""
+    """정리 → mask → 묶음 키. 띄어쓰기만 다른 같은 글은 하나만, Law&Order는 묶음마다 최대 3건만 남김."""
     out, seen = [], set()
     for r in sorted(rows, key=lambda r: rank(r["id"])):
         cleaned = clean(r["raw"])
@@ -118,7 +118,8 @@ def prepare(rows: list[dict]) -> list[dict]:
         groups[r["key"]].append(r)
     kept = []
     for members in groups.values():
-        kept += sorted(members, key=lambda r: rank(r["id"]))[:MAX_PER_GROUP]
+        cap = MAX_PER_GROUP if members[0]["source"] == "laworder" else None
+        kept += sorted(members, key=lambda r: rank(r["id"]))[:cap]
     return sorted(kept, key=lambda r: r["id"])
 
 

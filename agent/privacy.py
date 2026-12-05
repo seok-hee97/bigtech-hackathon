@@ -82,10 +82,11 @@ DATE = re.compile(
 
 _METRO = "서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주"
 _ADMIN = (
-    rf"(?:(?:{_METRO})(?:특별시|광역시|특별자치시|특별자치도|도|시)?|[가-힣]{{1,8}}(?:시|군|구|읍|면))\s*"
+    rf"(?<![가-힣])(?:(?:{_METRO})(?:특별시|광역시|특별자치시|특별자치도|도|시)?|[가-힣]{{1,8}}(?:시|군|구|읍|면))\s+"
 )
 _NUM = r"\d{1,5}(?:-\d{1,5})?"
-_UNIT_AFTER = r"(?!\s*(?:시간|원|만|천|일|명|개|분|%|살|세|년|월|시|회|번(?!길)|건|주|배|등|위|차|kg|km|m\b))"
+# 번호 끝: 숫자가 이어지거나(300,000) 단위가 붙으면(10분, 20만원) 주소가 아님
+_UNIT_AFTER = r"(?!\d|[,.]\d|가(?![가-힣]))(?!\s*(?:시간|원|만|천|일|명|개|분|%|살|세|년|월|시|회|번(?!길)|건|주|배|등|위|차|kg|km|m\b))"
 _BUILDING = r"(?:\s*,?\s*\d{1,4}\s*(?:층|호))*"
 ADDRESS = re.compile(
     "|".join(
@@ -95,13 +96,16 @@ ADDRESS = re.compile(
             # 도로명만: 테헤란로 123 (조사 '으로'는 뺌)
             rf"(?<![가-힣])[가-힣0-9]{{1,12}}(?<!으)(?:대로|로|길)\s+{_NUM}(?:\s*번길\s*{_NUM})?{_UNIT_AFTER}{_BUILDING}",
             # 지번: (시·구 …) + …동/리/가 + 번지
-            rf"(?:{_ADMIN}){{1,4}}[가-힣0-9]{{1,10}}(?:동|리|가)\s*{_NUM}\s*(?:번지)?{_UNIT_AFTER}",
+            rf"(?:{_ADMIN}){{1,4}}[가-힣0-9]{{1,10}}(?:동|리|(?<=\d)가)\s*{_NUM}\s*(?:번지)?{_UNIT_AFTER}",
             rf"(?<![가-힣])[가-힣]{{1,10}}(?:동|리)\s*{_NUM}\s*번지",
         ]
     )
 )
 
-_MESSENGER_KW = r"(?:카카오\s?톡|카\s?톡|[Kk]akao(?:[Tt]alk)?|[Kk]atok|텔레그램|텔레|라인|오픈채팅|위챗|ID|id|Id|아이디)"
+_MESSENGER_KW = (
+    r"(?:카카오\s?톡|카\s?톡|(?<![A-Za-z])(?:[Kk]akao(?:[Tt]alk)?|[Kk]atok)|텔레그램|텔레|(?<![가-힣])라인|오픈채팅|위챗"
+    r"|(?<![A-Za-z])(?:ID|id|Id)|아이디)"
+)
 MESSENGER = re.compile(
     rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|추가|검색))?\s*[:：]?\s*)"
     rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
@@ -111,6 +115,12 @@ AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
 TITLES = ("과장", "대리", "팀장", "실장", "부장", "차장", "이사", "대표", "매니저", "주임", "사원", "담당자", "님", "씨")
 NAME = re.compile(
     rf"(?<![가-힣])(?P<open>[\[(【]?)(?P<name>[가-힣]{{2,4}})(?P<close>[\])】]?)(?P<sp>\s?)(?P<title>{'|'.join(TITLES)})"
+    r"(?!번호|전화|메일|이메일|홈페이지|사이트|점)"
+)
+# 이름은 흔한 성씨로 시작하는 것만 가림 (다이소 매니저, 쿠팡 대표처럼 회사 이름을 가리지 않게)
+SURNAMES = set(
+    "김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염"
+    "여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예경봉사부가복태목형피두감음빈동온호범좌팽승간상갈단견당화창"
 )
 NOT_NAMES = {
     "고객", "회원", "지원자", "구직자", "담당자", "담당", "여러분", "사장", "선생", "학생", "기사", "본인",
@@ -119,6 +129,7 @@ NOT_NAMES = {
     "대표", "고객센터", "어르신", "환자", "보호자", "기업", "업체", "협력", "파트너", "신입", "정규직", "계약직",
     "경력", "일반", "현장", "사무", "영업", "생산", "물류", "배송", "판매", "정식", "공동", "우수", "모든", "업무",
     "상담원", "온라인", "광고", "공지", "안내", "알림", "긴급", "필독", "급구", "구인", "구직", *TITLES,
+    "이마트", "신세계", "현대", "한화", "한진", "기아", "동원", "오뚜기", "하이마트", "한샘", "대한",
 }
 NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국")
 NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
@@ -130,6 +141,7 @@ KW_ACCOUNT_STRONG = ("계좌", "통장", "은행", "뱅크")  # 전화번호 모
 KW_BIRTH = ("생년월일", "생일", "출생")
 
 _BASE = 0xE000  # 바꾼 자리는 사용 영역 문자 하나로 두었다가 끝에 표시로 바꿈 (다음 규칙이 건드리지 않게)
+PRIVATE_USE = re.compile("[\ue000-\uf8ff]")  # 사용자 글에 든 같은 영역 문자는 먼저 지움
 
 
 def _near(text: str, start: int, words, window: int = 15) -> bool:
@@ -226,7 +238,7 @@ class _Masker:
         )
         return text
 
-    def words(self, text: str) -> str:
+    def words(self, text: str, company: str = "") -> str:
         text = ADDRESS.sub(lambda m: self.put("주소", " ".join(m.group().split()), m.group().strip()), text)
 
         def messenger(m):
@@ -240,7 +252,9 @@ class _Masker:
         def name(m):
             value, title = m.group("name"), m.group("title")
             if (
-                value in NOT_NAMES
+                value[0] not in SURNAMES
+                or value in NOT_NAMES
+                or (company and value in company)
                 or value.endswith(NOT_NAME_ENDINGS)
                 or (value[-1] + title) in NOT_NAME_WORDS
                 or (value[-2:] + title) in NOT_NAME_WORDS
@@ -260,13 +274,15 @@ def mask(raw_text: str, inputs: dict | None = None) -> dict:
     돌려주는 것: masked_text, masked_inputs, redaction_map, targets
     """
     inputs = {"links": [], "company": "", "biz_no": "", "country": "", **(inputs or {})}
+    inputs = {k: [PRIVATE_USE.sub("", x) for x in v] if isinstance(v, list) else PRIVATE_USE.sub("", v or "")
+              for k, v in inputs.items()}
     m = _Masker()
 
-    text = SENDER_TAGS.sub("", raw_text)
+    text = SENDER_TAGS.sub("", PRIVATE_USE.sub("", raw_text))
     text = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), text)
     text = m.links(text)
     text = m.numbers(text)
-    text = m.words(text)
+    text = m.words(text, inputs["company"].strip())
     masked_text = m.render(text).strip()
 
     link_slots = [m.put_link(link) for link in inputs["links"] if link.strip()]
