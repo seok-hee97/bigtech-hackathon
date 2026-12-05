@@ -1,0 +1,276 @@
+"""청년 구직 사기 검증 에이전트 화면 (기획서 부록 D 9단계).
+
+streamlit run app.py
+Streamlit은 버튼을 누를 때마다 처음부터 다시 실행되므로, 그래프와 저장소는 st.session_state에 두고
+KcELECTRA는 st.cache_resource로 한 번만 올립니다. 질문에 답하면 Command(resume=...)로 이어 갑니다.
+"""
+
+from __future__ import annotations
+
+import html
+import time
+import uuid
+
+import streamlit as st
+from langgraph.types import Command
+
+from agent import rules
+from agent.graph import build, choose_mode, run_config, system_mode
+from agent.models import EXAMPLES, load_claude, load_kcelectra
+from agent.privacy import TOOL_LABELS, result_line
+from agent.score import TRAVEL_NOTE
+from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
+from agent.tools import Tools
+
+LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
+DATA_SOURCES = (
+    "국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 (공공데이터포털), "
+    "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크)"
+)
+
+st.set_page_config(page_title="구직 사기 검증", page_icon="🔎", layout="centered")
+
+
+@st.cache_resource
+def kcelectra():
+    return load_kcelectra()
+
+
+def new_graph():
+    claude = load_claude()
+    model = kcelectra() if system_mode() == "A" else None
+    return build(claude=claude, kcelectra=model, tools=Tools(claude=claude))
+
+
+def state():
+    ss = st.session_state
+    ss.setdefault("phase", "input")  # input → question → done
+    ss.setdefault("graph", None)
+    ss.setdefault("config", None)
+    ss.setdefault("shown_at", 0.0)
+    ss.setdefault("error", "")
+    return ss
+
+
+# ── 입력 ─────────────────────────────────────────────────
+
+
+def read_situations() -> list[dict]:
+    names = st.multiselect(
+        "지금 상황 (여러 개 고를 수 있음)", [s.value for s in Situation], default=[Situation.CONTACT_ONLY.value],
+        key="situations",
+    )
+    out = []
+    for name in names:
+        item = {"name": name}
+        if name == Situation.SENT_INFO:
+            item["sent"] = st.multiselect("보낸 것", [s.value for s in Sent], key="sent")
+        elif name == Situation.SENT_MONEY:
+            item["reason"] = st.radio("돈을 보낸 이유", [r.value for r in Reason], key="reason", index=None)
+        elif name == Situation.HANDED:
+            item["handed"] = st.multiselect("넘긴 것", [h.value for h in Handed], key="handed")
+        out.append({k: v for k, v in item.items() if v})
+    return out
+
+
+def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
+    try:
+        check_text(text)
+        check_situations([SituationIn.model_validate(s) for s in situations])
+    except ValueError as e:  # pydantic ValidationError도 ValueError
+        ss.error = str(e).splitlines()[0] if "validation error" not in str(e) else "함께 고르는 것을 골라 주세요"
+        return
+    ss.error = ""
+    if system_mode() == "C":
+        run_baseline(ss, text, inputs, situations)
+        return
+    ss.graph = new_graph()
+    fixed = next((e["fixed_results"] for e in EXAMPLES.values() if e["text"] == text.strip()), {})
+    ss.config = run_config(str(uuid.uuid4()), fixed_results=fixed)
+    first = {"raw_text": text, "inputs": inputs, "situations": situations,
+             "mode": system_mode(), "choose_mode": choose_mode()}
+    advance(ss, first)
+
+
+def advance(ss, value) -> None:
+    try:
+        ss.graph.invoke(value, ss.config)
+    except Exception as e:  # 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
+        ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
+        ss.phase = "input"
+        return
+    snap = ss.graph.get_state(ss.config)
+    if snap.next:
+        ss.phase, ss.shown_at = "question", time.monotonic()
+    else:
+        ss.phase = "done"
+
+
+def run_baseline(ss, text, inputs, situations) -> None:
+    from agent.baseline import run as baseline_run
+
+    ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations})
+    ss.phase = "baseline"
+
+
+def input_view(ss) -> None:
+    st.title("구직 사기 검증")
+    st.caption("받은 구인 글을 넣으면 위험 요소를 찾고, 회사·링크·해외 근무지를 확인한 뒤 할 일을 알려 줍니다.")
+    cols = st.columns(len(EXAMPLES))
+    for col, (key, ex) in zip(cols, EXAMPLES.items()):
+        if col.button(f"예시 {key[-1]} 넣기", key=f"example_{key}"):
+            st.session_state.text = ex["text"]
+            st.session_state.company = ex["inputs"]["company"]
+    text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160, max_chars=4000)
+    with st.expander("따로 넣을 것 (선택)"):
+        links = st.text_input("링크 (여러 개면 쉼표로)", key="links")
+        company = st.text_input("회사 이름", key="company")
+        biz_no = st.text_input("사업자번호", key="biz_no")
+        country = st.text_input("근무 국가 (해외 근무면)", key="country")
+    situations = read_situations()
+    agree = st.checkbox(
+        "개인정보(전화번호, 링크 주소, 이름 등)를 가린 글만 Claude(Anthropic)에 보내 분석하는 데 동의합니다. "
+        "원래 사업자번호는 국세청, 회사 이름은 국민연금, 도메인은 도메인 등록 정보 조회에만 씁니다.",
+        key="agree",
+    )
+    if ss.error:
+        st.error(ss.error)
+    if st.button("확인하기", type="primary", disabled=not agree, key="go"):
+        inputs = {"links": [x.strip() for x in links.split(",") if x.strip()], "company": company.strip(),
+                  "biz_no": biz_no.strip(), "country": country.strip()}
+        start(ss, text, inputs, situations)
+        st.rerun()
+
+
+# ── 질문 ─────────────────────────────────────────────────
+
+
+def question_view(ss) -> None:
+    q = ss.graph.get_state(ss.config).interrupts[0].value
+    st.subheader("하나만 더 물어볼게요")
+    st.write(q["question"])
+    if q["multi"]:
+        picked = st.multiselect("해당하는 것을 고르세요", q["buttons"], key="answer_multi")
+    else:
+        one = st.radio("하나를 고르세요", q["buttons"], index=None, key="answer_one")
+        picked = [one] if one else []
+    left, right = st.columns(2)
+    if left.button("답하기", type="primary", key="answer"):
+        advance(ss, Command(resume={"buttons": picked, "waited": time.monotonic() - ss.shown_at}))
+        st.rerun()
+    if right.button("건너뛰기", key="skip"):
+        advance(ss, Command(resume={"buttons": [], "waited": time.monotonic() - ss.shown_at}))
+        st.rerun()
+
+
+# ── 결과 ─────────────────────────────────────────────────
+
+
+def highlighted(masked_text: str, factors: dict) -> str:
+    out = html.escape(masked_text)
+    for f in factors.values():
+        if "글" not in f["sources"] and "코드" not in f["sources"]:
+            continue
+        for ev in f["evidence"]:
+            if ev and ev in masked_text:
+                out = out.replace(html.escape(ev), f"<mark title='{html.escape(f['name'])}'>{html.escape(ev)}</mark>")
+    return out.replace("\n", "<br>")
+
+
+def source_links(sources: list[dict]) -> str:
+    return " · ".join(f"[{s['name']}]({s['url']})" if s["url"].startswith("http") else s["name"] for s in sources)
+
+
+def result_view(ss) -> None:
+    v = ss.graph.get_state(ss.config).values
+    level = v["level"]
+    st.markdown(
+        f"<div style='padding:12px;border-radius:8px;background:{LEVEL_COLORS[level]};color:white'>"
+        f"<b>위험도: {level}</b> &nbsp; (점수 {v['score']:g})</div>",
+        unsafe_allow_html=True,
+    )
+    if v.get("level_reason"):
+        st.write("정한 요소: " + ", ".join(v["level_reason"]))
+    if v.get("analysis"):
+        st.caption(f"유형 (추정): {v['analysis']['유형']}")
+
+    st.subheader("위험 요소와 근거")
+    table = rules.factors()
+    if not v["factors"]:
+        st.write("찾은 위험 요소가 없습니다.")
+    for name, f in v["factors"].items():
+        with st.container(border=True):
+            st.markdown(f"**{name}** ({f['grade']}, 찾은 곳: {'·'.join(f['sources'])})")
+            for ev in f["evidence"]:
+                st.write(f"근거: {ev}")
+            if f.get("detail"):
+                st.write(f["detail"])
+            st.caption(f"{table[name]['meaning']} — 공식 근거: {source_links(table[name]['sources'])}")
+    st.markdown("**가린 글** (색칠한 곳이 근거)")
+    st.markdown(highlighted(v["masked_text"], v["factors"]), unsafe_allow_html=True)
+
+    st.subheader("조사 결과")
+    actions = [d for d in v["done"] if d["action"] in TOOL_LABELS]
+    if not actions:
+        st.write("조사를 하지 않았습니다.")
+    for d in actions:
+        with st.container(border=True):
+            st.write(result_line(d["action"], v))
+            st.caption(f"고른 이유: {d['reason']} · 위험도 {d['level_before']} → {d['level_after']}")
+            envelope = v.get("results", {}).get(d["action"])
+            if envelope:
+                st.caption(f"조회 시각: {envelope['queried_at'] or '고정 결과'} · 출처: {source_links(envelope['sources'])}")
+    company = (v.get("results", {}).get("check_company") or {}).get("result") or {}
+    if company.get("국세청") == "계속" or isinstance(company.get("국민연금"), dict):
+        st.info("확인된 것: 회사는 있지만 연락한 사람이 그 회사 직원인지는 모릅니다. 회사 대표번호로 직접 확인하세요.")
+    if TRAVEL_NOTE in v.get("notes", []):
+        st.warning(f"{TRAVEL_NOTE}: [외교부 해외안전여행](https://www.0404.go.kr)에서 그 나라의 경보 지역을 보세요.")
+    for note in v.get("notes", []):
+        if note != TRAVEL_NOTE:
+            st.caption(f"참고: {note}")
+
+    st.subheader("할 일")
+    cell = None
+    for row in v["guidance"]:
+        if row["cell"] != cell:
+            cell = row["cell"]
+            st.markdown(f"**{cell}**")
+        contacts = ", ".join(
+            f"{c['name']} {c['phone']}".strip() + (f" ({c['url']})" if c["url"] else "") for c in row["contacts"]
+        )
+        line = f"- {row['step']}" + (f" — {contacts}" if contacts else "")
+        if row["sources"]:
+            line += f"  \n  근거: {source_links(row['sources'])}"
+        st.markdown(line)
+    if st.button("다른 글 확인하기", key="again"):
+        ss.phase = "input"
+        st.rerun()
+
+
+def baseline_view(ss) -> None:
+    b = ss.baseline
+    st.subheader("C (Claude만)의 답")
+    if not b.get("parse_ok"):
+        st.error("Claude가 정해진 모양으로 답하지 못했습니다.")
+    st.json(b.get("answer") or {})
+    if st.button("다른 글 확인하기", key="again_c"):
+        ss.phase = "input"
+        st.rerun()
+
+
+def footer() -> None:
+    st.divider()
+    st.caption(f"데이터 출처: {DATA_SOURCES}")
+    st.caption("이 결과는 법률 자문이 아닙니다. 급하면 112, 사기 상담은 1394(피싱안심SOS)로 연락하세요.")
+
+
+ss = state()
+if ss.phase == "question":
+    question_view(ss)
+elif ss.phase == "done":
+    result_view(ss)
+elif ss.phase == "baseline":
+    baseline_view(ss)
+else:
+    input_view(ss)
+footer()

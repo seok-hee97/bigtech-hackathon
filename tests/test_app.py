@@ -1,0 +1,64 @@
+"""9단계: 화면 (가짜 모델과 고정 결과로 예시 1·2를 끝까지, 질문 뒤 처음으로 돌아가지 않음)."""
+
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+APP = str(Path(__file__).resolve().parents[1] / "app.py")
+
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    monkeypatch.setenv("SYSTEM_MODE", "B")
+    monkeypatch.setenv("CHOOSE_MODE", "claude")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    return at
+
+
+def submit(at, example):
+    at.button(key=f"example_{example}").click().run()
+    at.checkbox(key="agree").check().run()
+    at.button(key="go").click().run()
+
+
+def test_example_1_question_then_result(app):
+    submit(app, "tune_example_1")
+    assert not app.exception
+    assert app.session_state.phase == "question"
+    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "done"
+    page = " ".join(m.value for m in app.markdown)
+    assert "위험도: 높음" in page
+    assert "거래 중단 및 검증: 현금 수거·전달" in page
+    assert "법률 자문이 아닙니다" in " ".join(c.value for c in app.caption)
+
+
+def test_example_2_reaches_question_after_tools(app):
+    submit(app, "tune_example_2")
+    assert app.session_state.phase == "question"
+    app.multiselect(key="answer_multi").select("해당 없음").run()
+    app.button(key="answer").click().run()
+    page = " ".join(m.value for m in app.markdown)
+    assert app.session_state.phase == "done" and "위험도: 주의" in page  # 답으로 요소가 생기지 않음 → 2점
+    assert "링크 확인: [링크1: oo-recruit-hr.com] KISA 없음, 등록 9일 전" in page
+
+
+def test_needs_consent_and_text(app):
+    assert app.button(key="go").disabled
+    app.checkbox(key="agree").check().run()
+    app.text_area(key="text").input("짧은 글").run()
+    app.button(key="go").click().run()
+    assert app.session_state.phase == "input" and app.error
+
+
+def test_sub_choice_required(app):
+    app.text_area(key="text").input("재택 부업 하루 1시간 월 300만 원 카톡 문의").run()
+    app.multiselect(key="situations").unselect("연락만 받음").select("돈을 보냄").run()
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    assert app.session_state.phase == "input" and app.error
