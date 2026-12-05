@@ -78,22 +78,28 @@ def download(token: str | None = None, out: Path = T3_DIR / "scambench") -> list
 
 def scambench(directory: Path = T3_DIR / "scambench", per_label: int = PER_LABEL,
               rewrite: bool = False) -> tuple[list[dict], dict[str, dict], dict]:
-    """(사례, 정답, 요약). rewrite면 사기 쪽에 단서를 지운 글(rewrite_description)을 씀 (논문의 cue-removed)."""
-    cases, gold, cut = [], {}, 0
+    """(사례, 정답, 요약). rewrite면 사기 쪽에 단서를 지운 글(rewrite_description, 논문의 cue-removed)을 씀.
+    이때 사기 쪽은 rewrite_description이 있는 줄에서만 뽑고, 없어서 뺀 줄 수를 요약에 적음 (원래 글로 바꿔 넣지 않음)."""
+    cases, gold, cut, no_rewrite = [], {}, 0, 0
     for label, name in SCAMBENCH_FILES.items():
         path = directory / name
         if not path.exists():
             raise SystemExit(f"{path}가 없습니다 (python -m eval.t3 --download)")
+        column = "rewrite_description" if rewrite and label == "scam" else "description"
         rows = [(i, r) for i, r in enumerate(read_rows(path)) if (r.get("description") or "").strip()]
+        if column == "rewrite_description":
+            usable = [(i, r) for i, r in rows if (r.get(column) or "").strip()]
+            no_rewrite, rows = len(rows) - len(usable), usable
         picked = sorted(rows, key=lambda x: rank(name, x[0]))[:per_label]
         for i, r in sorted(picked):
-            raw = (r.get("rewrite_description") or r["description"]) if rewrite and label == "scam" else r["description"]
-            text, was_cut = fit(raw)
+            text, was_cut = fit(r[column])
             cid = f"scambench:{label}:{i}"
             cases.append(case(cid, text))
             gold[cid] = {"scam": label == "scam", "type": None, "factors": []}
             cut += was_cut
     summary = {"source": "scambench", "rewrite": rewrite, "cases": len(cases), "cut_to_limit": cut}
+    if rewrite:
+        summary["no_rewrite_skipped"] = no_rewrite
     return cases, gold, summary
 
 

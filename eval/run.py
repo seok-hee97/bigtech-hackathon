@@ -7,7 +7,7 @@ python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl
 python -m eval.run --set tune --runs 1 --fake    # 가짜 모델로 흐름만 확인
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
 python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
-python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간 (명세 9.7)
+python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간, 구성마다 40초 넘은 건수 (명세 9.7)
 
 고정 결과가 없는 도구가 열리면 그 사례는 errors.jsonl에 적고 다음 사례로 갑니다 (조용히 넘어가지 않음).
 """
@@ -273,12 +273,20 @@ def timing_cases(cases: list[dict], base: Path, n: int) -> list[dict]:
     return ([c for c in cases if c["id"] in forked] + [c for c in cases if c["id"] not in forked])[:n]
 
 
+TIMING_SYSTEMS = ("A", "B", "B-fixed")
+
+
+def over_limit(rows: list[dict], limit: float = LIVE_CONFIG["time_limit"]) -> dict[str, int]:
+    """구성마다 40초를 넘은 건수 (A 먼저. 기획서 6.2: A의 건수를 결정과 함께 적음)."""
+    return {s: sum(r["elapsed_s"] > limit for r in rows if r["system"] == s) for s in TIMING_SYSTEMS}
+
+
 def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
     """실제 API (TOOL_MODE=live, 40초, Claude 대기 8초)로 A, B, B-정해진 순서를 처음부터. 답 기다린 시간은 뺌."""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "timing.jsonl"
     tools = Tools(mode="live", claude=claude)
-    over = 0
+    rows = []
     for case in cases:
         for system, mode, choose in (("A", "A", "claude"), ("B", "B", "claude"), ("B-fixed", "B", "fixed")):
             graph = build(claude=claude, kcelectra=kcelectra if mode == "A" else None, tools=tools,
@@ -289,14 +297,14 @@ def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
             t0 = time.monotonic()
             values = finish_graph(graph, start, cfg, case["answers"])
             elapsed = time.monotonic() - t0 - values.get("waited", 0.0)
-            over += elapsed > LIVE_CONFIG["time_limit"]
             row = {"case": case["id"], "system": system, "elapsed_s": round(elapsed, 2), "level": values.get("level"),
                    "actions": [d["action"] for d in values.get("done", []) if d["action"] != "analyze"],
                    "counts": values.get("counts", {}), "notes": values.get("notes", [])}
+            rows.append(row)
             with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(f"시간 {case['id']} {system}: {row['elapsed_s']}초")
-    print(f"40초를 넘은 건수: {over} / {len(cases) * 3}")
+    print("40초를 넘은 건수: " + ", ".join(f"{s} {n} / {len(cases)}" for s, n in over_limit(rows).items()))
     return path
 
 

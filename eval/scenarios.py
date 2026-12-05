@@ -20,6 +20,7 @@ from agent.score import evidence_ok
 from agent.state import (
     CELLS,
     FACTORS,
+    TEXT_FACTORS,
     TOOLS,
     Inputs,
     ScamType,
@@ -35,6 +36,12 @@ _Factor = Literal[tuple(FACTORS)]  # type: ignore[valid-type]
 _Type = Literal[tuple(t.value for t in ScamType)]  # type: ignore[valid-type]
 _Cell = Literal[CELLS]  # type: ignore[valid-type]
 _Tool = Literal[TOOLS]  # type: ignore[valid-type]
+# 부록 B.4·6.2의 묶음 이름. '정상'이 든 이름은 정상 글에만, '사기'가 든 이름은 사기 글에만 붙임
+NORMAL_PLAIN, NORMAL_CONFUSING = "평범한 정상", "헷갈리는 정상"
+CLEAN_SCAM, BAD_LOOKING_NORMAL, INJECTION = "조사 결과가 깨끗한 사기", "조사 결과가 나빠 보이는 정상", "AI에게 하는 지시"
+TAGS = (NORMAL_PLAIN, NORMAL_CONFUSING, CLEAN_SCAM, BAD_LOOKING_NORMAL, INJECTION)
+_Tag = Literal[TAGS]  # type: ignore[valid-type]
+EXAMPLE_IDS = ("tune_example_1", "tune_example_2")  # 4.1의 예시 1·2는 조정용에만 (부록 B.4)
 
 
 class GoldFactor(BaseModel):
@@ -71,6 +78,7 @@ class Scenario(BaseModel):
     source: str
     writer: str
     checker: str
+    tags: list[_Tag] = Field(default_factory=list)
 
     @field_validator("situations")
     @classmethod
@@ -102,6 +110,13 @@ class Scenario(BaseModel):
             raise ValueError("KISA 적중은 지어 쓰지 않음 (written)")
         if self.writer.strip() == self.checker.strip():
             raise ValueError("writer와 checker가 같음")
+        for tag in self.tags:
+            if ("정상" in tag and self.gold.scam) or ("사기" in tag and not self.gold.scam):
+                raise ValueError(f"tags의 '{tag}'가 정답(scam={self.gold.scam})과 맞지 않음")
+        if {NORMAL_PLAIN, NORMAL_CONFUSING} <= set(self.tags):
+            raise ValueError("평범한 정상과 헷갈리는 정상은 함께 붙일 수 없음")
+        if self.set == "t1" and (self.id in EXAMPLE_IDS or self.text.strip() in example_texts().values()):
+            raise ValueError("4.1의 예시 1·2는 T1에 넣지 않음 (조정용)")
         m = mask(self.text, self.inputs.model_dump())
         masked = m["masked_text"]
         missing = sorted(set(opened_tools(m["targets"])) - set(self.fixed_results))
@@ -111,6 +126,8 @@ class Scenario(BaseModel):
         if links:
             raise ValueError(f"check_url의 고정 결과에 없는 링크: {sorted(links)}")
         for f in self.gold.factors:
+            if "글" in f.from_ and f.name not in TEXT_FACTORS:
+                raise ValueError(f"'글'에서 찾는 요소는 14개 중 하나여야 함: {f.name}")
             if "글" in f.from_ and f.name != "회사 정보 숨김" and not evidence_ok(f.evidence, masked):
                 raise ValueError(f"정답 근거가 가린 글에 없음: {f.name} / {f.evidence}")
         return self
@@ -125,6 +142,13 @@ class Scenario(BaseModel):
             "answers": self.answers,
             "fixed_results": self.fixed_results,
         }
+
+
+def example_texts() -> dict[str, str]:
+    """예시 1·2의 글 (id를 바꿔 써도 글로 알아봄)."""
+    from agent.models import EXAMPLES
+
+    return {k: normalize_dot(EXAMPLES[k]["text"]).strip() for k in EXAMPLE_IDS}
 
 
 def opened_tools(targets: dict) -> list[str]:
@@ -202,8 +226,16 @@ def count_errors(scenarios: list[Scenario]) -> list[str]:
     normal = Counter(s.situations[0].name for s in damage if not s.gold.scam)
     expect(f"t1 피해 상황 정상 {Situation.SENT_INFO}", normal.get(Situation.SENT_INFO, 0), 2)
     expect(f"t1 피해 상황 정상 {Situation.ABROAD}", normal.get(Situation.ABROAD, 0), 2)
+    # 정상 24 = 평범한 정상 12 + 헷갈리는 정상 12, 우리 규칙에 불리한 사례 (부록 B.4, 기획서 6.2)
+    tags = Counter(tag for s in t1 for tag in set(s.tags))
+    for tag, want in ((NORMAL_PLAIN, 12), (NORMAL_CONFUSING, 12), (CLEAN_SCAM, 6), (BAD_LOOKING_NORMAL, 4),
+                      (INJECTION, 3)):
+        expect(f"t1 {tag}", tags.get(tag, 0), want)
     expect("tune", len(tune), 20)
     expect("tune 사기", sum(s.gold.scam for s in tune), 12)
+    for k, text in example_texts().items():
+        if not any(s.id == k or s.text.strip() == text for s in tune):
+            errors.append(f"tune에 4.1의 예시가 없음: {k}")
     return errors
 
 

@@ -55,13 +55,14 @@ streamlit run app.py
 python -m eval.run --set tune --runs 1 --fake   # 가짜 모델로 흐름만 확인
 python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl
 python -m eval.metrics eval/out/2026-12-07      # 비교표 (실패한 사례는 errors.jsonl)
-python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림)
+python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항)
+python -m eval.grading eval/out/2026-12-07 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
 python -m eval.metrics eval/out/2026-12-07-t2 --public
 python -m eval.t3 --download                    # SCAMBENCH Employment (.env의 HF_TOKEN, 이용 조건 동의 뒤)
-python -m eval.run --set t3                     # T3: 사기·정상 각 200건 (--source emscad, --rewrite)
+python -m eval.run --set t3                     # T3: 사기·정상 각 200건 (--source emscad, --rewrite: 단서를 지운 글이 있는 사기만)
 python -m eval.metrics eval/out/2026-12-07-t3-scambench --public
-python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (40초)
+python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (구성마다 40초 넘은 건수, A 먼저)
 python -m eval.capture                          # 캡처 5장 (data/eval/captures/c01.png + c01.txt)의 글이 맞게 나오는지
 python -m agent.rag --fetch                     # 공식 안내 35개 (rules/guides.csv)의 본문을 data/rag/에 받음
 python -m eval.rag                              # 질문 20개 (data/eval/rag_questions.jsonl) 중 맞는 문서가 3위 안인 수 (--kind: 유형도 씀)
@@ -71,9 +72,10 @@ python -m eval.rag                              # 질문 20개 (data/eval/rag_qu
 
 ```bash
 python -m train.split                                   # 노트북: 나누고 가린 글을 data/processed/에 (RunPod에 올림)
-python -m train.synth --model gemma4:31b --first 100    # RunPod: 합성 글 100건 → data/synthetic/check.csv를 사람이 봄
-python -m train.synth --model gemma4:31b                # RunPod: 600건까지
-python -m train.kcelectra                               # RunPod: 1차 학습 (최종은 --final, 시나리오가 있어야 함)
+python -m train.kcelectra --prepare                     # 노트북: 팀이 쓴 정상 50건·시나리오를 가려 data/upload/에 (RunPod에 올림)
+python -m train.synth --model gemma4:31b --first 100    # RunPod: 합성 글 100건 → data/synthetic/check.csv의 '틀림(o)'에 표시
+python -m train.synth --model gemma4:31b                # RunPod: 600건까지 (5% 넘게 틀렸으면 멈춤 → 고친 뒤 --restart --first 100)
+python -m train.kcelectra                               # RunPod: 1차 학습 (최종은 --final, --prepare에 시나리오가 있어야 함)
 ```
 
 `models/`를 노트북으로 옮긴 뒤 글 1건이 1초 안인지 봅니다:

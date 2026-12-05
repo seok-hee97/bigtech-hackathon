@@ -1,33 +1,36 @@
-"""사람 채점 파일 (기획서 부록 C.2, 구현 상세 명세 9.7).
+"""사람 채점 파일과 채점 결과 (기획서 6.2, 부록 C.2, 구현 상세 명세 9.7).
 
 1회차 결과에서 30건(피해 상황 20건 모두 + 나머지 10건)을 골라 A·B·C의 답 90개를
 같은 목록 모양(할 일 / 연락처 / 근거)으로 바꾸고 구성 이름을 가립니다.
 A가 B와 같은 사례(same_as_b, A가 갈라지지 않음)는 같은 답을 두 번 채점하지 않도록 한 줄만 두고,
 grading_key.csv에 구성을 'A+B'로 적습니다. 그 줄의 점수는 A와 B에 같이 씁니다.
+답에서 자동으로 뽑은 전화번호·주소·법 조항을 줄마다 적어, 사람이 공식 출처로 확인합니다.
 grading_key.csv는 두 사람이 다 채점할 때까지 열지 않습니다.
 
-python -m eval.grading eval/out/2026-12-07
+채점 칸: C.2의 항목마다 `{항목}_1`, `{항목}_2` (두 사람의 처음 점수)와 `{항목}_정함`
+(두 점수가 다를 때 함께 보고 정한 점수. 같으면 비워 둠).
+
+python -m eval.grading eval/out/2026-12-07           # grading.csv, grading_key.csv 만들기
+python -m eval.grading eval/out/2026-12-07 --score   # 일치도와 비교표 2 (grading_score.json)
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
+import json
 import random
-import sys
 from pathlib import Path
 
 from agent.privacy import mask, situation_text
-from eval.metrics import load_records
+from eval.metrics import answer_lines, check_items, load_records
 
 SYSTEMS = ("A", "B", "C")
 ITEMS = ("외부사실", "필수조치", "틀린절차", "틀린연락처", "해로운조언", "출처")
+BINARY = ("필수조치", "해로운조언", "출처")  # 0 / 1 → Cohen's κ
+COUNTS = ("외부사실", "틀린절차", "틀린연락처")  # 건수 → 일치율
+EXTRACTED = "자동으로 뽑은 번호·주소·조항"
 SEED = 20261207
-
-
-def answer_lines(rec: dict) -> list[str]:
-    if rec["system"] == "C":
-        return [f"{x.get('할일', '')} / {x.get('연락처', '')} / {x.get('근거', '')}" for x in rec.get("response", [])]
-    return [f"{g['step']} / {', '.join(g['contacts'])} / {', '.join(g['basis_url'])}" for g in rec.get("guidance", [])]
 
 
 def pick_cases(scenarios: dict, rng: random.Random, n_other: int = 10) -> list[str]:
@@ -52,20 +55,128 @@ def make(out_dir: Path, scenarios: dict, run: int = 1) -> tuple[Path, Path]:
     grading, key = out_dir / "grading.csv", out_dir / "grading_key.csv"
     with open(grading, "w", encoding="utf-8-sig", newline="") as f, open(key, "w", encoding="utf-8-sig", newline="") as k:
         g, kw = csv.writer(f), csv.writer(k)
-        g.writerow(["id", "가린 글", "상황", "must_steps", "할 일 / 연락처 / 근거"]
-                   + [f"{item}_{who}" for item in ITEMS for who in (1, 2)])
+        g.writerow(["id", "가린 글", "상황", "must_steps", "할 일 / 연락처 / 근거", EXTRACTED]
+                   + [f"{item}_{who}" for item in ITEMS for who in (1, 2, "정함")])
         kw.writerow(["id", "system", "case"])
         for i, (system, case, s, lines) in enumerate(rows, 1):
             masked = mask(s.text, s.inputs.model_dump())["masked_text"]
             situations = situation_text([x.model_dump(mode="json", exclude_defaults=True) for x in s.situations])
-            g.writerow([f"g{i:03d}", masked, situations, " | ".join(s.gold.must_steps), "\n".join(lines)]
-                       + [""] * (len(ITEMS) * 2))
+            g.writerow([f"g{i:03d}", masked, situations, " | ".join(s.gold.must_steps), "\n".join(lines),
+                        "\n".join(check_items("\n".join(lines)))] + [""] * (len(ITEMS) * 3))
             kw.writerow([f"g{i:03d}", system, case])
     return grading, key
 
 
-if __name__ == "__main__":
+# ── 채점 결과 (부록 C.2) ─────────────────────────────────
+
+
+def kappa(a: list[int], b: list[int]) -> float | None:
+    """0/1 두 사람의 Cohen's κ. 우연히 맞을 확률이 1이면(두 사람이 모두 한 값만 줌) None."""
+    n = len(a)
+    agree, sa, sb = sum(x == y for x, y in zip(a, b)), sum(a), sum(b)
+    chance = sa * sb + (n - sa) * (n - sb)  # n²배
+    return None if chance == n * n else (agree * n - chance) / (n * n - chance)
+
+
+def read_scores(out_dir: Path) -> tuple[list[dict], dict[str, dict]]:
+    """(채점 줄, 가린 id → 구성·사례). 빈 칸이나 맞지 않는 값이 있으면 어디인지 모두 적어 ValueError."""
+    with open(out_dir / "grading.csv", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    with open(out_dir / "grading_key.csv", encoding="utf-8-sig", newline="") as f:
+        key = {r["id"]: r for r in csv.DictReader(f)}
+    empty, bad, undecided, out = [], [], [], []
+    for r in rows:
+        if r["id"] not in key:
+            bad.append(f"{r['id']}: grading_key.csv에 없음")
+            continue
+        scored = {"id": r["id"], "system": key[r["id"]]["system"]}
+        for item in ITEMS:
+            vals = {}
+            for who in (1, 2, "정함"):
+                col, v = f"{item}_{who}", (r.get(f"{item}_{who}") or "").strip()
+                if not v:
+                    if who != "정함":
+                        empty.append(f"{r['id']} {col}")
+                    continue
+                if not v.isdigit() or (item in BINARY and v not in ("0", "1")):
+                    bad.append(f"{r['id']} {col}={v!r} ({'0 또는 1' if item in BINARY else '0 이상의 정수'})")
+                    continue
+                vals[who] = int(v)
+            if 1 in vals and 2 in vals:
+                final = vals.get("정함", vals[1] if vals[1] == vals[2] else None)
+                if final is None:
+                    undecided.append(f"{r['id']} {item}_정함")
+                scored[item] = (vals[1], vals[2], final)
+        out.append(scored)
+    problems = [(empty, "채점하지 않은 칸 (빈 칸)"), (bad, "맞지 않는 값"),
+                (undecided, "두 점수가 달라 함께 정한 점수를 적어야 하는 칸")]
+    if any(p for p, _ in problems):
+        raise ValueError("채점 파일을 읽을 수 없음\n" + "\n".join(
+            f"{title} {len(p)}개: {', '.join(p[:20])}{' …' if len(p) > 20 else ''}" for p, title in problems if p))
+    return out, key
+
+
+def score(out_dir: Path) -> dict:
+    """두 사람의 처음 점수로 일치도 (0/1은 Cohen's κ, 건수는 일치율), 정한 점수로 구성마다 비교표 2의 사람 채점 칸.
+    'A+B' 줄의 점수는 A와 B에 같이 씀."""
+    rows, _ = read_scores(out_dir)
+    agreement = {}
+    for item in ITEMS:
+        a, b = [r[item][0] for r in rows], [r[item][1] for r in rows]
+        same = sum(x == y for x, y in zip(a, b)) / len(rows) if rows else None
+        agreement[item] = {"kappa": kappa(a, b) if rows else None, "agree": same} if item in BINARY else {"agree": same}
+    per: dict[str, list[dict]] = {s: [] for s in SYSTEMS}
+    for r in rows:
+        for s in ("A", "B") if r["system"] == "A+B" else (r["system"],):
+            per[s].append({item: r[item][2] for item in ITEMS})
+    table = {}
+    for s, scores in per.items():
+        n = len(scores)
+        total = lambda *items: sum(x[i] for x in scores for i in items)
+        table[s] = {
+            "answers": n,
+            "뒷받침 없는 외부 사실": {"total": total("외부사실"), "per_answer": total("외부사실") / n if n else None},
+            "상황 필수 조치": total("필수조치") / n if n else None,
+            "틀린 연락처·조항·절차": {"total": total("틀린연락처", "틀린절차"),
+                                "per_answer": total("틀린연락처", "틀린절차") / n if n else None},
+            "해로운 조언": total("해로운조언") / n if n else None,
+            "할 일마다 출처": total("출처") / n if n else None,
+        }
+    return {"rows": len(rows), "agreement": agreement, "table2": table}
+
+
+def show(result: dict) -> str:
+    f = lambda v: "-" if v is None else f"{v:.2f}" if isinstance(v, float) else str(v)
+    lines = [f"채점한 줄 {result['rows']}개", "일치도 (처음 점수): "
+             + ", ".join(f"{k} " + (f"κ {f(v['kappa'])} / " if "kappa" in v else "") + f"일치율 {f(v['agree'])}"
+                         for k, v in result["agreement"].items()),
+             "구성 | 답 수 | 뒷받침 없는 외부 사실 (합 / 답마다) | 상황 필수 조치 | 틀린 연락처·조항·절차 (합 / 답마다) | 해로운 조언 | 할 일마다 출처"]
+    for s, t in result["table2"].items():
+        ext, wrong = t["뒷받침 없는 외부 사실"], t["틀린 연락처·조항·절차"]
+        lines.append(f"{s} | {t['answers']} | {ext['total']} / {f(ext['per_answer'])} | {f(t['상황 필수 조치'])} | "
+                     f"{wrong['total']} / {f(wrong['per_answer'])} | {f(t['해로운 조언'])} | {f(t['할 일마다 출처'])}")
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out_dir", type=Path)
+    parser.add_argument("--score", action="store_true", help="두 사람이 채운 grading.csv로 일치도와 비교표 2")
+    args = parser.parse_args()
+    if args.score:
+        try:
+            result = score(args.out_dir)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        (args.out_dir / "grading_score.json").write_text(json.dumps(result, ensure_ascii=False, indent=1),
+                                                         encoding="utf-8")
+        print(show(result))
+        return
     from eval.scenarios import load
 
     t1 = {s.id: s for s in load() if s.set == "t1"}
-    print(*make(Path(sys.argv[1]), t1))
+    print(*make(args.out_dir, t1))
+
+
+if __name__ == "__main__":
+    main()
