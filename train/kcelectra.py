@@ -103,7 +103,11 @@ def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
 
 
 def threshold_for(normal_sets: list[list[float]], rate: float = FP_RATE) -> float:
-    """정상 글 묶음마다 '이 값 이상'이 rate 이하가 되는 가장 작은 값을 구하고, 그중 높은 값 (6.1)."""
+    """정상 글 묶음마다 '이 값 이상'이 rate 이하가 되는 가장 작은 값을 구하고, 그중 높은 값 (6.1).
+
+    정상 글이 하나도 없으면 멈춤 (0.0이 되어 모든 글이 사기로 걸리는 것을 막음)."""
+    if not any(normal_sets):
+        raise SystemExit("기준값을 정할 정상 글이 없습니다 (조정 쪽 정상 또는 data/eval/normal50.jsonl)")
     out = 0.0
     for probs in normal_sets:
         if not probs:
@@ -231,6 +235,8 @@ def main() -> None:
 
     sets, removed = gather(args.final)
     tune_normal = [r for r in sets["tune"] if r["label"] == 0]
+    if not tune_normal and not sets["normal50"]:  # 학습 전에 멈춤 (GPU 시간을 쓰지 않게)
+        raise SystemExit("조정 쪽 정상 글과 normal50이 모두 없어 기준값을 정할 수 없습니다 (잡알리오 공고 먼저)")
     if not sets["normal50"]:
         print("주의: 팀이 쓴 정상 50건이 없어 조정 쪽 정상만으로 기준값을 정합니다 (1차만 허용)")
         if args.final:

@@ -5,6 +5,10 @@
 
 python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl의 t1)
 python -m eval.run --set tune --runs 1 --fake    # 가짜 모델로 흐름만 확인
+python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
+python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간 (명세 9.7)
+
+고정 결과가 없는 도구가 열리면 그 사례는 errors.jsonl에 적고 다음 사례로 갑니다 (조용히 넘어가지 않음).
 """
 
 from __future__ import annotations
@@ -19,11 +23,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from agent import baseline
-from agent.graph import build, run_config
-from agent.models import FakeClaude, FakeKcElectra, load_claude, load_kcelectra
+from agent.graph import LIVE_CONFIG, build, run_config
+from agent.models import FakeClaude, FakeKcElectra, load_claude, load_kcelectra, load_tfidf
 from agent.privacy import mask
 from agent.score import evidence_ok
-from agent.tools import Tools
+from agent.tools import FixedResultMissing, Tools
 
 OUT_DIR = Path(__file__).resolve().parent / "out"
 
@@ -134,13 +138,25 @@ def _continue(graph, fork: dict, cfg: dict, case: dict) -> dict:
 # ── 확률 (글마다 한 번) ──────────────────────────────────
 
 
-def probs(cases: list[dict], kcelectra, path: Path) -> dict[str, float]:
+def probs(cases: list[dict], model, path: Path) -> dict[str, float]:
+    """KcELECTRA(prob.json) 또는 TF-IDF(prob_tfidf.json)의 확률. 이미 적은 글은 다시 재지 않음."""
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     for case in cases:
         if case["id"] not in saved:
-            saved[case["id"]] = float(kcelectra.prob(mask(case["text"], case["inputs"])["masked_text"]))
+            saved[case["id"]] = float(model.prob(mask(case["text"], case["inputs"])["masked_text"]))
     path.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
     return saved
+
+
+def local_probs(cases: list[dict], out_dir: Path, kcelectra, tfidf=None) -> dict[str, float]:
+    """두 로컬 모델의 확률과 기준값 (thresholds.json). '로컬 모델만' 행에 씀 (기획서 6.2)."""
+    prob = probs(cases, kcelectra, out_dir / "prob.json")
+    thresholds = {"kcelectra": kcelectra.threshold}
+    if tfidf is not None:
+        probs(cases, tfidf, out_dir / "prob_tfidf.json")
+        thresholds["tfidf"] = tfidf.threshold
+    (out_dir / "thresholds.json").write_text(json.dumps(thresholds, indent=1), encoding="utf-8")
+    return prob
 
 
 def done_keys(path: Path) -> set[tuple[int, str]]:
@@ -155,17 +171,28 @@ def done_keys(path: Path) -> set[tuple[int, str]]:
     return keys
 
 
-def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra) -> Path:
+def log_error(out_dir: Path, run: int, case_id: str, error: Exception) -> None:
+    with open(out_dir / "errors.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"run": run, "case": case_id, "error": f"{type(error).__name__}: {error}"},
+                           ensure_ascii=False) + "\n")
+    print(f"회차 {run} {case_id}: 실패 ({error}) → errors.jsonl")
+
+
+def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfidf=None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     records_path = out_dir / "records.jsonl"
-    prob = probs(cases, kcelectra, out_dir / "prob.json")
+    prob = local_probs(cases, out_dir, kcelectra, tfidf)
     threshold = kcelectra.threshold
     skip = done_keys(records_path)
     for run in range(1, runs + 1):
         for case in cases:
             if (run, case["id"]) in skip:
                 continue
-            rows = run_case(case, run, claude, prob[case["id"]], threshold)
+            try:
+                rows = run_case(case, run, claude, prob[case["id"]], threshold)
+            except FixedResultMissing as e:  # 시나리오를 고친 뒤 다시 돌리면 이 사례만 다시 함
+                log_error(out_dir, run, case["id"], e)
+                continue
             with open(records_path, "a", encoding="utf-8") as f:
                 for row in rows:
                     f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -173,25 +200,128 @@ def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra) -> P
     return records_path
 
 
+# ── T2 (기획서 6.2, 명세 4.4) ────────────────────────────
+
+
+def t2_gold(path: Path | None = None) -> dict[str, dict]:
+    from train.split import SPLIT_DIR, read_csv
+
+    rows = read_csv(path or SPLIT_DIR / "t2.csv")
+    return {r["id"]: {"scam": r["label"] == "1", "type": None, "factors": []} for r in rows}
+
+
+def t2_cases(path: Path | None = None) -> list[dict]:
+    """data/split/t2.csv의 글 ID → 원래 글을 다시 읽어 정리 (가리기는 그래프와 C가 함)."""
+    from train.split import clean, load_jobalio, load_laworder
+
+    ids = list(t2_gold(path))
+    raw = {r["id"]: r["raw"] for r in load_laworder() + load_jobalio()}
+    missing = [i for i in ids if i not in raw]
+    if missing:
+        raise SystemExit(f"원래 글이 없는 T2 글 {len(missing)}건 (data/laworder, data/jobalio 확인): {missing[:3]}")
+    return [{"id": i, "text": clean(raw[i]), "inputs": {}, "situations": [{"name": "연락만 받음"}],
+             "answers": {}, "fixed_results": {}} for i in ids]
+
+
+def run_t2(cases: list[dict], out_dir: Path, claude, kcelectra, tfidf=None) -> Path:
+    """B는 조사와 질문을 끄고(TOOL_MODE=off) 분석과 규칙만, C는 그대로. 1번만."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    records_path = out_dir / "records.jsonl"
+    prob = local_probs(cases, out_dir, kcelectra, tfidf)
+    skip = done_keys(records_path)
+    graph = build(claude=claude, kcelectra=None, tools=Tools(mode="off", claude=claude), checkpointer=InMemorySaver())
+    for case in cases:
+        if (1, case["id"]) in skip:
+            continue
+        cfg = run_config(f"t2-{case['id']}", live=False, threshold=kcelectra.threshold)
+        start = {"raw_text": case["text"], "inputs": case["inputs"], "situations": case["situations"],
+                 "mode": "B", "choose_mode": "claude"}
+        t0 = time.monotonic()
+        try:
+            b = finish_graph(graph, start, cfg, case["answers"])
+        except ValueError as e:  # 글 확인에 걸림 (너무 짧거나 김). 지표에서 빠지므로 적어 둠
+            log_error(out_dir, 1, case["id"], e)
+            continue
+        rows = [record(b, "B", case["id"], 1, prob[case["id"]], kcelectra.threshold, time.monotonic() - t0),
+                c_record(case, 1, claude)]
+        with open(records_path, "a", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        print(f"T2 {case['id']}: " + ", ".join(f"{r['system']} {r['level']}" for r in rows))
+    return records_path
+
+
+# ── 걸린 시간 (명세 9.7) ─────────────────────────────────
+
+
+def timing_cases(cases: list[dict], base: Path, n: int) -> list[dict]:
+    """1회차에서 A가 B와 갈라진 사례를 먼저, 나머지는 시나리오 순서대로 n건."""
+    from eval.metrics import load_records
+
+    recs = load_records(base / "records.jsonl")
+    forked = {r["case"] for r in recs if r["run"] == 1 and r["system"] == "A" and not r.get("same_as_b")}
+    return ([c for c in cases if c["id"] in forked] + [c for c in cases if c["id"] not in forked])[:n]
+
+
+def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
+    """실제 API (TOOL_MODE=live, 40초, Claude 대기 8초)로 A, B, B-정해진 순서를 처음부터. 답 기다린 시간은 뺌."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "timing.jsonl"
+    tools = Tools(mode="live", claude=claude)
+    over = 0
+    for case in cases:
+        for system, mode, choose in (("A", "A", "claude"), ("B", "B", "claude"), ("B-fixed", "B", "fixed")):
+            graph = build(claude=claude, kcelectra=kcelectra if mode == "A" else None, tools=tools,
+                          checkpointer=InMemorySaver())
+            cfg = run_config(f"timing-{case['id']}-{system}", live=True, threshold=kcelectra.threshold)
+            start = {"raw_text": case["text"], "inputs": case["inputs"], "situations": case["situations"],
+                     "mode": mode, "choose_mode": choose}
+            t0 = time.monotonic()
+            values = finish_graph(graph, start, cfg, case["answers"])
+            elapsed = time.monotonic() - t0 - values.get("waited", 0.0)
+            over += elapsed > LIVE_CONFIG["time_limit"]
+            row = {"case": case["id"], "system": system, "elapsed_s": round(elapsed, 2), "level": values.get("level"),
+                   "actions": [d["action"] for d in values.get("done", []) if d["action"] != "analyze"],
+                   "counts": values.get("counts", {}), "notes": values.get("notes", [])}
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            print(f"시간 {case['id']} {system}: {row['elapsed_s']}초")
+    print(f"40초를 넘은 건수: {over} / {len(cases) * 3}")
+    return path
+
+
 def main() -> None:
     from eval.scenarios import DEFAULT_PATH, load
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--path", type=Path, default=DEFAULT_PATH)
-    parser.add_argument("--set", default="t1", choices=["t1", "tune"])
+    parser.add_argument("--set", default="t1", choices=["t1", "tune", "t2"])
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--limit", type=int, default=0, help="앞에서 n건만 (흐름 확인용)")
-    parser.add_argument("--out", type=Path, default=OUT_DIR / date.today().isoformat())
-    parser.add_argument("--fake", action="store_true", help="가짜 Claude와 가짜 KcELECTRA")
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--fake", action="store_true", help="가짜 Claude와 가짜 로컬 모델")
+    parser.add_argument("--timing", type=int, default=0, help="실제 API로 시간을 잴 사례 수 (명세 9.7)")
+    parser.add_argument("--base", type=Path, help="--timing: A가 B와 갈라진 사례를 고를 T1 결과 폴더")
     args = parser.parse_args()
 
-    scenarios = load(args.path, strict=args.limit == 0 and not args.fake)
-    cases = [s.case() for s in scenarios if s.set == args.set]
-    if args.limit:
-        cases = cases[: args.limit]
     claude = FakeClaude() if args.fake else load_claude()
     kcelectra = FakeKcElectra() if args.fake else load_kcelectra()
-    print(run_all(cases, args.runs, args.out, claude, kcelectra))
+    tfidf = None if args.fake else load_tfidf()
+    day = date.today().isoformat()
+    if args.set == "t2":
+        cases = t2_cases()[: args.limit or None]
+        print(run_t2(cases, args.out or OUT_DIR / f"{day}-t2", claude, kcelectra, tfidf))
+        return
+    scenarios = load(args.path, strict=args.limit == 0 and not args.fake and not args.timing)
+    cases = [s.case() for s in scenarios if s.set == args.set]
+    if args.timing:
+        if args.base is None:
+            raise SystemExit("--timing에는 --base (T1 결과 폴더)가 필요합니다")
+        print(run_timing(timing_cases(cases, args.base, args.timing), args.out or args.base, claude, kcelectra))
+        return
+    if args.limit:
+        cases = cases[: args.limit]
+    print(run_all(cases, args.runs, args.out or OUT_DIR / day, claude, kcelectra, tfidf))
 
 
 if __name__ == "__main__":

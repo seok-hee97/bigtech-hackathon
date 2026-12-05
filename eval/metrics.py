@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -89,7 +88,8 @@ def factor_f1(recs: dict[str, dict], gold: dict[str, dict]) -> dict:
 
 
 def evidence_rate(recs: dict[str, dict]) -> float | None:
-    raw = [f["passed"] for r in recs.values() for f in r.get("raw_factors", [])]
+    """근거 원문 일치 (거르기 전). '회사 정보 숨김'은 근거 문장이 없어 세지 않음 (C만 냄)."""
+    raw = [f["passed"] for r in recs.values() for f in r.get("raw_factors", []) if f["name"] != HIDDEN]
     return sum(raw) / len(raw) if raw else None
 
 
@@ -101,12 +101,17 @@ def type_accuracy(recs, gold) -> float | None:
 # ── 무작위 막기와 결정 규칙 (명세 9.5) ───────────────────
 
 
-def random_block(levels_b, levels_bf, gold, prob, threshold) -> dict:
-    cases = [c for c in gold if c in levels_b]
-    n = sum((prob.get(c) or 0) >= threshold for c in cases)
-    p = n / len(cases) if cases else 0.0
+def random_block(levels_b, levels_bf, gold, prob, threshold, only: set[str] | None = None,
+                 p: float | None = None) -> dict:
+    """무작위 막기 기대값 (명세 9.5). only는 사례 묶음('연락만 받음' 40건), p는 60건에서 구한 값을 그대로 씀."""
+    every = [c for c in gold if c in levels_b]
+    if p is None:
+        n = sum((prob.get(c) or 0) >= threshold for c in every)
+        p = n / len(every) if every else 0.0
+    cases = [c for c in every if only is None or c in only]
+    levels_b = {c: levels_b[c] for c in cases}
     gain = lambda scam: sum(det(levels_bf[c]) and not det(levels_b[c]) for c in cases if gold[c]["scam"] == scam)
-    b = confusion(levels_b, gold)
+    b = confusion(levels_b, {c: gold[c] for c in cases})
     e_tp, e_fp = b["TP"] + p * gain(True), b["FP"] + p * gain(False)
     e_fn, e_tn = b["TP"] + b["FN"] - e_tp, b["FP"] + b["TN"] - e_fp
     return {"p": p, "gain_scam": gain(True), "gain_fp": gain(False), "E_TP": e_tp, "E_FP": e_fp,
@@ -119,13 +124,16 @@ def decision(runs: dict[int, dict], gold, prob, threshold) -> dict:
     for run, systems in runs.items():
         la, lb, lbf = ({c: r["level"] for c, r in systems[s].items()} for s in ("A", "B", "B-fixed"))
         extra_scam = sum(det(la[c]) and not det(lb[c]) for c in la if gold[c]["scam"])
+        extra_fp = sum(det(la[c]) and not det(lb[c]) for c in la if not gold[c]["scam"])
+        extra = {k: sum(_count(systems["A"], k)) - sum(_count(systems["B"], k)) for k in ("lookups", "claude", "web_search")}
         fp_a, fp_b = confusion(la, gold)["FP"], confusion(lb, gold)["FP"]
         rb = random_block(lb, lbf, gold, prob, threshold)
         one = extra_scam >= 1 and fp_a <= fp_b
         expected = rb["p"] * rb["gain_scam"]
         two = extra_scam > expected or (extra_scam == expected and fp_a < rb["E_FP"])
-        per_run[run] = {"extra_scam": extra_scam, "FP_A": fp_a, "FP_B": fp_b, "expected": expected,
-                        "E_FP": rb["E_FP"], "rule1": one, "rule2": two}
+        per_run[run] = {"extra_scam": extra_scam, "extra_fp": extra_fp, "FP_A": fp_a, "FP_B": fp_b,
+                        "expected": expected, "E_FP": rb["E_FP"], "rule1": one, "rule2": two,
+                        **{f"extra_{k}": v for k, v in extra.items()}}
     passed = sum(r["rule1"] and r["rule2"] for r in per_run.values())
     return {"runs": per_run, "passed": passed, "choice": "A" if passed >= 2 else "B"}
 
@@ -166,13 +174,33 @@ def question_effect(recs: dict[str, dict]) -> int:
                for r in recs.values())
 
 
+def _count(recs: dict[str, dict], key: str) -> list[int]:
+    return [(r.get("counts") or {}).get(key, 0) for r in recs.values()]
+
+
 def agent_cost(recs: dict[str, dict]) -> dict:
+    """건당 조회 수 (웹 검색 포함), 건당 웹 검색 수, 질문한 비율, 건당 Claude 호출 수, 정해진 순서로 대체한 수."""
     n = len(recs) or 1
     return {
-        "lookups_per_case": sum(r.get("counts", {}).get("lookups", 0) for r in recs.values()) / n,
+        "lookups_per_case": sum(_count(recs, "lookups")) / n,
+        "web_search_per_case": sum(_count(recs, "web_search")) / n,
         "asked_rate": sum(any(a["action"] == "ask_user" for a in r.get("actions", [])) for r in recs.values()) / n,
-        "claude_calls": sum(r.get("counts", {}).get("claude", 0) for r in recs.values()),
+        "claude_per_case": sum(_count(recs, "claude")) / n,
+        "fallback": sum(_count(recs, "fallback")),
     }
+
+
+def local_only(prob: dict[str, float], threshold: float, gold: dict, only: set[str] | None = None) -> dict:
+    """'로컬 모델만' 행: 확률이 기준값 이상이면 사기로 셈 (기획서 6.2)."""
+    levels = {c: ("주의" if (prob.get(c) or 0) >= threshold else "낮음") for c in gold
+              if c in prob and (only is None or c in only)}
+    return detection(levels, gold)
+
+
+def spread(values: list, worst=min) -> dict:
+    """회차마다의 값 → 평균과 가장 나쁜 값 (비교표 1)."""
+    vals = [v for v in values if v is not None]
+    return {"mean": sum(vals) / len(vals) if vals else None, "worst": worst(vals) if vals else None, "runs": values}
 
 
 def stability(runs, system: str) -> float | None:
@@ -183,7 +211,10 @@ def stability(runs, system: str) -> float | None:
     return sum(len(v) == 1 for v in levels.values()) / len(levels) if levels else None
 
 
-PHONE = re.compile(r"\+\d{2,3}[-\s]?\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}|\d{2,4}-\d{3,4}-\d{4}|(?<!\d)1\d{2,3}(?!\d)")
+PHONE = re.compile(
+    r"\+\d{2,3}[-\s]?\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}|\d{2,4}-\d{3,4}-\d{4}|(?<![\d-])1\d{3}-\d{4}(?![\d-])"
+    r"|(?<![\d,.\-])1\d{2,3}(?![\d,.\-]|\s*(?:만|천|원|시간|분|%|명|건|일|개|년|월|세|살))"
+)
 URL = re.compile(r"https?://[^\s)\]]+|(?:www\.)?[a-z0-9-]+\.(?:go\.kr|or\.kr|co\.kr|com|kr)\b[^\s)]*")
 
 
@@ -204,69 +235,134 @@ def unknown_contacts(texts: list[str]) -> list[str]:
 
 
 def report(records: list[dict], gold: dict[str, dict], prob: dict[str, float], threshold: float,
-           sources: dict[str, dict[str, str]] | None = None, contact_only: set[str] | None = None) -> dict:
+           sources: dict[str, dict[str, str]] | None = None, contact_only: set[str] | None = None,
+           local: dict[str, tuple[dict, float]] | None = None) -> dict:
+    """비교표 1·2의 자동 값. local = {"kcelectra": (확률, 기준값), "tfidf": (확률, 기준값)} ('로컬 모델만' 행)."""
     runs = by_run(records)
     out: dict = {"detection": {}, "contact_only": {}, "factor_f1": {}, "type_accuracy": {}, "evidence": {},
                  "question_effect": {}, "cost": {}, "stability": {}}
     for system in SYSTEMS:
-        per = [runs[r][system] for r in runs if system in runs[r]]
+        per = [runs[r][system] for r in sorted(runs) if system in runs[r]]
         if not per:
             continue
-        dets = [detection({c: x["level"] for c, x in recs.items()}, gold) for recs in per]
+        levels = [{c: x["level"] for c, x in recs.items()} for recs in per]
+        dets = [detection(lv, gold) for lv in levels]
         out["detection"][system] = {
             "mean_f1": sum(d["f1"] for d in dets) / len(dets),
             "worst_f1": min(d["f1"] for d in dets),
             "mean_fpr": sum(d["fpr"] for d in dets) / len(dets),
             "worst_fpr": max(d["fpr"] for d in dets),
-            "high_only_f1": sum(detection({c: x["level"] for c, x in recs.items()}, gold, True)["f1"]
-                                for recs in per) / len(per),
-            "unsure": sum(x["level"] == "확인 부족" for recs in per for x in recs.values()),
+            "mean_precision": sum(d["precision"] for d in dets) / len(dets),
+            "mean_recall": sum(d["recall"] for d in dets) / len(dets),
+            "high_only_f1": sum(detection(lv, gold, True)["f1"] for lv in levels) / len(levels),
+            "unsure": spread([sum(x == "확인 부족" for x in lv.values()) for lv in levels], max),
             "runs": dets,
         }
         if contact_only:
-            out["contact_only"][system] = [
-                detection({c: x["level"] for c, x in recs.items() if c in contact_only}, gold) for recs in per]
-        out["factor_f1"][system] = factor_f1(per[0], gold)
-        out["type_accuracy"][system] = type_accuracy(per[0], gold)
-        out["evidence"][system] = evidence_rate(per[0])
+            out["contact_only"][system] = [detection({c: x for c, x in lv.items() if c in contact_only}, gold)
+                                           for lv in levels]
+        out["factor_f1"][system] = spread([factor_f1(recs, gold)["f1"] for recs in per])
+        out["type_accuracy"][system] = spread([type_accuracy(recs, gold) for recs in per])
+        out["evidence"][system] = spread([evidence_rate(recs) for recs in per])
         out["stability"][system] = stability(runs, system)
         if system != "C":
-            out["question_effect"][system] = question_effect(per[0])
-            out["cost"][system] = agent_cost(per[0])
-    if all(s in runs[min(runs)] for s in ("A", "B", "B-fixed")):
+            out["question_effect"][system] = [question_effect(recs) for recs in per]
+            costs = [agent_cost(recs) for recs in per]
+            out["cost"][system] = {k: spread([c[k] for c in costs], max) for k in costs[0]}
+        else:
+            out["cost"][system] = {"claude_per_case": spread([sum(_count(r, "claude")) / (len(r) or 1) for r in per], max)}
+    if runs and all(s in runs[min(runs)] for s in ("A", "B", "B-fixed")):
         out["decision"] = decision(runs, gold, prob, threshold)
+        out["detection"]["random_block"] = _random_rows(runs, gold, prob, threshold)
+        if contact_only:
+            out["contact_only"]["random_block"] = _random_rows(runs, gold, prob, threshold, contact_only)
+    for name, (p, t) in (local or {}).items():
+        out["detection"][f"local_{name}"] = {**local_only(p, t, gold), "threshold": t}
+        if contact_only:
+            out["contact_only"][f"local_{name}"] = local_only(p, t, gold, contact_only)
     if sources is not None:
         again = recompute(runs, sources)
         out["without_written"] = {
-            s: [detection({c: x["level"] for c, x in again[r][s].items()}, gold) for r in again if s in again[r]]
+            s: [detection({c: x["level"] for c, x in again[r][s].items()}, gold) for r in sorted(again) if s in again[r]]
             for s in ("A", "B", "B-fixed")
         }
+        # 회차마다 (기획서 6.2: '그 요소가 있어야만 잡힌 사기 수')
         out["only_by_written"] = {
-            s: sum(det(runs[r][s][c]["level"]) and not det(again[r][s][c]["level"]) and gold[c]["scam"]
-                   for r in runs for c in runs[r].get(s, {}))
+            s: [sum(det(runs[r][s][c]["level"]) and not det(again[r][s][c]["level"]) and gold[c]["scam"]
+                    for c in runs[r].get(s, {})) for r in sorted(runs)]
             for s in ("A", "B", "B-fixed")
         }
-        if all(s in again[min(again)] for s in ("A", "B", "B-fixed")):
+        if again and all(s in again[min(again)] for s in ("A", "B", "B-fixed")):
             out["decision_without_written"] = decision(again, gold, prob, threshold)
+            out["without_written"]["random_block"] = _random_rows(again, gold, prob, threshold)
     texts = [g["step"] for r in records for g in r.get("guidance", [])]
     texts += [f"{x.get('할일', '')} {x.get('연락처', '')}" for r in records for x in r.get("response", [])]
     out["contacts_to_check"] = unknown_contacts(texts)
     return out
 
 
+def _random_rows(runs, gold, prob, threshold, only: set[str] | None = None) -> dict:
+    """비교표 1의 '무작위 막기' 행: 회차마다 기대값의 정밀도·재현율·F1·오경보율, 평균과 가장 나쁜 값."""
+    rows = []
+    for r in sorted(runs):
+        lb = {c: x["level"] for c, x in runs[r]["B"].items()}
+        lbf = {c: x["level"] for c, x in runs[r]["B-fixed"].items()}
+        p = random_block(lb, lbf, gold, prob, threshold)["p"]
+        rows.append(random_block(lb, lbf, gold, prob, threshold, only, p))
+    return {"mean_f1": sum(x["f1"] for x in rows) / len(rows), "worst_f1": min(x["f1"] for x in rows),
+            "mean_fpr": sum(x["fpr"] for x in rows) / len(rows), "worst_fpr": max(x["fpr"] for x in rows),
+            "runs": rows}
+
+
+def report_t2(records: list[dict], gold: dict[str, dict], local: dict[str, tuple[dict, float]]) -> dict:
+    """T2 (Law&Order 시험 쪽 + 잡알리오): B(조사 끔), C, 로컬 모델만. 참고 값 (기획서 6.2)."""
+    runs = by_run(records)
+    out = {"detection": {}}
+    for system in ("B", "C"):
+        recs = runs[min(runs)].get(system, {}) if runs else {}
+        if recs:
+            out["detection"][system] = detection({c: x["level"] for c, x in recs.items()}, gold)
+    for name, (p, t) in local.items():
+        out["detection"][f"local_{name}"] = {**local_only(p, t, gold), "threshold": t}
+    return out
+
+
+def read_local(out_dir: Path, threshold: float) -> dict[str, tuple[dict, float]]:
+    """prob.json(KcELECTRA), prob_tfidf.json과 thresholds.json."""
+    th_path = out_dir / "thresholds.json"
+    th = json.loads(th_path.read_text(encoding="utf-8")) if th_path.exists() else {"kcelectra": threshold}
+    local = {}
+    for name, file in (("kcelectra", "prob.json"), ("tfidf", "prob_tfidf.json")):
+        if (out_dir / file).exists() and th.get(name) is not None:
+            local[name] = (json.loads((out_dir / file).read_text(encoding="utf-8")), th[name])
+    return local
+
+
 def main() -> None:
+    import argparse
+
     from eval.scenarios import load
 
-    out_dir = Path(sys.argv[1])
-    path = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-    scenarios = {s.id: s for s in (load(path, strict=False) if path else load(strict=False))}
-    gold = {k: s.gold.model_dump(by_alias=True) for k, s in scenarios.items()}
-    sources = {k: dict(s.result_source) for k, s in scenarios.items()}
-    contact_only = {k for k, s in scenarios.items() if [x.name for x in s.situations] == ["연락만 받음"]}
-    prob = json.loads((out_dir / "prob.json").read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out_dir", type=Path)
+    parser.add_argument("scenarios", type=Path, nargs="?")
+    parser.add_argument("--t2", action="store_true", help="eval.run --set t2의 결과")
+    args = parser.parse_args()
+    out_dir = args.out_dir
     records = load_records(out_dir / "records.jsonl")
     threshold = next((r["threshold"] for r in records if r.get("threshold") is not None), 0.5)
-    result = report(records, gold, prob, threshold, sources, contact_only)
+    local = read_local(out_dir, threshold)
+    if args.t2:
+        from eval.run import t2_gold
+
+        result = report_t2(records, t2_gold(), local)
+    else:
+        scenarios = {s.id: s for s in (load(args.scenarios, strict=False) if args.scenarios else load(strict=False))}
+        gold = {k: s.gold.model_dump(by_alias=True) for k, s in scenarios.items()}
+        sources = {k: dict(s.result_source) for k, s in scenarios.items()}
+        contact_only = {k for k, s in scenarios.items() if [x.name for x in s.situations] == ["연락만 받음"]}
+        prob = local.get("kcelectra", ({}, threshold))[0]
+        result = report(records, gold, prob, threshold, sources, contact_only, local)
     (out_dir / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, indent=1, default=str),
                                           encoding="utf-8")
     print(json.dumps({k: result[k] for k in ("detection", "decision") if k in result},

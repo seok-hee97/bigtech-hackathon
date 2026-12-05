@@ -22,6 +22,12 @@ def test_threshold_takes_higher_of_two_normal_sets():
     assert sum(p >= t for p in high) <= 5 and sum(p >= t for p in low) <= 5
 
 
+def test_threshold_needs_normal_texts():
+    with pytest.raises(SystemExit, match="정상 글이 없습니다"):
+        kcelectra.threshold_for([[], []])
+    assert kcelectra.threshold_for([[], [0.1] * 20]) > 0.1
+
+
 def test_scores():
     s = kcelectra.scores([0.9, 0.2, 0.7, 0.1], [1, 1, 0, 0], 0.5)
     assert s == {"n_scam": 2, "n_normal": 2, "recall": 0.5, "false_alarm": 0.5}
@@ -75,6 +81,8 @@ def test_synth_plan_counts_and_is_stable():
     assert "부업·팀미션" not in synth.SCAM_TYPES
     assert sum(j["card"] in synth.CONFUSING for j in jobs) == 150
     assert jobs == synth.plan(cards()) and len(synth.plan(cards(), 100)) == 100
+    for card in {j["card"] for j in jobs if j["label"] == 1}:  # 카드마다 세 모양이 다 나옴
+        assert {j["form"] for j in jobs if j["card"] == card} == set(synth.FORMS)
     with pytest.raises(SystemExit):
         synth.plan(cards()[:3])
 

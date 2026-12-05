@@ -86,7 +86,9 @@ def plan(cards: list[dict], total: int | None = None) -> list[dict]:
         raise SystemExit(f"카드가 없는 유형: {missing}")
     for t, cs in by_type.items():
         for i in range(PER_TYPE):
-            jobs.append({"label": 1, "type": t, "card": cs[i % len(cs)]["id"], "form": FORMS[i % len(FORMS)]})
+            # 카드를 한 바퀴 돈 뒤 모양을 바꿈: 카드 수가 3의 배수여도 카드마다 세 모양이 다 나오게
+            jobs.append({"label": 1, "type": t, "card": cs[i % len(cs)]["id"],
+                         "form": FORMS[(i // len(cs)) % len(FORMS)]})
     n_scam = len(jobs)
     for i in range(n_scam):
         kinds = CONFUSING if i % 2 == 0 else PLAIN

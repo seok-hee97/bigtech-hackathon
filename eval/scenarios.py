@@ -84,9 +84,15 @@ class Scenario(BaseModel):
         if set(self.answers) != set(questions):
             raise ValueError(f"answers에 질문 7개가 모두 있어야 함: {sorted(set(questions) ^ set(self.answers))}")
         for qid, picked in self.answers.items():
-            buttons = {b["button"] for b in questions[qid]["buttons"]}
+            q = questions[qid]
+            buttons = {b["button"] for b in q["buttons"]}
+            exclusive = {b["button"] for b in q["buttons"] if b["exclusive"]}
             if not picked or not set(picked) <= buttons:
                 raise ValueError(f"{qid}의 답이 버튼에 없음: {picked}")
+            if not q["multi"] and len(picked) > 1:
+                raise ValueError(f"{qid}는 하나만 고르는 질문: {picked}")
+            if set(picked) & exclusive and len(picked) > 1:  # 화면이 막는 답 (명세 6.6)
+                raise ValueError(f"{qid}의 '{sorted(set(picked) & exclusive)[0]}'는 다른 답과 함께 고를 수 없음")
         if set(self.result_source) != set(self.fixed_results):
             raise ValueError("result_source의 키는 fixed_results의 키와 같아야 함")
         url = self.fixed_results.get("check_url", {})
@@ -96,7 +102,14 @@ class Scenario(BaseModel):
             raise ValueError("KISA 적중은 지어 쓰지 않음 (written)")
         if self.writer.strip() == self.checker.strip():
             raise ValueError("writer와 checker가 같음")
-        masked = mask(self.text, self.inputs.model_dump())["masked_text"]
+        m = mask(self.text, self.inputs.model_dump())
+        masked = m["masked_text"]
+        missing = sorted(set(opened_tools(m["targets"])) - set(self.fixed_results))
+        if missing:
+            raise ValueError(f"열리는 도구의 고정 결과가 없음: {missing}")
+        links = set(m["targets"]["links"]) - set(self.fixed_results.get("check_url", {}))
+        if links:
+            raise ValueError(f"check_url의 고정 결과에 없는 링크: {sorted(links)}")
         for f in self.gold.factors:
             if "글" in f.from_ and f.name != "회사 정보 숨김" and not evidence_ok(f.evidence, masked):
                 raise ValueError(f"정답 근거가 가린 글에 없음: {f.name} / {f.evidence}")
@@ -112,6 +125,21 @@ class Scenario(BaseModel):
             "answers": self.answers,
             "fixed_results": self.fixed_results,
         }
+
+
+def opened_tools(targets: dict) -> list[str]:
+    """가린 글과 입력만으로 열리는 도구 (nodes.open_actions와 같은 규칙). Claude가 찾은 회사·국가로 더 열리는
+    도구는 돌릴 때 알 수 있으므로, 그때 결과가 없으면 errors.jsonl에 적힘 (eval/run.py)."""
+    out = []
+    if targets.get("companies") or targets.get("biz_nos"):
+        out.append("check_company")
+    if targets.get("links"):
+        out.append("check_url")
+    if targets.get("country"):
+        out.append("check_overseas")
+    if targets.get("companies"):
+        out.append("search_web")
+    return out
 
 
 def _normalize(value):
@@ -166,6 +194,14 @@ def count_errors(scenarios: list[Scenario]) -> list[str]:
     damage = [s for s in t1 if s not in contact]
     expect("t1 피해 상황", len(damage), 20)
     expect("t1 피해 상황 사기", sum(s.gold.scam for s in damage), 16)
+    # 5가지 × 4 (여러 개를 고른 사례는 첫 상황으로 셈), 정상 4건은 개인정보 2 + 해외 2 (부록 B.4)
+    first = Counter(s.situations[0].name for s in damage)
+    for kind in Situation:
+        if kind != Situation.CONTACT_ONLY:
+            expect(f"t1 피해 상황 {kind}", first.get(kind, 0), 4)
+    normal = Counter(s.situations[0].name for s in damage if not s.gold.scam)
+    expect(f"t1 피해 상황 정상 {Situation.SENT_INFO}", normal.get(Situation.SENT_INFO, 0), 2)
+    expect(f"t1 피해 상황 정상 {Situation.ABROAD}", normal.get(Situation.ABROAD, 0), 2)
     expect("tune", len(tune), 20)
     expect("tune 사기", sum(s.gold.scam for s in tune), 12)
     return errors

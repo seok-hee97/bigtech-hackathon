@@ -54,8 +54,11 @@ streamlit run app.py
 ```bash
 python -m eval.run --set tune --runs 1 --fake   # 가짜 모델로 흐름만 확인
 python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl
-python -m eval.metrics eval/out/2026-12-07      # 비교표
+python -m eval.metrics eval/out/2026-12-07      # 비교표 (실패한 사례는 errors.jsonl)
 python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림)
+python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
+python -m eval.metrics eval/out/2026-12-07-t2 --t2
+python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (40초)
 ```
 
 ## 학습 (RunPod만)

@@ -136,11 +136,18 @@ def test_structured_retries_shape_once(monkeypatch):
     assert e.value.reason == "모양 오류" and e.value.calls == 2 and runnable.n == 2
 
 
-@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
-def test_structured_stop_reason(monkeypatch, stop):
-    claude, _ = _claude_with(monkeypatch, [_ok(stop)])
-    with pytest.raises(M.ClaudeFailed, match=stop):
+def test_structured_stop_reason(monkeypatch):
+    # 거절은 한 번 다시 시도 (A.7 '위와 같음'), max_tokens는 다시 해도 같아 바로 실패
+    claude, _ = _claude_with(monkeypatch, [_ok("refusal"), _ok()])
+    assert claude.analyze("x", timeout=8).calls == 2
+    claude, _ = _claude_with(monkeypatch, [_ok("refusal"), _ok("refusal")])
+    with pytest.raises(M.ClaudeFailed, match="refusal") as e:
         claude.analyze("x", timeout=8)
+    assert e.value.calls == 2
+    claude, runnable = _claude_with(monkeypatch, [_ok("max_tokens"), _ok()])
+    with pytest.raises(M.ClaudeFailed, match="max_tokens") as e:
+        claude.analyze("x", timeout=8)
+    assert e.value.calls == 1 and runnable.n == 1
 
 
 def test_structured_api_errors(monkeypatch):
@@ -148,10 +155,14 @@ def test_structured_api_errors(monkeypatch):
     import httpx
 
     request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    claude, _ = _claude_with(monkeypatch, [anthropic.APITimeoutError(request)])
-    with pytest.raises(M.ClaudeFailed, match="시간 초과"):
+    # 한 번 다시 시도하고, 다시 부른 것도 호출 수에 셈
+    claude, _ = _claude_with(monkeypatch, [anthropic.APITimeoutError(request), _ok()])
+    assert claude.analyze("x", timeout=8).calls == 2
+    claude, _ = _claude_with(monkeypatch, [anthropic.APITimeoutError(request)] * 2)
+    with pytest.raises(M.ClaudeFailed, match="시간 초과") as e:
         claude.analyze("x", timeout=8)
-    claude, _ = _claude_with(monkeypatch, [anthropic.APIConnectionError(request=request)])
+    assert e.value.calls == 2
+    claude, _ = _claude_with(monkeypatch, [anthropic.APIConnectionError(request=request)] * 2)
     with pytest.raises(M.ClaudeFailed, match="API 오류"):
         claude.analyze("x", timeout=8)
 
@@ -161,7 +172,7 @@ def test_llm_settings(monkeypatch):
     llm = M.Claude()._llm("choose", timeout=8)
     assert llm.model == M.CLAUDE_MODEL == "claude-haiku-5-5"
     assert llm.reasoning_effort == "low" and llm.max_tokens == 1000
-    assert llm.default_request_timeout == 8 and llm.max_retries == 1
+    assert llm.default_request_timeout == 8 and llm.max_retries == 0  # 다시 시도는 _structured가 셈
     assert M.Claude()._llm("analyze", timeout=30).reasoning_effort == "medium"
 
 

@@ -68,7 +68,7 @@ class Claude:
     def __init__(self):
         load_dotenv(ENV_FILE)  # ANTHROPIC_API_KEY
 
-    def _llm(self, call: str, timeout: float, retries: int = 1):
+    def _llm(self, call: str, timeout: float):
         from langchain_anthropic import ChatAnthropic
 
         effort, max_tokens = CALLS[call]
@@ -77,7 +77,7 @@ class Claude:
             max_tokens=max_tokens,
             effort=effort,
             timeout=timeout,
-            max_retries=retries,  # 시간 초과·서버 오류는 SDK가 한 번 다시 시도
+            max_retries=0,  # 다시 시도는 _structured가 하고 호출 수에 셈 (SDK가 하면 counts에 안 잡힘)
         )
 
     @staticmethod
@@ -104,16 +104,28 @@ class Claude:
             raise ClaudeFailed(f"stop_reason {stop}", calls)
 
     def _structured(self, call: str, schema, system: str, user: str, timeout: float) -> Reply:
+        """한 번 다시 시도 (A.7): 시간 초과, API 오류, 거절, 모양 오류. max_tokens·pause_turn은 다시 해도 같아 바로 실패."""
         runnable = self._llm(call, timeout).with_structured_output(
             schema, method="json_schema", include_raw=True
         )
         messages = self._messages(system, user)
-        for calls in (1, 2):  # 모양이 틀리면 한 번 다시 물음
-            out = self._invoke(runnable, messages, calls)
-            self._check_stop(out["raw"], calls)
+        reason = ""
+        for calls in (1, 2):
+            try:
+                out = self._invoke(runnable, messages, calls)
+            except ClaudeFailed as e:
+                reason = e.reason
+                continue
+            stop = out["raw"].response_metadata.get("stop_reason")
+            if stop in ("max_tokens", "pause_turn"):
+                raise ClaudeFailed(f"stop_reason {stop}", calls)
+            if stop == "refusal":
+                reason = "stop_reason refusal"
+                continue
             if out["parsed"] is not None:
                 return Reply(out["parsed"].model_dump(mode="json"), calls)
-        raise ClaudeFailed("모양 오류", 2)
+            reason = "모양 오류"
+        raise ClaudeFailed(reason, 2)
 
     def analyze(self, user: str, timeout: float) -> Reply:
         return self._structured("analyze", Analysis, prompts.ANALYSIS_SYSTEM, user, timeout)
@@ -125,7 +137,7 @@ class Claude:
 
     def search(self, query: str, timeout: float) -> Reply:
         """웹 검색 호출. value = (답 글, [{"url", "title"}]). 다시 시도하지 않음 (명세 6.5)."""
-        llm = self._llm("search", timeout, retries=0).bind_tools([WEB_SEARCH_TOOL])
+        llm = self._llm("search", timeout).bind_tools([WEB_SEARCH_TOOL])
         message = self._invoke(llm, self._messages(prompts.SEARCH_SYSTEM, query), 1)
         self._check_stop(message, 1)
         return Reply(parse_search(message.content, message.text))
@@ -179,9 +191,22 @@ class KcElectra:
         return float(self._torch.softmax(logits, dim=-1)[0, 1])
 
 
-def load_threshold(path: Path = MODELS_DIR / "threshold.json") -> float:
+def load_threshold(path: Path = MODELS_DIR / "threshold.json", key: str = "kcelectra") -> float:
     """models/threshold.json의 {"kcelectra": 기준값, "tfidf": 기준값}."""
-    return float(json.loads(path.read_text(encoding="utf-8"))["kcelectra"])
+    return float(json.loads(path.read_text(encoding="utf-8"))[key])
+
+
+class Tfidf:
+    """비교 기준 TF-IDF + 로지스틱 회귀 (기획서 6.1 '모델 자체의 기준', 비교표 1의 '로컬 모델만'). 시험에만 씀."""
+
+    def __init__(self, path: Path = MODELS_DIR / "tfidf.joblib"):
+        import joblib
+
+        self.model = joblib.load(path)
+        self.threshold = load_threshold(key="tfidf")
+
+    def prob(self, masked_text: str) -> float:
+        return float(self.model.predict_proba([masked_text])[0, 1])
 
 
 # ── 가짜 모델 (명세 11장) ───────────────────────────────
@@ -366,3 +391,7 @@ def load_claude():
 
 def load_kcelectra():
     return FakeKcElectra() if "kcelectra" in fake_names() else KcElectra()
+
+
+def load_tfidf():
+    return FakeKcElectra() if "kcelectra" in fake_names() else Tfidf()

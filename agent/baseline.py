@@ -10,8 +10,6 @@ from agent.privacy import baseline_prompt, mask
 from agent.score import evidence_ok
 from agent.state import SituationIn
 
-HIDDEN = "회사 정보 숨김"  # C의 근거 확인에서 빼는 요소 (명세 9.4: 확인 없이 셈)
-
 
 def run(case: dict, claude=None, timeout: float = 30) -> dict:
     """case: {"text", "inputs", "situations"}. 기록 한 줄의 C 부분 (명세 9.3)."""
@@ -25,11 +23,9 @@ def run(case: dict, claude=None, timeout: float = 30) -> dict:
         answer, calls, parse_ok, note = reply.value, reply.calls, True, None
     except ClaudeFailed as e:
         answer, calls, parse_ok, note = None, e.calls, False, f"C 실패 ({e.reason})"
-    raw = [
-        {"name": f["이름"], "evidence": f["근거"],
-         "passed": f["이름"] == HIDDEN or evidence_ok(f["근거"], m["masked_text"])}
-        for f in (answer or {}).get("위험요소", [])
-    ]
+    # passed는 근거 원문 일치만. '회사 정보 숨김'은 근거 문장이 없어 지표에서 따로 셈 (명세 9.4)
+    raw = [{"name": f["이름"], "evidence": f["근거"], "passed": evidence_ok(f["근거"], m["masked_text"])}
+           for f in (answer or {}).get("위험요소", [])]
     return {
         "system": "C",
         "level": answer["위험도"] if answer else None,

@@ -88,10 +88,34 @@ def test_middle_dot_normalized(tmp_path):
     ({"gold": {**S1["gold"], "branches": ["거래 중단: 공통"]}}, "branches"),
     ({"result_source": {"check_company": "written"}}, "result_source"),
     ({"situations": [{"name": "연락만 받음"}, {"name": "해외에 있음"}]}, "함께 고를 수 없습니다"),
+    ({"answers": {**EX1["answers"], "q_side": ["예", "아니요"]}}, "하나만 고르는"),
+    ({"fixed_results": {k: v for k, v in EX1["fixed_results"].items() if k != "search_web"},
+      "result_source": {"check_company": "written"}}, "열리는 도구의 고정 결과가 없음"),
+    ({"text": EX1["text"] + " 자세한 건 https://jobs-example.top/apply 참고"}, "열리는 도구의 고정 결과가 없음"),
 ])
 def test_invalid_rows(tmp_path, change, message):
     with pytest.raises(ValueError, match=message):
         load(write(tmp_path, {**S1, **change}), strict=False)
+
+
+def test_exclusive_answer_mixed_rejected(tmp_path):
+    from agent import rules
+
+    multi = next(q for q in rules.questions().values() if q["multi"])
+    risk = next(b["button"] for b in multi["buttons"] if not b["exclusive"])
+    alone = next(b["button"] for b in multi["buttons"] if b["exclusive"])
+    row = {**S1, "answers": {**EX1["answers"], multi["qid"]: [risk, alone]}}
+    with pytest.raises(ValueError, match="함께 고를 수 없음"):
+        load(write(tmp_path, row), strict=False)
+
+
+def test_damage_mix_counted(tmp_path):
+    from eval.scenarios import count_errors
+
+    scenarios = load(write(tmp_path, S1, S2, S3), strict=False)
+    errors = count_errors(scenarios)
+    assert "t1 피해 상황 돈을 보냄: 0건 (필요 4건)" in errors
+    assert "t1 피해 상황 정상 해외에 있음: 0건 (필요 2건)" in errors
 
 
 def test_written_kisa_hit_rejected(tmp_path):
@@ -153,6 +177,56 @@ def test_run_all_resumes(tmp_path):
     assert json.loads((out / "prob.json").read_text(encoding="utf-8"))["tune_example_1"] == 0.9
 
 
+def test_run_all_logs_missing_fixed_result(tmp_path):
+    from agent.models import FakeKcElectra
+
+    case = {**cases(tmp_path)["tune_example_2"]}
+    case["fixed_results"] = {}  # 시나리오 확인을 거치지 않은 사례 (돌리다 열린 도구)
+    out = tmp_path / "out"
+    run_all([case], 1, out, FakeClaude(), FakeKcElectra(), tfidf=FakeKcElectra())
+    error = json.loads((out / "errors.jsonl").read_text(encoding="utf-8"))
+    assert error["case"] == "tune_example_2" and "FixedResultMissing" in error["error"]
+    assert not (out / "records.jsonl").exists()
+    assert json.loads((out / "thresholds.json").read_text()) == {"kcelectra": 0.5, "tfidf": 0.5}
+    assert (out / "prob_tfidf.json").exists()
+
+
+def test_t2_cases_and_run(tmp_path, monkeypatch):
+    from agent.models import FakeKcElectra
+    from eval import run as R
+    from train import split
+
+    (tmp_path / "t2.csv").write_text("id,label\nlaworder:1,1\njobalio:7,0\n", encoding="utf-8")
+    monkeypatch.setattr(split, "load_laworder", lambda: [
+        {"id": "laworder:1", "raw": "MMS 스팸신고재택 부업 하루 30분 수당 당일 지급 카톡 문의_x000D_\nMMS/-"}])
+    monkeypatch.setattr(split, "load_jobalio", lambda: [
+        {"id": "jobalio:7", "raw": "한국가상공단 2026년 하반기 신입 직원 채용 공고"}])
+    gold = R.t2_gold(tmp_path / "t2.csv")
+    assert gold["laworder:1"]["scam"] and not gold["jobalio:7"]["scam"]
+    cs = R.t2_cases(tmp_path / "t2.csv")
+    assert cs[0]["text"] == "재택 부업 하루 30분 수당 당일 지급 카톡 문의"
+    out = tmp_path / "t2"
+    R.run_t2(cs, out, FakeClaude(), FakeKcElectra())
+    recs = M.load_records(out / "records.jsonl")
+    assert [r["system"] for r in recs] == ["B", "C", "B", "C"]
+    assert all(r["actions"] == [] for r in recs if r["system"] == "B")  # 조사·질문 끔
+    m = M.report_t2(recs, gold, M.read_local(out, 0.5))
+    assert set(m["detection"]) == {"B", "C", "local_kcelectra"}
+
+
+def test_timing_cases_pick_forked_first(tmp_path):
+    from eval.run import timing_cases
+
+    base = tmp_path / "base"
+    base.mkdir()
+    rows = [{"run": 1, "system": "A", "case": "c1", "same_as_b": True},
+            {"run": 1, "system": "A", "case": "c2", "same_as_b": False},
+            {"run": 2, "system": "A", "case": "c3", "same_as_b": False}]
+    (base / "records.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    cs = [{"id": f"c{i}"} for i in (1, 2, 3)]
+    assert [c["id"] for c in timing_cases(cs, base, 2)] == ["c2", "c1"]
+
+
 # ── 지표 (명세 9.4~9.6) ──────────────────────────────────
 
 
@@ -171,6 +245,27 @@ def test_random_block():
     rb = M.random_block(lb, lbf, GOLD, prob={"s1": 0.9, "s2": 0.1, "n1": 0.1, "n2": 0.1}, threshold=0.5)
     assert rb["p"] == 0.25 and rb["gain_scam"] == 2 and rb["gain_fp"] == 1
     assert rb["E_TP"] == 0.5 and rb["E_FP"] == 0.25
+    only = M.random_block(lb, lbf, GOLD, prob={}, threshold=0.5, only={"s1", "n1"}, p=rb["p"])
+    assert only["p"] == 0.25 and only["gain_scam"] == 1 and only["E_TP"] == 0.25 and only["E_FP"] == 0.25
+
+
+def test_local_only_and_spread():
+    prob = {"s1": 0.9, "s2": 0.2, "n1": 0.6, "n2": 0.1}
+    d = M.local_only(prob, 0.5, GOLD)
+    assert (d["TP"], d["FP"], d["FN"], d["TN"]) == (1, 1, 1, 1)
+    assert M.local_only(prob, 0.5, GOLD, only={"s1", "n2"})["f1"] == 1.0
+    assert M.spread([0.5, None, 0.7]) == {"mean": pytest.approx(0.6), "worst": 0.5, "runs": [0.5, None, 0.7]}
+
+
+def test_evidence_rate_skips_hidden():
+    c = rec("C", "c1", "주의", raw_factors=[{"name": "메신저로만 연락", "evidence": "x", "passed": True},
+                                          {"name": "회사 정보 숨김", "evidence": "", "passed": False}])
+    assert M.evidence_rate({"c1": c}) == 1.0
+
+
+def test_contacts_regex():
+    text = "112 신고, 1332 상담, 1588-1234 문의. 일당 100만 원, 120시간, 1,200원, 2026년"
+    assert M.PHONE.findall(text) == ["112", "1332", "1588-1234"]
 
 
 def test_decision_rule():
@@ -183,6 +278,7 @@ def test_decision_rule():
                     rec("A", "n1", "낮음", run), rec("A", "n2", "낮음", run)]
     out = M.decision(M.by_run(records), GOLD, {c: 0.9 for c in GOLD}, 0.5)
     assert [out["runs"][r]["extra_scam"] for r in (1, 2, 3)] == [1, 1, 0]
+    assert out["runs"][1]["extra_fp"] == 0 and out["runs"][1]["extra_lookups"] == 0
     assert out["passed"] == 2 and out["choice"] == "A"
 
 
@@ -229,6 +325,10 @@ def test_report_on_run_records(tmp_path):
     assert out["stability"]["B"] == 1.0
     assert out["decision"]["choice"] in ("A", "B")
     assert "B" in out["without_written"] and out["contacts_to_check"] == []
+    assert len(out["detection"]["B"]["runs"]) == 2 and "random_block" in out["detection"]
+    assert set(out["only_by_written"]["B"]) <= {0, 1, 2} and len(out["only_by_written"]["B"]) == 2
+    assert out["cost"]["B"]["claude_per_case"]["mean"] > 0 and "web_search_per_case" in out["cost"]["B"]
+    assert "worst" in out["factor_f1"]["B"] and "random_block" in out["contact_only"]
 
 
 def test_record_shape():
@@ -254,7 +354,9 @@ def test_grading_files(tmp_path):
     grading, key = make(out, scenarios)
     rows = list(csv.DictReader(open(grading, encoding="utf-8-sig")))
     keys = list(csv.DictReader(open(key, encoding="utf-8-sig")))
-    assert len(rows) == len(keys) == 9  # 3건 × A·B·C
+    recs = [json.loads(line) for line in (out / "records.jsonl").read_text(encoding="utf-8").splitlines()]
+    forked = sum(r["system"] == "A" and not r["same_as_b"] for r in recs)
+    assert len(rows) == len(keys) == 6 + forked  # A가 B와 같으면 한 줄 ('A+B')
     assert "system" not in rows[0] and "B" not in {r["id"] for r in rows}
-    assert {k["system"] for k in keys} == {"A", "B", "C"}
+    assert {"A+B", "C"} <= {k["system"] for k in keys} <= {"A", "B", "A+B", "C"}
     assert all("[메신저1]" in r["가린 글"] for r, k in zip(rows, keys) if k["case"] == "tune_example_1")
