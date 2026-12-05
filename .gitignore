@@ -1,2 +1,22 @@
-docs/
+# old drafts
+docs/temp/
 .env
+# datasets: licenses forbid redistribution (AI Hub, CC BY-NC). Keep only data/split/ (IDs) in git.
+data/*
+!data/split/
+!data/README.md
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# macOS
+.DS_Store
+
+# trained models (made on RunPod, copied to the laptop)
+/models/
+*.gguf
+
+# Streamlit
+.streamlit/secrets.toml
