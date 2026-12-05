@@ -5,6 +5,8 @@
 A가 B와 같은 사례(same_as_b, A가 갈라지지 않음)는 같은 답을 두 번 채점하지 않도록 한 줄만 두고,
 grading_key.csv에 구성을 'A+B'로 적습니다. 그 줄의 점수는 A와 B에 같이 씁니다.
 답에서 자동으로 뽑은 전화번호·주소·법 조항을 줄마다 적어, 사람이 공식 출처로 확인합니다.
+'외부 사실' 채점의 재료로 위험 요소와 그 근거, A·B는 조사 결과 줄(화면과 같은 문장)도 적습니다.
+조사 결과 줄이 있어 A·B와 C는 구별될 수 있습니다 (A와 B는 같은 모양이라 가려짐).
 grading_key.csv는 두 사람이 다 채점할 때까지 열지 않습니다.
 
 채점 칸: C.2의 항목마다 `{항목}_1`, `{항목}_2` (두 사람의 처음 점수)와 `{항목}_정함`
@@ -22,7 +24,7 @@ import json
 import random
 from pathlib import Path
 
-from agent.privacy import mask, situation_text
+from agent.privacy import TOOL_LABELS, mask, result_line, situation_text
 from eval.metrics import answer_lines, check_items, load_records
 
 SYSTEMS = ("A", "B", "C")
@@ -30,7 +32,19 @@ ITEMS = ("외부사실", "필수조치", "틀린절차", "틀린연락처", "해
 BINARY = ("필수조치", "해로운조언", "출처")  # 0 / 1 → Cohen's κ
 COUNTS = ("외부사실", "틀린절차", "틀린연락처")  # 건수 → 일치율
 EXTRACTED = "자동으로 뽑은 번호·주소·조항"
+CLAIMS = "위험 요소와 조사 결과"
 SEED = 20261207
+
+
+def claim_lines(rec: dict) -> list[str]:
+    """'외부 사실'(회사·링크·근무지에 대한 주장) 채점의 재료: 위험 요소와 그 근거, A·B는 조사 결과 줄.
+    C의 근거는 거르기 전 값 그대로 (원문에 없는 주장도 보이게)."""
+    if rec["system"] == "C":
+        return [f"{f['name']}: {f['evidence']}" for f in rec.get("raw_factors", [])]
+    lines = [f"{f['name']}: {f['evidence']}" for f in rec.get("factors", [])]
+    results = rec.get("results") or {}
+    state = {"results": {k: {"result": v} for k, v in results.items()}}
+    return lines + [result_line(k, state) for k in results if k in TOOL_LABELS]
 
 
 def pick_cases(scenarios: dict, rng: random.Random, n_other: int = 10) -> list[str]:
@@ -50,19 +64,20 @@ def make(out_dir: Path, scenarios: dict, run: int = 1) -> tuple[Path, Path]:
             if (system, case) not in recs or (system == "A" and same):
                 continue
             name = "A+B" if system == "B" and same else system
-            rows.append((name, case, s, answer_lines(recs[(system, case)])))
+            rec = recs[(system, case)]
+            rows.append((name, case, s, answer_lines(rec), claim_lines(rec)))
     rng.shuffle(rows)
     grading, key = out_dir / "grading.csv", out_dir / "grading_key.csv"
     with open(grading, "w", encoding="utf-8-sig", newline="") as f, open(key, "w", encoding="utf-8-sig", newline="") as k:
         g, kw = csv.writer(f), csv.writer(k)
-        g.writerow(["id", "가린 글", "상황", "must_steps", "할 일 / 연락처 / 근거", EXTRACTED]
+        g.writerow(["id", "가린 글", "상황", "must_steps", "할 일 / 연락처 / 근거", CLAIMS, EXTRACTED]
                    + [f"{item}_{who}" for item in ITEMS for who in (1, 2, "정함")])
         kw.writerow(["id", "system", "case"])
-        for i, (system, case, s, lines) in enumerate(rows, 1):
+        for i, (system, case, s, lines, claims) in enumerate(rows, 1):
             masked = mask(s.text, s.inputs.model_dump())["masked_text"]
             situations = situation_text([x.model_dump(mode="json", exclude_defaults=True) for x in s.situations])
             g.writerow([f"g{i:03d}", masked, situations, " | ".join(s.gold.must_steps), "\n".join(lines),
-                        "\n".join(check_items("\n".join(lines)))] + [""] * (len(ITEMS) * 3))
+                        "\n".join(claims), "\n".join(check_items("\n".join(lines)))] + [""] * (len(ITEMS) * 3))
             kw.writerow([f"g{i:03d}", system, case])
     return grading, key
 

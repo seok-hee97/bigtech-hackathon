@@ -26,7 +26,9 @@ DEPENDS = {
     "공식과 다른 주소": ["search_web"], "사기 보도": ["search_web"],
     "여행경보 3단계 이상": ["check_overseas"],
 }
+META = "run.json"  # eval.run이 폴더마다 적는 설정 (묶음, 가짜 모델, 기준값). 명세 9.3
 NOTES = {
+    "rates": "분모가 0이면 None (예: 정상 글이 없으면 오경보율을 0으로 적지 않음)",
     "branches_reference": "참고 값. A·B는 대응 표의 칸, C는 낱말(CELL_WORDS)로 셈. 본 값은 사람 채점 (부록 C.2)",
     "c_failed": "C가 답하지 못한 사례는 위험도가 없어 사기 아님으로 셈. 회차마다 건수 (shape_error는 그중 모양 오류)",
     "random_block": "p = n / total. total은 기록된 사례 수 (errors.jsonl의 사례는 빠짐)",
@@ -68,11 +70,10 @@ def confusion(levels: dict[str, str | None], gold: dict[str, dict], high_only=Fa
 
 
 def rates(tp: float, fp: float, fn: float, tn: float) -> dict:
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-    fpr = fp / (fp + tn) if fp + tn else 0.0
-    return {"precision": precision, "recall": recall, "f1": f1, "fpr": fpr}
+    """분모가 0이면 None. F1 = 2TP / (2TP + FP + FN) (정밀도·재현율의 조화 평균과 같고, TP가 0이면 0)."""
+    div = lambda a, b: a / b if b else None
+    return {"precision": div(tp, tp + fp), "recall": div(tp, tp + fn), "f1": div(2 * tp, 2 * tp + fp + fn),
+            "fpr": div(fp, fp + tn)}
 
 
 def detection(levels, gold, high_only=False) -> dict:
@@ -399,15 +400,22 @@ def report(records: list[dict], gold: dict[str, dict], prob: dict[str, float], t
 
     비교표 1은 detection(60건), contact_only('연락만 받음' 40건), high_only('높음'만), without_written(다시 계산)이
     모두 같은 모양 (table_row, random_row, local_only)."""
-    runs = by_run(records)
-    out: dict = {"notes": NOTES, "detection": {}, "contact_only": {}, "high_only": {}, "c_failed": None,
-                 "factor_f1": {}, "factor_f1_other": {}, "evidence": {}, "branches_reference": {},
-                 "question_effect": {}, "stability": {}}
+    known = [r for r in records if r["case"] in gold]  # 다른 묶음(조정용 등)의 기록은 세지 않음
+    runs = by_run(known)
+    out: dict = {"notes": NOTES, "not_in_gold": len(records) - len(known), "warnings": [], "detection": {},
+                 "contact_only": {}, "high_only": {}, "c_failed": None, "factor_f1": {}, "factor_f1_other": {},
+                 "evidence": {}, "branches_reference": {}, "question_effect": {}, "stability": {}}
+    if out["not_in_gold"]:
+        out["warnings"].append(f"정답에 없는 사례의 기록 {out['not_in_gold']}줄은 뺌 (다른 묶음의 기록이 섞임)")
+    records = known
     for system in SYSTEMS:
         per = per_system(runs, system)
         if not per:
             continue
         out["detection"][system] = table_row(per, gold, system)
+        cases = out["detection"][system]["cases"]
+        if len(set(cases)) > 1:  # 평균이 서로 다른 사례 묶음 위에서 계산됨
+            out["warnings"].append(f"{system}: 회차마다 사례 수가 다름 {cases} (errors.jsonl의 사례를 고쳐 다시 돌림)")
         out["high_only"][system] = table_row(per, gold, system, high_only=True)
         if contact_only:
             out["contact_only"][system] = table_row(per, gold, system, only=contact_only)
@@ -474,6 +482,17 @@ def report_public(records: list[dict], gold: dict[str, dict], local: dict[str, t
     return out
 
 
+def read_meta(out_dir: Path) -> dict:
+    path = Path(out_dir) / META
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def errors_by_run(out_dir: Path) -> dict[str, int]:
+    """errors.jsonl의 회차마다 건수 (그 사례는 지표에서 빠짐)."""
+    path = Path(out_dir) / "errors.jsonl"
+    return dict(Counter(str(r["run"]) for r in load_records(path))) if path.exists() else {}
+
+
 def read_local(out_dir: Path, threshold: float) -> dict[str, tuple[dict, float]]:
     """prob.json(KcELECTRA), prob_tfidf.json과 thresholds.json."""
     th_path = out_dir / "thresholds.json"
@@ -496,6 +515,7 @@ def main() -> None:
     parser.add_argument("--public", action="store_true", help="eval.run --set t2·t3의 결과 (폴더의 gold.json)")
     args = parser.parse_args()
     out_dir = args.out_dir
+    meta = read_meta(out_dir)
     records = load_records(out_dir / "records.jsonl")
     threshold = next((r["threshold"] for r in records if r.get("threshold") is not None), 0.5)
     local = read_local(out_dir, threshold)
@@ -503,15 +523,23 @@ def main() -> None:
         gold = json.loads((out_dir / "gold.json").read_text(encoding="utf-8"))
         result = report_public(records, gold, local)
     else:
-        scenarios = {s.id: s for s in (load(args.scenarios, strict=False) if args.scenarios else load(strict=False))}
+        run_set = meta.get("set", "t1")  # 그 폴더에서 돌린 묶음의 정답만 (조정용 20건이 T1 표에 섞이지 않게)
+        scenarios = {s.id: s for s in (load(args.scenarios, strict=False) if args.scenarios else load(strict=False))
+                     if s.set == run_set}
         gold = {k: s.gold.model_dump(by_alias=True) for k, s in scenarios.items()}
         sources = {k: dict(s.result_source) for k, s in scenarios.items()}
         contact_only = {k for k, s in scenarios.items() if [x.name for x in s.situations] == ["연락만 받음"]}
         prob = local.get("kcelectra", ({}, threshold))[0]
         result = report(records, gold, prob, threshold, sources, contact_only, local)
+    result["meta"], result["errors"] = meta, errors_by_run(out_dir)
+    if (out_dir / "timing.json").exists():  # eval.run --timing (기획서 6.2: A의 40초 초과 건수를 결정과 함께)
+        result["over_40s"] = json.loads((out_dir / "timing.json").read_text(encoding="utf-8"))
+    if meta.get("fake"):
+        result.setdefault("warnings", []).insert(0, "가짜 모델로 돌린 결과 (흐름 확인용, 보고에 쓰지 않음)")
     (out_dir / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, indent=1, default=str),
                                           encoding="utf-8")
-    print(json.dumps({k: result[k] for k in ("detection", "c_failed", "decision") if k in result},
+    print(json.dumps({k: result[k] for k in ("warnings", "errors", "detection", "c_failed", "decision", "over_40s")
+                      if result.get(k)},
                      ensure_ascii=False, indent=1, default=str))
 
 

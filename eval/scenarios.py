@@ -27,6 +27,7 @@ from agent.state import (
     Situation,
     SituationIn,
     check_situations,
+    check_text,
     normalize_dot,
 )
 
@@ -84,6 +85,12 @@ class Scenario(BaseModel):
     @classmethod
     def _situations(cls, v):
         check_situations(v)
+        return v
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, v):
+        check_text(v)  # 화면과 같은 글 확인 (10자 이상, 4,000자 이하). 걸리면 시험 중에 멈추므로 미리
         return v
 
     @model_validator(mode="after")

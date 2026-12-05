@@ -2,9 +2,12 @@
 
 회차마다, 사례마다 같은 프로세스에서: B → B-정해진 순서 (B의 첫 choose에서 이어 감)
 → A (B의 마지막 choose에서 이어 감) → C. 기록은 eval/out/{날짜}/records.jsonl에 바로 덧붙입니다.
+폴더는 묶음마다 따로 (T1 {날짜}, 조정용 {날짜}-tune, T2 {날짜}-t2, T3 {날짜}-t3-…, 가짜 모델이면 끝에 -fake)이고,
+폴더마다 run.json에 설정(묶음, 가짜 모델인지, 기준값)을 적어 다른 설정의 기록이 섞이면 멈춥니다 (명세 9.3).
 
 python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl의 t1)
-python -m eval.run --set tune --runs 1 --fake    # 가짜 모델로 흐름만 확인
+python -m eval.run --set tune --runs 1           # 조정용 20건, B만 (위험도 규칙 맞추기. 보고에 쓰지 않음)
+python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
 python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간, 구성마다 40초 넘은 건수 (명세 9.7)
@@ -25,12 +28,40 @@ from langgraph.types import Command
 
 from agent import baseline
 from agent.graph import LIVE_CONFIG, build, run_config
-from agent.models import FakeClaude, FakeKcElectra, load_claude, load_kcelectra, load_tfidf
+from agent.models import FakeClaude, FakeKcElectra, fake_names, load_claude, load_kcelectra, load_tfidf
 from agent.privacy import mask
 from agent.score import evidence_ok
 from agent.tools import FixedResultMissing, Tools
+from eval.metrics import META, read_meta
 
 OUT_DIR = Path(__file__).resolve().parent / "out"
+ALL_SYSTEMS = ("B", "B-fixed", "A", "C")
+SET_SYSTEMS = {"t1": ALL_SYSTEMS, "tune": ("B",)}  # 조정용은 B만 (기획서 6.2)
+
+
+def out_name(day: str, set_: str, fake: bool = False, source: str = "scambench", rewrite: bool = False) -> str:
+    """묶음마다 다른 폴더 (조정용·가짜 결과가 T1 비교표에 섞이지 않게)."""
+    name = {"t1": day, "tune": f"{day}-tune", "t2": f"{day}-t2"}.get(set_) or (
+        f"{day}-t3-{source}" + ("-rewrite" if rewrite else ""))
+    return name + ("-fake" if fake else "")
+
+
+def write_meta(out_dir: Path, meta: dict) -> None:
+    """폴더마다 한 설정. 이미 다른 설정(묶음, 가짜 모델, 기준값)으로 돌린 기록이 있으면 이어 쓰지 않고 멈춤.
+    이어 돌리기는 C까지 적은 사례를 건너뛰고 prob.json의 확률을 다시 쓰므로, 섞이면 조용히 틀어지기 때문."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    old = read_meta(out_dir)
+    if old and old != meta:
+        raise SystemExit(f"{out_dir}에는 다른 설정으로 돌린 기록이 있습니다: {old} (지금 {meta}). --out으로 다른 폴더를 쓰세요")
+    (out_dir / META).write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def check_fake(fake: bool, needed: set[str]) -> None:
+    """.env의 FAKE_MODELS가 실제 시험에 쓰이면 멈춤 (학습 뒤 빼는 것을 잊으면 가짜 확률로 결과가 나옴)."""
+    names = needed & fake_names()
+    if not fake and names:
+        raise SystemExit(f".env의 FAKE_MODELS에 {sorted(names)}가 있습니다. 실제 시험에는 이 값을 빼고, "
+                         "흐름만 볼 때는 --fake로 돌립니다 (결과는 -fake 폴더)")
 
 
 # ── 기록 한 줄 (명세 9.3) ────────────────────────────────
@@ -86,7 +117,7 @@ def choose_points(graph, cfg):
 
 
 def run_case(case: dict, run: int, claude, prob: float | None, threshold: float | None,
-             systems=("B", "B-fixed", "A", "C")) -> list[dict]:
+             systems=ALL_SYSTEMS) -> list[dict]:
     graph = build(claude=claude, kcelectra=None, tools=Tools(mode="fixed", claude=claude),
                   checkpointer=InMemorySaver())
     cfg = run_config(f"{case['id']}-{run}", live=False, fixed_results=case["fixed_results"], threshold=threshold)
@@ -160,14 +191,14 @@ def local_probs(cases: list[dict], out_dir: Path, kcelectra, tfidf=None) -> dict
     return prob
 
 
-def done_keys(path: Path) -> set[tuple[int, str]]:
+def done_keys(path: Path, last: str = "C") -> set[tuple[int, str]]:
     if not path.exists():
         return set()
     keys = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             r = json.loads(line)
-            if r["system"] == "C":  # C까지 적었으면 그 사례는 끝남
+            if r["system"] == last:  # 마지막 구성(보통 C)까지 적었으면 그 사례는 끝남
                 keys.add((r["run"], r["case"]))
     return keys
 
@@ -179,18 +210,19 @@ def log_error(out_dir: Path, run: int, case_id: str, error: Exception) -> None:
     print(f"회차 {run} {case_id}: 실패 ({error}) → errors.jsonl")
 
 
-def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfidf=None) -> Path:
+def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfidf=None,
+            systems=ALL_SYSTEMS) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     records_path = out_dir / "records.jsonl"
     prob = local_probs(cases, out_dir, kcelectra, tfidf)
     threshold = kcelectra.threshold
-    skip = done_keys(records_path)
+    skip = done_keys(records_path, systems[-1])
     for run in range(1, runs + 1):
         for case in cases:
             if (run, case["id"]) in skip:
                 continue
             try:
-                rows = run_case(case, run, claude, prob[case["id"]], threshold)
+                rows = run_case(case, run, claude, prob[case["id"]], threshold, systems)
             except FixedResultMissing as e:  # 시나리오를 고친 뒤 다시 돌리면 이 사례만 다시 함
                 log_error(out_dir, run, case["id"], e)
                 continue
@@ -304,7 +336,11 @@ def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
             with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(f"시간 {case['id']} {system}: {row['elapsed_s']}초")
-    print("40초를 넘은 건수: " + ", ".join(f"{s} {n} / {len(cases)}" for s, n in over_limit(rows).items()))
+    over = over_limit(rows)
+    print("40초를 넘은 건수: " + ", ".join(f"{s} {n} / {len(cases)}" for s, n in over.items()))
+    # eval.metrics가 metrics.json에 함께 적음 (기획서 6.2: A의 건수를 결정과 함께)
+    (out_dir / "timing.json").write_text(json.dumps({"over_40s": over, "cases": len(cases),
+                                                     "limit_s": LIVE_CONFIG["time_limit"]}, indent=1), encoding="utf-8")
     return path
 
 
@@ -324,6 +360,7 @@ def main() -> None:
     parser.add_argument("--base", type=Path, help="--timing: A가 B와 갈라진 사례를 고를 T1 결과 폴더")
     args = parser.parse_args()
 
+    check_fake(args.fake, {"claude"} if args.set == "t3" else {"claude", "kcelectra"})
     claude = FakeClaude() if args.fake else load_claude()
     day = date.today().isoformat()
     if args.set == "t3":  # 영어: 로컬 모델(한국어)은 빼고, 한국 보수 계산을 끔
@@ -331,25 +368,37 @@ def main() -> None:
 
         cases, gold, summary = t3.emscad() if args.source == "emscad" else t3.scambench(rewrite=args.rewrite)
         cases = cases[: args.limit or None]
-        name = f"{day}-t3-{args.source}" + ("-rewrite" if args.rewrite else "")
-        print(run_public(cases, gold, args.out or OUT_DIR / name, claude, pay_check=False, summary=summary))
+        out = args.out or OUT_DIR / out_name(day, "t3", args.fake, args.source, args.rewrite)
+        write_meta(out, {"set": "t3", "source": args.source, "rewrite": args.rewrite, "fake": args.fake})
+        print(run_public(cases, gold, out, claude, pay_check=False, summary=summary))
         return
     kcelectra = FakeKcElectra() if args.fake else load_kcelectra()
     tfidf = None if args.fake else load_tfidf()
+    thresholds = {"kcelectra": kcelectra.threshold, "tfidf": tfidf.threshold if tfidf is not None else None}
     if args.set == "t2":
+        gold = t2_gold()
+        if not any(not g["scam"] for g in gold.values()):  # 오경보율을 잴 수 없음 (기획서 6.2: 정상도 같은 수)
+            raise SystemExit("T2에 정상 글이 없습니다 (잡알리오 공고를 받아 python -m train.split을 다시 돌린 뒤)")
         cases = t2_cases()[: args.limit or None]
-        print(run_public(cases, t2_gold(), args.out or OUT_DIR / f"{day}-t2", claude, kcelectra, tfidf))
+        out = args.out or OUT_DIR / out_name(day, "t2", args.fake)
+        write_meta(out, {"set": "t2", "fake": args.fake, "thresholds": thresholds})
+        print(run_public(cases, gold, out, claude, kcelectra, tfidf))
         return
     scenarios = load(args.path, strict=args.limit == 0 and not args.fake and not args.timing)
     cases = [s.case() for s in scenarios if s.set == args.set]
     if args.timing:
         if args.base is None:
             raise SystemExit("--timing에는 --base (T1 결과 폴더)가 필요합니다")
+        base = read_meta(args.base)
+        if base and (base.get("set") != "t1" or base.get("fake")):
+            raise SystemExit(f"--base는 실제 모델로 돌린 T1 폴더여야 합니다 ({args.base}: {base})")
         print(run_timing(timing_cases(cases, args.base, args.timing), args.out or args.base, claude, kcelectra))
         return
     if args.limit:
         cases = cases[: args.limit]
-    print(run_all(cases, args.runs, args.out or OUT_DIR / day, claude, kcelectra, tfidf))
+    out = args.out or OUT_DIR / out_name(day, args.set, args.fake)
+    write_meta(out, {"set": args.set, "fake": args.fake, "thresholds": thresholds})
+    print(run_all(cases, args.runs, out, claude, kcelectra, tfidf, SET_SYSTEMS[args.set]))
 
 
 if __name__ == "__main__":

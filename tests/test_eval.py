@@ -94,6 +94,7 @@ def test_middle_dot_normalized(tmp_path):
       "result_source": {"check_company": "written"}}, "열리는 도구의 고정 결과가 없음"),
     ({"text": EX1["text"] + " 자세한 건 https://jobs-example.top/apply 참고"}, "열리는 도구의 고정 결과가 없음"),
     ({"gold": {**S1["gold"], "factors": [{"name": "사기 보도", "from": ["글"], "evidence": "카톡"}]}}, "14개 중 하나"),
+    ({"text": EX1["text"] + " 가" * 2100}, "너무 깁니다"),  # 화면과 같은 글 확인 (시험 중에 멈추지 않게 미리)
 ])
 def test_invalid_rows(tmp_path, change, message):
     with pytest.raises(ValueError, match=message):
@@ -235,6 +236,55 @@ def test_t2_cases_and_run(tmp_path, monkeypatch):
     assert m["detection"]["C"]["claude_per_case"]["mean"] >= 1 and m["detection"]["C"]["lookups_per_case"] is None
     assert m["detection"]["B"]["unsure"]["runs"] == [0] and set(m["high_only"]) == {"B", "C"}
     assert m["detection"]["B"]["type_accuracy"]["mean"] is None  # 공개 벤치마크는 정답 유형이 없음
+
+
+def test_tune_runs_b_only_and_resumes(tmp_path):
+    from agent.models import FakeKcElectra
+    from eval.run import SET_SYSTEMS
+
+    out = tmp_path / "tune"
+    cs = list(cases(tmp_path).values())
+    run_all(cs[:2], 1, out, FakeClaude(), FakeKcElectra(), systems=SET_SYSTEMS["tune"])
+    run_all(cs, 1, out, FakeClaude(), FakeKcElectra(), systems=SET_SYSTEMS["tune"])  # B까지 적은 사례는 건너뜀
+    recs = M.load_records(out / "records.jsonl")
+    assert [r["system"] for r in recs] == ["B"] * 3 and len({r["case"] for r in recs}) == 3
+
+
+def test_out_folders_and_meta(tmp_path):
+    from eval.run import out_name, write_meta
+
+    day = "2026-12-07"
+    assert out_name(day, "t1") == day and out_name(day, "tune") == f"{day}-tune"
+    assert out_name(day, "t1", fake=True) == f"{day}-fake" and out_name(day, "t2", True) == f"{day}-t2-fake"
+    assert out_name(day, "t3", source="emscad") == f"{day}-t3-emscad"
+    assert out_name(day, "t3", rewrite=True) == f"{day}-t3-scambench-rewrite"
+    meta = {"set": "t1", "fake": False, "thresholds": {"kcelectra": 0.61, "tfidf": 0.55}}
+    write_meta(tmp_path / "o", meta)
+    write_meta(tmp_path / "o", meta)  # 같은 설정이면 이어 돌림
+    for other in ({**meta, "fake": True}, {**meta, "set": "tune"}, {**meta, "thresholds": {"kcelectra": 0.7, "tfidf": 0.55}}):
+        with pytest.raises(SystemExit, match="다른 설정"):
+            write_meta(tmp_path / "o", other)
+
+
+def test_fake_models_in_env_stop_real_runs(monkeypatch):
+    from eval import run as R
+
+    monkeypatch.setattr(R, "fake_names", lambda: {"kcelectra"})
+    R.check_fake(False, {"claude"})  # T3는 로컬 모델을 쓰지 않음
+    R.check_fake(True, {"claude", "kcelectra"})  # --fake는 흐름 확인
+    with pytest.raises(SystemExit, match="FAKE_MODELS"):
+        R.check_fake(False, {"claude", "kcelectra"})
+
+
+def test_t2_without_normal_stops(monkeypatch):
+    import sys
+
+    from eval import run as R
+
+    monkeypatch.setattr(R, "t2_gold", lambda: {"laworder:1": {"scam": True, "type": None, "factors": []}})
+    monkeypatch.setattr(sys, "argv", ["eval.run", "--set", "t2", "--fake"])
+    with pytest.raises(SystemExit, match="정상 글이 없습니다"):
+        R.main()
 
 
 def test_over_limit_per_system():
@@ -459,6 +509,49 @@ def test_report_on_run_records(tmp_path):
     assert out["branches_reference"]["B"]["mean"] is not None and "참고" in out["notes"]["branches_reference"]
 
 
+def test_rates_none_when_undefined_and_other_sets_dropped(tmp_path):
+    assert M.rates(0, 0, 0, 0) == {"precision": None, "recall": None, "f1": None, "fpr": None}
+    assert M.rates(0, 0, 5, 0) == {"precision": None, "recall": 0.0, "f1": 0.0, "fpr": None}  # 정상 없음: 오경보율 None
+    assert M.rates(3, 1, 1, 4)["f1"] == pytest.approx(0.75) and M.rates(3, 1, 1, 4)["fpr"] == 0.2
+    gold = {"s1": {"scam": True, "type": "선입금", "factors": []}}
+    records = [rec("B", "s1", "높음", run=1), rec("B", "s1", "높음", run=2), rec("B", "x9", "높음", run=2),
+               rec("C", "s1", "높음", run=1), rec("C", "x9", "낮음", run=1)]
+    out = M.report(records, gold, {}, 0.5)
+    assert out["not_in_gold"] == 2 and out["detection"]["B"]["cases"] == [1, 1]
+    assert out["detection"]["B"]["fpr"]["mean"] is None and out["detection"]["B"]["recall"]["mean"] == 1.0
+    assert any("정답에 없는" in w for w in out["warnings"])
+    out = M.report(records[:1] + records[3:4] + [rec("C", "s1", "높음", run=2), rec("C", "s2", "높음", run=2)],
+                   {**gold, "s2": gold["s1"]}, {}, 0.5)
+    assert any(w.startswith("C: 회차마다 사례 수가 다름") for w in out["warnings"])
+
+
+def test_metrics_main_uses_folder_set_and_writes_extras(tmp_path, monkeypatch):
+    import sys
+
+    from agent.models import FakeKcElectra
+    from eval.run import SET_SYSTEMS, write_meta
+
+    path = write(tmp_path, S1, S2, S3)  # 셋 모두 조정용
+    out = tmp_path / "out"
+    run_all([s.case() for s in load(path, strict=False)], 1, out, FakeClaude(), FakeKcElectra(),
+            systems=SET_SYSTEMS["tune"])
+    write_meta(out, {"set": "tune", "fake": True, "thresholds": {"kcelectra": 0.5, "tfidf": None}})
+    (out / "errors.jsonl").write_text(json.dumps({"run": 1, "case": "x", "error": "e"}) + "\n", encoding="utf-8")
+    (out / "timing.json").write_text(json.dumps({"over_40s": {"A": 1, "B": 0, "B-fixed": 0}, "cases": 5}),
+                                     encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["eval.metrics", str(out), str(path)])
+    M.main()
+    m = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert m["meta"]["set"] == "tune" and m["not_in_gold"] == 0 and set(m["detection"]) == {"B", "local_kcelectra"}
+    assert m["errors"] == {"1": 1} and m["over_40s"]["over_40s"]["A"] == 1 and "가짜 모델" in m["warnings"][0]
+    write_meta(tmp_path / "t1", {"set": "t1"})  # T1 폴더면 조정용 정답은 쓰지 않음
+    (tmp_path / "t1" / "records.jsonl").write_text((out / "records.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["eval.metrics", str(tmp_path / "t1"), str(path)])
+    M.main()
+    m = json.loads((tmp_path / "t1" / "metrics.json").read_text(encoding="utf-8"))
+    assert m["not_in_gold"] == 3 and m["detection"] == {}
+
+
 def test_record_shape():
     values = {"level": "주의", "score": 2.0, "level_reason": ["a"], "analysis": {"유형": "모름", "위험요소": []},
               "factors": {}, "done": [{"action": "analyze"}, {"action": "check_url", "reason": "r",
@@ -492,6 +585,10 @@ def test_grading_files(tmp_path):
     assert all("112" in r["자동으로 뽑은 번호·주소·조항"].split("\n") for r in rows  # 가짜 C의 답에서 뽑은 번호
                if kind[r["id"]][0] == "C" and kind[r["id"]][1] != "tune_normal_1")
     assert {"필수조치_1", "필수조치_2", "필수조치_정함"} <= set(rows[0])
+    # '외부 사실'의 재료: 위험 요소와 근거, A·B는 조사 결과 줄
+    claims = {kind[r["id"]]: r["위험 요소와 조사 결과"] for r in rows}
+    assert "링크 확인:" in claims[("A+B", "tune_example_2")] and "새로 만든 도메인:" in claims[("A+B", "tune_example_2")]
+    assert "확인:" not in claims[("C", "tune_example_2")]
 
 
 def write_grading(out, rows):
