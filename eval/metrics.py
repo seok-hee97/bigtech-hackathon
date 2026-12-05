@@ -314,8 +314,8 @@ def _random_rows(runs, gold, prob, threshold, only: set[str] | None = None) -> d
             "runs": rows}
 
 
-def report_t2(records: list[dict], gold: dict[str, dict], local: dict[str, tuple[dict, float]]) -> dict:
-    """T2 (Law&Order 시험 쪽 + 잡알리오): B(조사 끔), C, 로컬 모델만. 참고 값 (기획서 6.2)."""
+def report_public(records: list[dict], gold: dict[str, dict], local: dict[str, tuple[dict, float]]) -> dict:
+    """T2·T3: B(조사 끔), C, 로컬 모델만(T2). 참고 값 (기획서 6.2). C가 답하지 못한 건수도 적음."""
     runs = by_run(records)
     out = {"detection": {}}
     for system in ("B", "C"):
@@ -324,6 +324,8 @@ def report_t2(records: list[dict], gold: dict[str, dict], local: dict[str, tuple
             out["detection"][system] = detection({c: x["level"] for c, x in recs.items()}, gold)
     for name, (p, t) in local.items():
         out["detection"][f"local_{name}"] = {**local_only(p, t, gold), "threshold": t}
+    c = runs[min(runs)].get("C", {}) if runs else {}
+    out["c_failed"] = sum(not r.get("parse_ok", True) for r in c.values())
     return out
 
 
@@ -346,16 +348,15 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("scenarios", type=Path, nargs="?")
-    parser.add_argument("--t2", action="store_true", help="eval.run --set t2의 결과")
+    parser.add_argument("--public", action="store_true", help="eval.run --set t2·t3의 결과 (폴더의 gold.json)")
     args = parser.parse_args()
     out_dir = args.out_dir
     records = load_records(out_dir / "records.jsonl")
     threshold = next((r["threshold"] for r in records if r.get("threshold") is not None), 0.5)
     local = read_local(out_dir, threshold)
-    if args.t2:
-        from eval.run import t2_gold
-
-        result = report_t2(records, t2_gold(), local)
+    if args.public:
+        gold = json.loads((out_dir / "gold.json").read_text(encoding="utf-8"))
+        result = report_public(records, gold, local)
     else:
         scenarios = {s.id: s for s in (load(args.scenarios, strict=False) if args.scenarios else load(strict=False))}
         gold = {k: s.gold.model_dump(by_alias=True) for k, s in scenarios.items()}

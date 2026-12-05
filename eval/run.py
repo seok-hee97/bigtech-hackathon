@@ -6,6 +6,7 @@
 python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl의 t1)
 python -m eval.run --set tune --runs 1 --fake    # 가짜 모델로 흐름만 확인
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
+python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간 (명세 9.7)
 
 고정 결과가 없는 도구가 열리면 그 사례는 errors.jsonl에 적고 다음 사례로 갑니다 (조용히 넘어가지 않음).
@@ -200,7 +201,7 @@ def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfid
     return records_path
 
 
-# ── T2 (기획서 6.2, 명세 4.4) ────────────────────────────
+# ── 공개 벤치마크 T2·T3 (기획서 6.2, 명세 9.2) ────────────
 
 
 def t2_gold(path: Path | None = None) -> dict[str, dict]:
@@ -223,17 +224,26 @@ def t2_cases(path: Path | None = None) -> list[dict]:
              "answers": {}, "fixed_results": {}} for i in ids]
 
 
-def run_t2(cases: list[dict], out_dir: Path, claude, kcelectra, tfidf=None) -> Path:
-    """B는 조사와 질문을 끄고(TOOL_MODE=off) 분석과 규칙만, C는 그대로. 1번만."""
+def run_public(cases: list[dict], gold: dict[str, dict], out_dir: Path, claude, kcelectra=None, tfidf=None,
+               pay_check: bool = True, summary: dict | None = None) -> Path:
+    """B는 조사와 질문을 끄고(TOOL_MODE=off) 분석과 규칙만, C는 그대로. 1번만.
+
+    T2는 로컬 모델 확률도 적고(A 대신 '로컬 모델만'), T3는 영어라 로컬 모델 없이 한국 보수 계산(pay_check)을 끔.
+    정답은 gold.json에 적어 `python -m eval.metrics {폴더} --public`이 읽음.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     records_path = out_dir / "records.jsonl"
-    prob = local_probs(cases, out_dir, kcelectra, tfidf)
+    (out_dir / "gold.json").write_text(json.dumps(gold, ensure_ascii=False, indent=1), encoding="utf-8")
+    if summary:
+        (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    prob = local_probs(cases, out_dir, kcelectra, tfidf) if kcelectra is not None else {}
+    threshold = kcelectra.threshold if kcelectra is not None else None
     skip = done_keys(records_path)
     graph = build(claude=claude, kcelectra=None, tools=Tools(mode="off", claude=claude), checkpointer=InMemorySaver())
     for case in cases:
         if (1, case["id"]) in skip:
             continue
-        cfg = run_config(f"t2-{case['id']}", live=False, threshold=kcelectra.threshold)
+        cfg = run_config(f"public-{case['id']}", live=False, threshold=threshold, pay_check=pay_check)
         start = {"raw_text": case["text"], "inputs": case["inputs"], "situations": case["situations"],
                  "mode": "B", "choose_mode": "claude"}
         t0 = time.monotonic()
@@ -242,12 +252,12 @@ def run_t2(cases: list[dict], out_dir: Path, claude, kcelectra, tfidf=None) -> P
         except ValueError as e:  # 글 확인에 걸림 (너무 짧거나 김). 지표에서 빠지므로 적어 둠
             log_error(out_dir, 1, case["id"], e)
             continue
-        rows = [record(b, "B", case["id"], 1, prob[case["id"]], kcelectra.threshold, time.monotonic() - t0),
+        rows = [record(b, "B", case["id"], 1, prob.get(case["id"]), threshold, time.monotonic() - t0),
                 c_record(case, 1, claude)]
         with open(records_path, "a", encoding="utf-8") as f:
             for row in rows:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
-        print(f"T2 {case['id']}: " + ", ".join(f"{r['system']} {r['level']}" for r in rows))
+        print(f"{case['id']}: " + ", ".join(f"{r['system']} {r['level']}" for r in rows))
     return records_path
 
 
@@ -295,7 +305,9 @@ def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--path", type=Path, default=DEFAULT_PATH)
-    parser.add_argument("--set", default="t1", choices=["t1", "tune", "t2"])
+    parser.add_argument("--set", default="t1", choices=["t1", "tune", "t2", "t3"])
+    parser.add_argument("--source", default="scambench", choices=["scambench", "emscad"], help="--set t3의 데이터")
+    parser.add_argument("--rewrite", action="store_true", help="--set t3: SCAMBENCH 사기 쪽에 단서를 지운 글")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--limit", type=int, default=0, help="앞에서 n건만 (흐름 확인용)")
     parser.add_argument("--out", type=Path)
@@ -305,12 +317,20 @@ def main() -> None:
     args = parser.parse_args()
 
     claude = FakeClaude() if args.fake else load_claude()
+    day = date.today().isoformat()
+    if args.set == "t3":  # 영어: 로컬 모델(한국어)은 빼고, 한국 보수 계산을 끔
+        from eval import t3
+
+        cases, gold, summary = t3.emscad() if args.source == "emscad" else t3.scambench(rewrite=args.rewrite)
+        cases = cases[: args.limit or None]
+        name = f"{day}-t3-{args.source}" + ("-rewrite" if args.rewrite else "")
+        print(run_public(cases, gold, args.out or OUT_DIR / name, claude, pay_check=False, summary=summary))
+        return
     kcelectra = FakeKcElectra() if args.fake else load_kcelectra()
     tfidf = None if args.fake else load_tfidf()
-    day = date.today().isoformat()
     if args.set == "t2":
         cases = t2_cases()[: args.limit or None]
-        print(run_t2(cases, args.out or OUT_DIR / f"{day}-t2", claude, kcelectra, tfidf))
+        print(run_public(cases, t2_gold(), args.out or OUT_DIR / f"{day}-t2", claude, kcelectra, tfidf))
         return
     scenarios = load(args.path, strict=args.limit == 0 and not args.fake and not args.timing)
     cases = [s.case() for s in scenarios if s.set == args.set]

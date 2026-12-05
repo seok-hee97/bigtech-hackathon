@@ -57,7 +57,10 @@ python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/r
 python -m eval.metrics eval/out/2026-12-07      # 비교표 (실패한 사례는 errors.jsonl)
 python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림)
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
-python -m eval.metrics eval/out/2026-12-07-t2 --t2
+python -m eval.metrics eval/out/2026-12-07-t2 --public
+python -m eval.t3 --download                    # SCAMBENCH Employment (.env의 HF_TOKEN, 이용 조건 동의 뒤)
+python -m eval.run --set t3                     # T3: 사기·정상 각 200건 (--source emscad, --rewrite)
+python -m eval.metrics eval/out/2026-12-07-t3-scambench --public
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (40초)
 python -m eval.capture                          # 캡처 5장 (data/eval/captures/c01.png + c01.txt)의 글이 맞게 나오는지
 ```

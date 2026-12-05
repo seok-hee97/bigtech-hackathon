@@ -206,12 +206,12 @@ def test_t2_cases_and_run(tmp_path, monkeypatch):
     cs = R.t2_cases(tmp_path / "t2.csv")
     assert cs[0]["text"] == "재택 부업 하루 30분 수당 당일 지급 카톡 문의"
     out = tmp_path / "t2"
-    R.run_t2(cs, out, FakeClaude(), FakeKcElectra())
+    R.run_public(cs, gold, out, FakeClaude(), FakeKcElectra())
     recs = M.load_records(out / "records.jsonl")
     assert [r["system"] for r in recs] == ["B", "C", "B", "C"]
     assert all(r["actions"] == [] for r in recs if r["system"] == "B")  # 조사·질문 끔
-    m = M.report_t2(recs, gold, M.read_local(out, 0.5))
-    assert set(m["detection"]) == {"B", "C", "local_kcelectra"}
+    m = M.report_public(recs, json.loads((out / "gold.json").read_text()), M.read_local(out, 0.5))
+    assert set(m["detection"]) == {"B", "C", "local_kcelectra"} and m["c_failed"] == 0
 
 
 def test_timing_cases_pick_forked_first(tmp_path):
@@ -360,3 +360,62 @@ def test_grading_files(tmp_path):
     assert "system" not in rows[0] and "B" not in {r["id"] for r in rows}
     assert {"A+B", "C"} <= {k["system"] for k in keys} <= {"A", "B", "A+B", "C"}
     assert all("[메신저1]" in r["가린 글"] for r, k in zip(rows, keys) if k["case"] == "tune_example_1")
+
+
+# ── T3 (기획서 6.2, 부록 D 12단계) ───────────────────────
+
+
+def write_csv(path, header, rows):
+    import csv
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+        w.writerows(rows)
+
+
+def test_t3_scambench_picks_by_file_and_fits_limit(tmp_path):
+    from eval import t3
+
+    d = tmp_path / "scambench"
+    write_csv(d / "Scam" / "Employment.csv", ["description", "rewrite_description", "category"],
+              [[f"Pay a $50 training fee first to start remote job number {i}", f"Start remote job {i}", "employment"]
+               for i in range(5)])
+    write_csv(d / "Non-scam" / "Employment.csv", ["description", "category"],
+              [["Warehouse associate wanted. " * 400, "employment"], ["Barista, apply in store. Weekends.", "employment"]])
+    cases, gold, summary = t3.scambench(d, per_label=3)
+    assert sum(g["scam"] for g in gold.values()) == 3 and len(cases) == 5
+    assert all(len(c["text"]) <= 4000 for c in cases) and summary["cut_to_limit"] == 1
+    again, _, _ = t3.scambench(d, per_label=3)
+    assert again == cases  # 시드 순서
+    rewritten, _, _ = t3.scambench(d, per_label=3, rewrite=True)
+    assert any(c["text"].startswith("Start remote job") for c in rewritten)
+
+
+def test_t3_emscad_skips_same_template(tmp_path):
+    from eval import t3
+
+    header = ["job_id", *t3.EMSCAD_FIELDS, "fraudulent"]
+    same = "Data entry from home, earn weekly, no experience, send your bank details to start"
+    rows = [[i, "Data Entry Clerk", "", f"{same} {i}", "", "", 1] for i in range(4)]
+    rows += [[10, "Backend Engineer", "Acme", "Design payment APIs in Go and Postgres", "", "", 0],
+             [11, "Nurse", "City Hospital", "Night shifts in the emergency ward, license required", "", "", 0],
+             [12, "Chef", "Harbor Bistro", "Seasonal seafood menu, five years of kitchen experience", "", "", 0]]
+    write_csv(tmp_path / "fake_job_postings.csv", header, rows)
+    cases, gold, summary = t3.emscad(tmp_path / "fake_job_postings.csv", per_label=5)
+    assert sum(g["scam"] for g in gold.values()) == 1 and summary["same_template_skipped"] == 3
+    assert len(cases) == 4 and cases == sorted(cases, key=lambda c: c["id"])
+
+
+def test_t3_run_turns_off_pay_check(tmp_path, monkeypatch):
+    from eval import run as R
+
+    seen = []
+    real = R.run_config
+    monkeypatch.setattr(R, "run_config", lambda *a, **k: seen.append(k) or real(*a, **k))
+    cs = [{"id": "x:1", "text": "Pay a $50 training fee first to start the remote job.", "inputs": {},
+           "situations": [{"name": "연락만 받음"}], "answers": {}, "fixed_results": {}}]
+    R.run_public(cs, {"x:1": {"scam": True, "type": None, "factors": []}}, tmp_path, FakeClaude(), pay_check=False)
+    assert seen[0]["pay_check"] is False and seen[0]["threshold"] is None
+    assert not (tmp_path / "prob.json").exists()  # 로컬 모델 없음
