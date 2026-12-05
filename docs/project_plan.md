@@ -290,7 +290,7 @@ AI(Claude)가 정하는 것은 **위험 분석, 분기 5, 웹 검색 요약**입
 | 데이터 | 용도 | 형식 및 수량 | 출처 | 라이선스 | 확보 여부 |
 |---|---|---|---|---|---|
 | Law&Order 구인구직 스팸 | KcELECTRA 학습(사기 쪽), 한국어 공개 벤치마크 시험(T2) | 문자. 1,308건, 같은 글을 빼면 약 1,180건. 대부분 재택 부업·리뷰 모집 (부록 B.1) | [GitHub](https://github.com/Heedou/policingai) | CC BY-NC 4.0 (비영리, 출처 표시). 학습·시험·배포 가능 | 받아 둠 |
-| SCAMBENCH Employment | 영어 공개 벤치마크 (T3) | 메시지 1건씩, 사기·정상 (전체 사기 1,836 / 정상 1,834. Employment는 사기 566 / 정상 899, 논문 표 6·7. 정상은 Indeed 공고라 사기 글보다 김) | [논문 (EMNLP 2026 Findings)](https://aclanthology.org/2026.findings-emnlp.404/), [Hugging Face](https://huggingface.co/datasets/Shouninger/ScamBench) | CC BY-NC 4.0, Hugging Face에서 동의 뒤 받음 (자동 승인). 시험·배포 가능 | 받을 예정 (`HF_TOKEN` 필요) |
+| SCAMBENCH Employment | 영어 공개 벤치마크 (T3) | 메시지 1건씩, 사기·정상 (전체 사기 1,836 / 정상 1,834. Employment는 사기 566 / 정상 899, 논문 표 6·7. 정상은 Indeed 공고라 사기 글보다 김) | [논문 (EMNLP 2026 Findings)](https://aclanthology.org/2026.findings-emnlp.404/), [Hugging Face](https://huggingface.co/datasets/Shouninger/ScamBench) | CC BY-NC 4.0, Hugging Face에서 동의 뒤 받음 (자동 승인). 시험·배포 가능 | 받아 둠 (2026-12-05, 저장소 전체. Employment 사기 566 / 정상 899 확인) |
 | EMSCAD | 영어 공개 벤치마크 (T3 보조, 선택) | 채용공고 17,880건 (사기 866). 같은 틀을 묶어 400건만 씀 | [Vidros 외 2017](https://www.mdpi.com/1999-5903/9/1/6), [Kaggle 복사본](https://www.kaggle.com/datasets/shivamb/real-or-fake-fake-jobposting-prediction) | 원본에 라이선스 표시 없음. Kaggle 복사본의 CC0은 올린 사람의 표시. **시험에만 쓰고 다시 배포하지 않음** | 받을 예정 |
 | 공공기관 채용정보 (잡알리오) | 정상 공고 (학습, T2) | API, 하루 1,000건 | [공공데이터포털 15125273](https://www.data.go.kr/data/15125273/openapi.do) | 이용허락범위 제한 없음 | 받을 예정. **공고 본문이 들어 있는지 확인 필요** |
 | 팀이 쓴 정상 제안 | KcELECTRA 기준값 정하기 (학습에 넣지 않음, 전처리 5) | 메신저·문자 말투의 진짜 같은 알바·채용 제안 50건 | 팀 작성 | - | 만들 예정 |
@@ -534,7 +534,7 @@ T2와 T3는 비교표 1과 같은 모양으로 따로 적습니다.
 2. 외부 API와 RunPod를 써도 되는지, 예산은 얼마인지 (주최 측)
 3. 잡알리오 API의 공고 본문 필드 (12/5 저녁에 직접 확인)
 4. 1394가 2026-02-01부터 통합 신고 번호인지: 번호는 경찰청 안내에서 확인했고, 시작일은 보도로만 확인함
-5. SCAMBENCH의 Employment 건수: 논문에 사기 566 / 정상 899로 나옴. 받은 뒤 파일의 줄 수로 다시 확인
+5. SCAMBENCH의 Employment 건수: 받은 파일로 확인함 (2026-12-05). 사기 566 / 정상 899로 논문 표 6·7과 같음
 
 - **참고자료 (논문, 데이터, 서비스):**
   - 논문: [SmishX](https://www.usenix.org/system/files/soups2025-wang.pdf), [Topcuoglu 외 2026](https://arxiv.org/abs/2607.17353), [ERASER](https://arxiv.org/abs/1911.03429), [SCAMBENCH](https://aclanthology.org/2026.findings-emnlp.404/), [EMSCAD 논문 (Vidros 외 2017)](https://www.mdpi.com/1999-5903/9/1/6), [Law&Order 저자의 새 논문](https://arxiv.org/abs/2606.01475)

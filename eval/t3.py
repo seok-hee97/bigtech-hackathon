@@ -9,7 +9,7 @@
 둘 다 시드 순서로 사기·정상 각 200건 (모자라면 있는 만큼). 글은 서비스 한도(4,000자)에 맞춰 자릅니다.
 정상 공고(Indeed)가 사기 글보다 훨씬 길어 길이로도 갈릴 수 있으므로, 잘린 건수를 함께 적습니다.
 
-python -m eval.t3 --download            # .env의 HF_TOKEN으로 SCAMBENCH Employment 두 파일만 받음
+python -m eval.t3 --download            # .env의 HF_TOKEN으로 SCAMBENCH 전체(약 10MB)를 받음. 시험은 Employment만
 python -m eval.run --set t3             # B(조사·질문 끔, 한국 보수 계산 끔)와 C를 1번
 python -m eval.run --set t3 --source emscad
 """
@@ -65,15 +65,17 @@ def read_rows(path: Path) -> list[dict]:
 
 
 def download(token: str | None = None, out: Path = T3_DIR / "scambench") -> list[Path]:
+    """저장소 전체(파일 14개, 약 10MB)를 받습니다. LICENSE와 데이터 카드(README.md)는 출처 표시의 근거로 두고,
+    시험에는 SCAMBENCH_FILES의 Employment 두 파일만 씁니다."""
     from dotenv import load_dotenv
-    from huggingface_hub import hf_hub_download
+    from huggingface_hub import snapshot_download
 
     load_dotenv(ROOT / ".env")
     token = token or os.getenv("HF_TOKEN") or None
     if not token:
         raise SystemExit("HF_TOKEN이 없습니다. Hugging Face에서 ScamBench의 이용 조건에 동의한 계정의 토큰을 .env에 넣어 주세요")
-    return [Path(hf_hub_download(SCAMBENCH_REPO, name, repo_type="dataset", token=token, local_dir=out))
-            for name in SCAMBENCH_FILES.values()]
+    root = Path(snapshot_download(SCAMBENCH_REPO, repo_type="dataset", token=token, local_dir=out))
+    return sorted(p for p in root.rglob("*") if p.is_file() and ".cache" not in p.parts)
 
 
 def scambench(directory: Path = T3_DIR / "scambench", per_label: int = PER_LABEL,

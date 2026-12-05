@@ -59,7 +59,7 @@ python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 �
 python -m eval.grading eval/out/2026-12-07 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
 python -m eval.metrics eval/out/2026-12-07-t2 --public
-python -m eval.t3 --download                    # SCAMBENCH Employment (.env의 HF_TOKEN, 이용 조건 동의 뒤)
+python -m eval.t3 --download                    # SCAMBENCH 전체, T3는 Employment만 (.env의 HF_TOKEN, 이용 조건 동의 뒤)
 python -m eval.run --set t3                     # T3: 사기·정상 각 200건 (--source emscad, --rewrite: 단서를 지운 글이 있는 사기만)
 python -m eval.metrics eval/out/2026-12-07-t3-scambench --public
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (구성마다 40초 넘은 건수, A 먼저)

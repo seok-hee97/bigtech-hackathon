@@ -16,8 +16,8 @@
 | 폴더 | 데이터 | 언어 | 수 | 라이선스 | 기획서에서 쓰는 곳 |
 |---|---|---|---|---|---|
 | `laworder/` | Law&Order의 구인구직 스팸 문자 | 한국어 | 1,308건 (같은 글을 빼면 1,182건) | CC BY-NC 4.0 | KcELECTRA 학습(사기 쪽), T2 |
-| `scambench/` | SCAMBENCH의 Employment | 영어 | 받아서 셈 (전체 사기 1,836 / 정상 1,834) | CC BY-NC 4.0 | T3 |
-| `emscad/` | EMSCAD 채용공고 (선택) | 영어 | 17,880건 (사기 866). 400건만 씀 | 표시 없음. 시험에만 | T3 보조 |
+| `t3/scambench/` | SCAMBENCH (전체를 받고 Employment만 씀) | 영어 | 전체 사기 1,836 / 정상 1,834. Employment 사기 566 / 정상 899 | CC BY-NC 4.0 | T3 |
+| `t3/fake_job_postings.csv` | EMSCAD 채용공고 (선택) | 영어 | 17,880건 (사기 866). 400건만 씀 | 표시 없음. 시험에만 | T3 보조 |
 | `jobalio/` | 잡알리오 공공기관 채용정보 | 한국어 | API, 하루 1,000건 | 제한 없음 | KcELECTRA 학습(정상 쪽), T2 |
 | `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
 | `nps/` | 국민연금 가입 사업장 월별 파일 | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
@@ -45,9 +45,26 @@
 ### scambench
 
 - **출처:** [Hugging Face Shouninger/ScamBench](https://huggingface.co/datasets/Shouninger/ScamBench), 논문 [SCAMBENCH (EMNLP 2026 Findings)](https://aclanthology.org/2026.findings-emnlp.404/)
-- **받기 전:** Hugging Face에서 로그인하고 데이터 페이지의 이용 조건에 동의합니다. `.env`의 `HF_TOKEN`을 씁니다.
-- **쓰는 것:** Employment 사기와 정상. 많으면 각 200건만 씁니다. Employment 건수는 받아서 셉니다 (기획서 7.3).
-- **주의:** 한국어 ScamBench-KR과는 다른 데이터입니다.
+- **무엇인가:** 피해자 신고에서 모은 실제 사기 메시지와 정상 메시지를 담은 영어 벤치마크입니다. 사기 글마다 단서를 줄여 다시 쓴 글과 사람이 붙인 주석이 있습니다.
+- **받기 전:** Hugging Face에서 로그인하고 데이터 페이지의 이용 조건에 동의합니다 (자동 승인). `.env`의 `HF_TOKEN`을 씁니다.
+- **받은 파일 (`t3/scambench/`, 14개, 약 10MB, 2026-12-05):** 유형마다 CSV 하나씩, 그리고 `LICENSE`와 데이터 카드 `README.md`.
+
+  | 유형 (파일 이름) | 사기 `Scam/` | 정상 `Non-scam/` |
+  |---|---|---|
+  | **Employment (구직)** | **566** | **899** (Indeed 공고) |
+  | Lottery | 364 | 12 |
+  | Tech_support | 305 | 908 |
+  | Imposter | 293 | 9 |
+  | Advance_loan_fee | 269 | 없음 |
+  | Investment | 39 | 6 |
+  | 합계 | 1,836 | 1,834 |
+
+- **열:** 사기 파일은 `description`(원래 글), `rewrite_description`(단서를 줄여 다시 쓴 글), `annotation`(JSON: 설득 전략 P1–P7, 위험 신호 R1–R9, 심각도 4단계), `dollars_lost`, `location`, `date_reported`, `business_name_used`, `category`. 정상 파일은 `description`과 `category`뿐입니다.
+- **쓰는 것:** Employment 사기와 정상에서 각 200건 (시드 순서). `--rewrite`면 사기 쪽에 `rewrite_description`을 씁니다 (566건 모두 있음). 다른 5개 유형은 받아만 두고 쓰지 않습니다. 구직 사기가 아니고, 영어라 KcELECTRA 학습에도 넣을 수 없습니다. `LICENSE`와 데이터 카드는 출처 표시의 근거로 둡니다.
+- **주의:**
+  - 정상 Employment는 Indeed 공고라 사기 글보다 훨씬 깁니다. 뽑은 400건 중 112건이 4,000자에서 잘립니다 (길이로도 갈릴 수 있음).
+  - 데이터 카드에는 `Advance_fee_loan.csv`로 적혀 있지만 실제 파일 이름은 `Advance_loan_fee.csv`입니다.
+  - 한국어 ScamBench-KR과는 다른 데이터입니다.
 
 ### emscad (선택)
 
@@ -81,13 +98,11 @@
 mkdir -p laworder
 curl -L -o laworder/LawOrder_Dataset.zip \
   "https://drive.usercontent.google.com/download?id=16RTs00zWr1H8vFOU0Wgt0IklXAoDyXNN&export=download&confirm=t"
-
-# SCAMBENCH (Hugging Face에서 이용 조건에 동의한 뒤, HF_TOKEN이 있어야 함)
-hf download Shouninger/ScamBench --repo-type dataset --local-dir scambench
 ```
 
+- **SCAMBENCH:** Hugging Face에서 이용 조건에 동의한 뒤, 프로젝트 폴더에서 `python -m eval.t3 --download`. `.env`의 `HF_TOKEN`으로 저장소 전체를 `data/t3/scambench/`에 받습니다.
 - **공공데이터포털 파일 2개** (KISA 2024, 국민연금 월별): 위 출처 페이지에서 '다운로드' 버튼을 누릅니다.
-- **EMSCAD (선택):** Kaggle 페이지에서 로그인하고 받습니다.
+- **EMSCAD (선택):** Kaggle 페이지에서 로그인하고 받아 `fake_job_postings.csv`를 `t3/`에 둡니다.
 - **잡알리오:** API로 받습니다. 프로젝트 폴더에서 `python -m train.jobalio --peek`으로 항목 이름을 먼저 보고, `python -m train.jobalio --pages 10`으로 받습니다.
 - **나누기:** 받은 뒤 프로젝트 폴더에서 `python -m train.split`. `split/`과 `processed/`를 다시 만들고, 이미 나눈 Law&Order 글의 쪽은 바뀌지 않습니다.
 
