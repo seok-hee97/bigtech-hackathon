@@ -328,6 +328,16 @@ def mask(raw_text: str, inputs: dict) -> Masked:
 - 시드 20261205. 순서는 `sha256("시드:값")`이라 돌릴 때마다 같습니다.
 - 2단계 결과 (2026-12-05, 잡알리오 전): Law&Order 1,308건 → 같은 글을 빼고 묶음마다 3건 → 1,026건 (학습 820 / 조정 103 / 시험 103), T2 사기 100건, 시험 쪽과 비슷한 학습·조정 글 0건. 두 번 돌려 같은 파일인지 확인함.
 
+### 4.5 합성 글과 학습 (`train/synth.py`, `train/kcelectra.py`, 7단계, RunPod만)
+
+- **합성 글 (`python -m train.synth --model <ollama 이름> --first 100` → 사람 확인 → 600건):** 팀이 쓴 `data/cards.jsonl`(수법 카드 30개, 출처 보도가 `reports.csv`의 `카드` 쪽이 아니면 멈춤)에서 사기 300 (부업·팀미션 밖 5유형 × 60, 카드를 돌아가며), 정상 300 (절반은 B.3의 헷갈리는 정상 4가지, 절반은 평범한 정상). 모양은 문자·메신저 대화·이메일을 돌아가며. Ollama `/api/chat`, 온도 0.9, 글마다 시드. 만든 글은 `mask`로 가려 `data/synthetic/synth.jsonl`에 덧붙이고, 멈추면 이어 만듭니다. `--first`는 `check.csv`(틀림 표시 칸)를 만듭니다.
+- **학습 (`python -m train.kcelectra`, 최종은 `--final`):**
+  - 학습 쪽 = `processed/train.jsonl` + 합성 글. 조정·시험 쪽 글과 85% 이상 비슷한 학습 글은 뺌. `--final`은 시나리오·조정 80건과 비슷한 글, T1 정상 글의 회사(`inputs.company`)와 같은 기관의 잡알리오 공고도 뺌. 사기·정상이 모두 없으면 멈춤.
+  - TF-IDF (`char_wb` 2~4글자, `min_df` 2) + 로지스틱 회귀 (`class_weight="balanced"`). KcELECTRA는 `beomi/KcELECTRA-base-v2022`, 6.1의 설정 (반복 3, 16개씩, 학습률 3e-5, 512토큰, 앞 10% 워밍업, bf16), 시드 20261206. GPU가 없으면 멈춤.
+  - 기준값 (`threshold_for`): 조정 쪽 정상과 팀이 쓴 정상 50건(`data/eval/normal50.jsonl`) 각각에서 '확률 ≥ 값'인 글이 5% 이하가 되는 가장 작은 값을 구해 둘 중 높은 값. 두 모델 같은 방법. 1차는 50건이 없으면 조정 쪽만 쓰고 알림, `--final`은 50건이 없으면 멈춤.
+  - 쓰는 것: `models/kcelectra/`, `models/tfidf.joblib`, `models/threshold.json` (`{"kcelectra", "tfidf"}`, `agent/models.py`의 `load_threshold`가 읽음), `models/report.json` (뺀 건수, 쪽마다 건수, 시험 쪽·T2의 재현율과 오경보율, 걸린 시간).
+  - 노트북으로 옮긴 뒤 글 1건이 1초 안인지 잽니다 (README의 명령). 끝나면 RunPod의 데이터를 지웁니다.
+
 ## 5. 위험 요소와 위험도 (`agent/score.py`)
 
 모두 State를 바꾸지 않는 함수입니다. 같은 입력에는 같은 답이 나옵니다.
@@ -696,6 +706,7 @@ DEPENDS = {"피싱 주소": ["check_url"], "새로 만든 도메인": ["check_ur
 | `test_graph.py` | 가짜 모델로 예시 1·2가 끝까지 감, 질문에서 멈췄다가 이어 감, 도구마다 1번·질문 1번, '높음'이면 바로 respond, A에서 finish 빠짐, 고를 것이 하나면 Claude를 부르지 않음, Claude 실패 시 정해진 순서로 대체, B의 체크포인트에서 A·B-정해진 순서로 이어 감 | 6 |
 | `test_respond.py` | 긴급 대응의 순서, 돈의 이유별 줄, 개인정보의 보낸 것별 줄, 낮음의 예방 조치 안내, 피해 상황 + 낮음에서 추가 확인 사항, 유형 '모름'은 공통만 | 6 |
 | `test_split.py` | 신고 흔적 지우기, 같은 글은 하나·묶음마다 3건, 비슷한 묶음은 한쪽, 두 번 돌려도 같음, 데이터마다 따로 나눔, T2, 보도 나누기, `split/`에 글 없음, 잡알리오 공고를 글로 바꾸기 | 2 |
+| `test_train.py` | 기준값이 5% 이하의 가장 작은 값이고 두 정상 묶음 중 높은 값, 재현율·오경보율, 비슷한 글 빼기, 사기·정상이 모두 없으면 멈춤, `--final`의 T1 기관 빼기, 합성 계획 600건 (유형마다 60, 헷갈리는 정상 150), 카드의 보도 쪽 확인, Ollama 호출 모양. 모델은 학습하지 않음 | 7 |
 | `test_eval.py` | 3건짜리 시나리오로 파일 확인. 손으로 만든 기록으로 무작위 막기, 다시 계산의 빼기 규칙, 결정 규칙 | 10 |
 
 - `pytest.ini`에 `markers = live: 실제 API를 부름`을 더하고, 평소에는 `pytest -m "not live"`로 돌립니다.

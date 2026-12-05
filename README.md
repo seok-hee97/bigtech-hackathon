@@ -11,7 +11,7 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태:** 부록 D 1~6, 9, 10단계(공통 약속, 데이터 나누기, 가리기, 점수, 조회 도구, 그래프, 화면, C와 시험 코드)를 했습니다. 2단계는 Law&Order만 나눴고, 잡알리오 공고는 `DATA_GO_KR_KEY`를 넣은 뒤 받아서 다시 나눕니다. 남은 것: 7단계(합성 글과 KcELECTRA 학습, RunPod), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건, 보도 목록), 11단계(시험 실행). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다.
+**지금 상태:** 부록 D 1~6, 9, 10단계(공통 약속, 데이터 나누기, 가리기, 점수, 조회 도구, 그래프, 화면, C와 시험 코드)를 했고, 7단계의 코드(합성 글, 학습)를 만들었습니다. 2단계는 Law&Order만 나눴고, 잡알리오 공고는 `DATA_GO_KR_KEY`를 넣은 뒤 받아서 다시 나눕니다. 남은 것: 7단계 실행(RunPod), 8단계(`rules/` 출처 확인, 시나리오 60 + 20건, 보도 목록, 수법 카드 30개, 정상 50건), 11단계(시험 실행). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다.
 
 ## 설치 (노트북)
 
@@ -56,6 +56,21 @@ python -m eval.run --set tune --runs 1 --fake   # 가짜 모델로 흐름만 확
 python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl
 python -m eval.metrics eval/out/2026-12-07      # 비교표
 python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림)
+```
+
+## 학습 (RunPod만)
+
+```bash
+python -m train.split                                   # 노트북: 나누고 가린 글을 data/processed/에 (RunPod에 올림)
+python -m train.synth --model gemma4:31b --first 100    # RunPod: 합성 글 100건 → data/synthetic/check.csv를 사람이 봄
+python -m train.synth --model gemma4:31b                # RunPod: 600건까지
+python -m train.kcelectra                               # RunPod: 1차 학습 (최종은 --final, 시나리오가 있어야 함)
+```
+
+`models/`를 노트북으로 옮긴 뒤 글 1건이 1초 안인지 봅니다:
+
+```bash
+python -c "import time; from agent.models import KcElectra; m = KcElectra(); t = time.time(); print(m.prob('재택 부업 수당 당일 지급 카톡 [메신저1]'), m.threshold, round(time.time() - t, 2), '초')"
 ```
 
 ## 폴더

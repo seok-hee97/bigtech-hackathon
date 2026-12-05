@@ -1,0 +1,267 @@
+"""TF-IDF + 로지스틱 회귀와 KcELECTRA 학습 (기획서 6.1, 부록 D 7단계). **RunPod에서만 돌립니다.**
+
+읽는 것 (모두 가린 글):
+  data/processed/{train,tune,test}.jsonl   train/split.py가 만든 공개 데이터
+  data/synthetic/synth.jsonl               train/synth.py가 만든 합성 글 (있으면 학습 쪽에만)
+  data/eval/normal50.jsonl                 팀이 쓴 정상 50건 {"id", "text"} (기준값에만, 학습에 넣지 않음)
+  data/eval/scenarios.jsonl                --final일 때 비슷한 학습 글을 빼는 데만
+
+쓰는 것 (노트북의 models/로 옮김):
+  models/kcelectra/       모델과 토크나이저
+  models/tfidf.joblib     비교 기준
+  models/threshold.json   {"kcelectra": 기준값, "tfidf": 기준값}
+  models/report.json      설정, 건수, 시험 쪽·T2의 재현율과 오경보율
+
+python -m train.kcelectra            # 1차 (시나리오 전)
+python -m train.kcelectra --final    # 최종: 시나리오·조정 글과 85% 이상 비슷한 학습 글, T1에 쓴 잡알리오 기관의 공고를 뺌
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import random
+import re
+import time
+from pathlib import Path
+
+from rapidfuzz import fuzz, process
+
+from agent.privacy import group_key, mask
+from train.split import SIMILAR
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "data"
+MODELS = ROOT / "models"
+BASE_MODEL = "beomi/KcELECTRA-base-v2022"  # MIT
+CONFIG = {"epochs": 3, "batch": 16, "lr": 3e-5, "max_length": 512, "warmup": 0.1, "seed": 20261206}
+FP_RATE = 0.05  # 정상에서 이 비율 이하만 의심 (6.1)
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+# ── 학습 데이터 모으기 ───────────────────────────────────
+
+
+def scenario_refs(path: Path = DATA / "eval" / "scenarios.jsonl") -> tuple[list[str], set[str]]:
+    """시나리오·조정 글의 가린 글, T1 정상 글에 쓴 기관 이름 (잡알리오 공고를 뺄 때)."""
+    texts, insts = [], set()
+    for s in read_jsonl(path):
+        texts.append(mask(s["text"], s.get("inputs"))["masked_text"])
+        company = (s.get("inputs") or {}).get("company", "").strip()
+        if s.get("set") == "t1" and company and not s.get("gold", {}).get("scam", True):
+            insts.add(company)
+    return texts, insts
+
+
+def remove_similar(rows: list[dict], refs: list[str]) -> tuple[list[dict], int]:
+    """refs와 group_key가 85% 이상 비슷한 글을 뺌 (5장 전처리 6, 부록 B.3의 6)."""
+    if not rows or not refs:
+        return rows, 0
+    ref_keys = sorted({group_key(t) for t in refs})
+    keys = [group_key(r["text"]) for r in rows]
+    hits = process.cdist(keys, ref_keys, scorer=fuzz.ratio, score_cutoff=SIMILAR, workers=-1)
+    near = {i for i in range(len(rows)) if hits[i].any()}
+    return [r for i, r in enumerate(rows) if i not in near], len(near)
+
+
+def same_inst(a: str, b: str) -> bool:
+    norm = lambda s: re.sub(r"\s|\(주\)|㈜|주식회사", "", s)
+    return bool(a) and norm(a) == norm(b)
+
+
+def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
+    """쪽마다 글 목록과 뺀 건수."""
+    sets = {side: read_jsonl(data / "processed" / f"{side}.jsonl") for side in ("train", "tune", "test")}
+    synth = read_jsonl(data / "synthetic" / "synth.jsonl")
+    sets["train"] = sets["train"] + [{**r, "source": "synthetic"} for r in synth]
+    sets["normal50"] = [{**r, "label": 0, "source": "team"} for r in read_jsonl(data / "eval" / "normal50.jsonl")]
+    removed = {"synthetic": len(synth)}
+    refs = [r["text"] for side in ("tune", "test") for r in sets[side]]
+    if final:
+        scen, insts = scenario_refs(data / "eval" / "scenarios.jsonl")
+        if not scen:
+            raise SystemExit("--final인데 data/eval/scenarios.jsonl이 없습니다 (8단계)")
+        refs += scen
+        before = len(sets["train"])
+        sets["train"] = [r for r in sets["train"]
+                         if not (r["source"] == "jobalio" and any(same_inst(r.get("inst", ""), i) for i in insts))]
+        removed["t1_inst"] = before - len(sets["train"])
+    sets["train"], removed["similar"] = remove_similar(sets["train"], refs)
+    labels = {r["label"] for r in sets["train"]}
+    if labels != {0, 1}:
+        raise SystemExit(f"학습 쪽에 사기·정상이 모두 있어야 합니다 (지금 {sorted(labels)}). 잡알리오나 합성 정상 글을 먼저 넣으세요")
+    return sets, removed
+
+
+# ── 기준값과 지표 ────────────────────────────────────────
+
+
+def threshold_for(normal_sets: list[list[float]], rate: float = FP_RATE) -> float:
+    """정상 글 묶음마다 '이 값 이상'이 rate 이하가 되는 가장 작은 값을 구하고, 그중 높은 값 (6.1)."""
+    out = 0.0
+    for probs in normal_sets:
+        if not probs:
+            continue
+        allowed = int(rate * len(probs))
+        ranked = sorted(probs, reverse=True)
+        # allowed번째로 높은 값보다 조금 크면 그 위 allowed개만 의심
+        t = ranked[allowed] + 1e-9 if allowed < len(ranked) else 0.0
+        out = max(out, min(t, 1.0))
+    return out
+
+
+def scores(probs: list[float], labels: list[int], threshold: float) -> dict:
+    flagged = [p >= threshold for p in probs]
+    pos = [f for f, y in zip(flagged, labels) if y == 1]
+    neg = [f for f, y in zip(flagged, labels) if y == 0]
+    return {
+        "n_scam": len(pos), "n_normal": len(neg),
+        "recall": round(sum(pos) / len(pos), 4) if pos else None,
+        "false_alarm": round(sum(neg) / len(neg), 4) if neg else None,
+    }
+
+
+# ── 모델 ─────────────────────────────────────────────────
+
+
+def fit_tfidf(rows: list[dict]):
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+
+    model = make_pipeline(
+        TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4), min_df=2, sublinear_tf=True),
+        LogisticRegression(max_iter=2000, class_weight="balanced"),
+    )
+    model.fit([r["text"] for r in rows], [r["label"] for r in rows])
+    return model
+
+
+def tfidf_probs(model, rows: list[dict]) -> list[float]:
+    return model.predict_proba([r["text"] for r in rows])[:, 1].tolist() if rows else []
+
+
+def fit_kcelectra(rows: list[dict], base: str = BASE_MODEL, cfg: dict = CONFIG):
+    import torch
+    from torch.utils.data import DataLoader
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_linear_schedule_with_warmup
+
+    torch.manual_seed(cfg["seed"])
+    random.seed(cfg["seed"])
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device != "cuda":
+        raise SystemExit("GPU가 없습니다. KcELECTRA 학습은 RunPod에서만 합니다")
+    tok = AutoTokenizer.from_pretrained(base)
+    model = AutoModelForSequenceClassification.from_pretrained(base, num_labels=2).to(device)
+
+    def collate(batch):
+        enc = tok([r["text"] for r in batch], truncation=True, max_length=cfg["max_length"],
+                  padding=True, return_tensors="pt")
+        enc["labels"] = torch.tensor([r["label"] for r in batch])
+        return enc
+
+    loader = DataLoader(rows, batch_size=cfg["batch"], shuffle=True, collate_fn=collate,
+                        generator=torch.Generator().manual_seed(cfg["seed"]))
+    steps = len(loader) * cfg["epochs"]
+    opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"])
+    sched = get_linear_schedule_with_warmup(opt, int(steps * cfg["warmup"]), steps)
+    model.train()
+    for epoch in range(cfg["epochs"]):
+        total = 0.0
+        for batch in loader:
+            batch = {k: v.to(device) for k, v in batch.items()}
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                loss = model(**batch).loss
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            opt.zero_grad()
+            total += loss.item()
+        print(f"반복 {epoch + 1}/{cfg['epochs']}: 손실 {total / len(loader):.4f}")
+    return model.eval(), tok
+
+
+def kcelectra_probs(model, tok, rows: list[dict], max_length: int = CONFIG["max_length"], batch: int = 64) -> list[float]:
+    import torch
+
+    out = []
+    device = next(model.parameters()).device
+    with torch.no_grad():
+        for i in range(0, len(rows), batch):
+            enc = tok([r["text"] for r in rows[i:i + batch]], truncation=True, max_length=max_length,
+                      padding=True, return_tensors="pt").to(device)
+            out += torch.softmax(model(**enc).logits.float(), dim=-1)[:, 1].tolist()
+    return out
+
+
+# ── 실행 ─────────────────────────────────────────────────
+
+
+def t2_ids(path: Path = DATA / "split" / "t2.csv") -> set[str]:
+    if not path.exists():
+        return set()
+    with open(path, encoding="utf-8", newline="") as f:
+        return {r["id"] for r in csv.DictReader(f)}
+
+
+def evaluate(probs: dict[str, list[float]], sets: dict, threshold: float, t2: set[str]) -> dict:
+    test = sets["test"]
+    in_t2 = [i for i, r in enumerate(test) if r["id"] in t2]
+    return {
+        "test": scores(probs["test"], [r["label"] for r in test], threshold),
+        "t2": scores([probs["test"][i] for i in in_t2], [test[i]["label"] for i in in_t2], threshold),
+    }
+
+
+def main() -> None:
+    import joblib
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--final", action="store_true")
+    parser.add_argument("--base", default=BASE_MODEL)
+    parser.add_argument("--out", type=Path, default=MODELS)
+    args = parser.parse_args()
+
+    sets, removed = gather(args.final)
+    tune_normal = [r for r in sets["tune"] if r["label"] == 0]
+    if not sets["normal50"]:
+        print("주의: 팀이 쓴 정상 50건이 없어 조정 쪽 정상만으로 기준값을 정합니다 (1차만 허용)")
+        if args.final:
+            raise SystemExit("--final에는 data/eval/normal50.jsonl이 필요합니다")
+    args.out.mkdir(parents=True, exist_ok=True)
+    t2 = t2_ids()
+    report = {"base": args.base, "config": CONFIG, "final": args.final, "removed": removed,
+              "counts": {k: len(v) for k, v in sets.items()}, "models": {}}
+
+    t0 = time.time()
+    tfidf = fit_tfidf(sets["train"])
+    p = {side: tfidf_probs(tfidf, sets[side]) for side in ("test",)}
+    th_tfidf = threshold_for([tfidf_probs(tfidf, tune_normal), tfidf_probs(tfidf, sets["normal50"])])
+    report["models"]["tfidf"] = {"threshold": th_tfidf, **evaluate(p, sets, th_tfidf, t2),
+                                 "seconds": round(time.time() - t0, 1)}
+    joblib.dump(tfidf, args.out / "tfidf.joblib")
+
+    t0 = time.time()
+    model, tok = fit_kcelectra(sets["train"], args.base)
+    p = {"test": kcelectra_probs(model, tok, sets["test"])}
+    th_kc = threshold_for([kcelectra_probs(model, tok, tune_normal), kcelectra_probs(model, tok, sets["normal50"])])
+    report["models"]["kcelectra"] = {"threshold": th_kc, **evaluate(p, sets, th_kc, t2),
+                                     "seconds": round(time.time() - t0, 1)}
+    model.save_pretrained(args.out / "kcelectra")
+    tok.save_pretrained(args.out / "kcelectra")
+
+    (args.out / "threshold.json").write_text(json.dumps({"kcelectra": th_kc, "tfidf": th_tfidf}, indent=1),
+                                            encoding="utf-8")
+    (args.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps(report["models"], ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()
