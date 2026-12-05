@@ -169,6 +169,51 @@ def test_nps_same_name_only(tmp_path):
                                "조회": "api"}
 
 
+def test_nps_monthly_rows_are_one_place_and_0001_is_not_withdrawn(tmp_path):
+    """실제 응답 모양 (2026-12-05): 같은 사업장이 달마다 한 줄, 탈퇴하지 않은 곳의 탈퇴일은 00010101."""
+    one = {"wkplNm": "○○상사", "bzowrRgstNo": "123456****", "wkplRoadNmDtlAddr": "서울 ○○로", "wkplJnngStcd": "1"}
+    base = [{**one, "seq": 30, "dataCrtYm": "202610"}, {**one, "seq": 20, "dataCrtYm": "202609"},
+            {**one, "seq": 10, "dataCrtYm": "202608"},
+            {**one, "seq": 5, "dataCrtYm": "202607", "wkplRoadNmDtlAddr": "부산 ○○로", "wkplJnngStcd": "2"}]
+    asked = []
+
+    def detail(kw):
+        asked.append(kw["params"]["seq"])
+        gone = kw["params"]["seq"] == 5
+        return Resp({"response": {"body": {"items": {"item": [
+            {"jnngpCnt": 0 if gone else 12, "adptDt": "20190401", "scsnDt": "20260701" if gone else "00010101",
+             "wkplJnngStcd": "2" if gone else "1"}]}}}})
+
+    t = tools(tmp_path, {"getBassInfoSearchV2": Resp({"response": {"body": {"totalCount": 4, "items": {"item": base}}}}),
+                         "getDetailInfoSearchV2": detail})
+    assert t.nps("○○상사") == {"같은이름": 2, "사업장": [{"가입자": 12, "등록": "2019-04", "탈퇴": False},
+                                                    {"가입자": 0, "등록": "2019-04", "탈퇴": True}], "조회": "api"}
+    assert asked == [30, 5]  # 사업장마다 가장 새 달의 seq
+    assert not T.withdrawn("1", "00010101") and T.withdrawn("1", "20260701") and T.withdrawn("2", "")
+
+
+def test_nps_many_partial_matches_not_none(tmp_path):
+    """부분 일치가 받은 줄보다 많고 같은 이름이 없으면 '없음'이 아님 (파일이 없으면 조회 실패). 검색은 15초까지 기다림."""
+    seen = {}
+
+    def search(kw):
+        seen.update(timeout=kw["timeout"], rows=kw["params"]["numOfRows"])
+        return Resp({"response": {"body": {"totalCount": 1673, "items": {"item": [
+            {"seq": 1, "wkplNm": "주식회사 이젠테크/상용/평택 ○○상사 공사"}]}}}})
+
+    t = tools(tmp_path, {"getBassInfoSearchV2": search})
+    assert t.nps("○○상사") == "조회 실패"
+    assert seen == {"timeout": T.NPS_TIMEOUT, "rows": T.NPS_ROWS} and T.NPS_TIMEOUT > T.TIMEOUT
+    few = {"getBassInfoSearchV2": Resp({"response": {"body": {"totalCount": 1, "items": {"item": [
+        {"seq": 1, "wkplNm": "○○상사물류"}]}}}})}
+    assert tools(tmp_path, few).nps("○○상사") == "없음"  # 모두 받았는데 같은 이름이 없음
+    state = make_state(EX1["text"], EX1["inputs"])
+    state["started_at"] = __import__("time").monotonic() - 35  # 40초 한도에서 5초 남음
+    t = tools(tmp_path, {"getBassInfoSearchV2": search})
+    t.check_company(state, {})
+    assert seen["timeout"] <= 5.1
+
+
 def test_nps_file_fallback(tmp_path):
     (tmp_path / "nps").mkdir()
     (tmp_path / "nps" / "nps_202611.csv").write_text(
@@ -414,3 +459,6 @@ def test_live_rdap_and_overseas():
         pytest.skip("DATA_GO_KR_KEY 없음")
     result, *_ = t.check_overseas(make_state("캄보디아 고수익 알바", {"country": "캄보디아"}), {})
     assert isinstance(result["단계"], int)
+    assert t.nts_status("1248100998") == "계속"
+    park = t.nps("국립공원공단")  # 같은 사업장의 달마다 기록이 한 곳으로, 가입 중이면 탈퇴 아님
+    assert park["같은이름"] == 1 and park["사업장"][0]["탈퇴"] is False and park["사업장"][0]["가입자"] > 0

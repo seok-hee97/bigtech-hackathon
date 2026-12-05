@@ -27,6 +27,8 @@ DATA = ROOT / "data"
 TOOL_MODES = ("live", "fixed", "off")
 TIMEOUT = 5  # 조회마다 초, 다시 시도 없음
 SEARCH_TIMEOUT = 20  # 웹 검색 호출 (A.7). 10단계에서 잰 값 12.0초
+NPS_TIMEOUT = 15  # 국민연금 이름 검색 (부분 일치라 느림). 2026-12-05에 잰 값 5.5~10.8초, 상세 조회는 0.1초
+NPS_ROWS = 100  # 한 번에 받는 줄 (줄 수와 걸리는 시간은 거의 관계없음)
 FAILED = "조회 실패"
 KST = timezone(timedelta(hours=9))
 
@@ -119,6 +121,22 @@ def worldjob_companies(xml_text: str) -> list[str]:
     return [(el.text or "").strip() for el in root.iter() if el.tag.lower() == "entnm"]
 
 
+def nps_places(rows: list[dict]) -> list[dict]:
+    """API는 같은 사업장을 달마다 한 줄씩 줌 (dataCrtYm). 사업장마다 가장 새 달의 줄 하나만, 새 달 순서로."""
+    newest: dict[tuple, dict] = {}
+    for r in rows:
+        k = (r.get("wkplNm"), r.get("bzowrRgstNo"), r.get("wkplRoadNmDtlAddr"))
+        if k not in newest or str(r.get("dataCrtYm") or "") > str(newest[k].get("dataCrtYm") or ""):
+            newest[k] = r
+    return sorted(newest.values(), key=lambda r: str(r.get("dataCrtYm") or ""), reverse=True)
+
+
+def withdrawn(code, day) -> bool:
+    """가입 상태 2 = 탈퇴. 탈퇴일은 탈퇴하지 않은 곳도 '00010101'로 채워져 오므로 1900년 이후 날짜만 셈."""
+    digits = re.sub(r"\D", "", str(day or ""))
+    return str(code or "").strip() == "2" or (len(digits) == 8 and digits[:4] >= "1900")
+
+
 def url_key(url: str) -> str:
     """KISA 비교용: 스킴, 앞의 www., 끝의 /를 빼고 소문자."""
     value = re.sub(r"(?i)^[a-z][a-z0-9+.-]*://", "", url.strip()).lower()
@@ -172,7 +190,7 @@ class Tools:
         nts = self.nts_status(biz) if biz else "사업자번호 없음"
         if biz:
             sources.append(SOURCES["nts"])
-        nps = self.nps(company, biz) if company else "회사 이름 없음"
+        nps = self.nps(company, biz, wait_for(state, conf, NPS_TIMEOUT)) if company else "회사 이름 없음"
         if company:
             sources.append(SOURCES["nps"])
         return {"국세청": nts, "국민연금": nps}, sources, {}, []
@@ -193,34 +211,40 @@ class Tools:
             return "국세청에 없음"
         return FAILED
 
-    def nps(self, company: str, biz: str = ""):
-        found = self.nps_api(company, biz)
+    def nps(self, company: str, biz: str = "", timeout: float = NPS_TIMEOUT):
+        found = self.nps_api(company, biz, timeout)
         if found == FAILED:
             found = self.nps_file(company, biz)
         return found
 
-    def _nps_items(self, path: str, params: dict) -> list[dict]:
+    def _nps_items(self, path: str, params: dict, timeout: float = TIMEOUT) -> tuple[list[dict], int]:
+        """(줄, 전체 건수)."""
         r = self.http.get(f"{NPS_URL}/{path}", params={"serviceKey": self.key, "dataType": "json", **params},
-                          timeout=TIMEOUT)
+                          timeout=timeout)
         r.raise_for_status()
-        items = (r.json().get("response", {}).get("body", {}).get("items") or {})
+        body = r.json().get("response", {}).get("body", {})
+        items = body.get("items") or {}
         item = items.get("item", []) if isinstance(items, dict) else items
-        return item if isinstance(item, list) else [item]
+        item = item if isinstance(item, list) else [item]
+        return item, int(body.get("totalCount") or len(item))
 
-    def nps_api(self, company: str, biz: str):
+    def nps_api(self, company: str, biz: str, timeout: float = NPS_TIMEOUT):
         if not self.key:
             return FAILED
         # 사업자번호는 국세청에만 보냄 (기획서 4.1). 국민연금에는 회사 이름만
-        params = {"wkplNm": company, "numOfRows": 20, "pageNo": 1}
+        params = {"wkplNm": company, "numOfRows": NPS_ROWS, "pageNo": 1}
         try:
-            rows = [r for r in self._nps_items("getBassInfoSearchV2", params) if same_name(r.get("wkplNm"), company)]
+            got, total = self._nps_items("getBassInfoSearchV2", params, timeout)
+            rows = nps_places([r for r in got if same_name(r.get("wkplNm"), company)])
             if not rows:
-                return "없음"
+                # 이름은 부분 일치로 찾음: 받은 줄보다 많으면 뒤에 같은 이름이 있을 수 있어 '없음'이라 하지 않고 파일로 (명세 6.2)
+                return FAILED if total > len(got) else "없음"
             places = []
             for row in rows[:3]:
-                detail = (self._nps_items("getDetailInfoSearchV2", {"seq": row.get("seq")}) or [{}])[0]
+                detail = (self._nps_items("getDetailInfoSearchV2", {"seq": row.get("seq")})[0] or [{}])[0]
                 places.append(self._place(detail.get("jnngpCnt"), detail.get("adptDt"),
-                                          str(row.get("wkplJnngStcd")) == "2" or bool(detail.get("scsnDt"))))
+                                          withdrawn(detail.get("wkplJnngStcd") or row.get("wkplJnngStcd"),
+                                                    detail.get("scsnDt"))))
         except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
             return FAILED
         return {"같은이름": len(rows), "사업장": places, "조회": "api"}
@@ -229,7 +253,7 @@ class Tools:
     def _place(members, adopted, left: bool) -> dict:
         digits = re.sub(r"\D", "", str(adopted or ""))
         return {
-            "가입자": int(members) if str(members or "").isdigit() else None,
+            "가입자": int(members) if str("" if members is None else members).strip().isdigit() else None,
             "등록": f"{digits[:4]}-{digits[4:6]}" if len(digits) >= 6 else "모름",
             "탈퇴": left,
         }
