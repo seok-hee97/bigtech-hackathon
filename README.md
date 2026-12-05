@@ -34,10 +34,10 @@ ollama pull gemma4:e2b
 ```bash
 pytest
 python -c "from dotenv import load_dotenv; load_dotenv(); from langchain_anthropic import ChatAnthropic; print(ChatAnthropic(model='claude-haiku-5-5', max_tokens=20).invoke('한 단어로 답해 주세요: 안녕').content)"
-python -c "from langchain_ollama import ChatOllama; print(ChatOllama(model='gemma4:e2b').invoke('한 단어로 답해 주세요: 안녕').content)"
+python -c "from langchain_ollama import ChatOllama; print(ChatOllama(model='gemma4:e2b', reasoning=False).invoke('한 단어로 답해 주세요: 안녕').content)"
 ```
 
-`pytest`는 Python 버전과 패키지 불러오기를 확인합니다. 아래 두 줄은 Claude와 Gemma가 답하는지 봅니다.
+`pytest`는 Python 버전과 패키지 불러오기를 확인합니다. 아래 두 줄은 Claude와 Gemma가 답하는지 봅니다. Gemma는 생각하기(thinking)가 기본으로 켜져 있어 느리므로 끄고 묻습니다. 처음 한 번은 모델을 올리느라 수십 초 걸릴 수 있습니다.
 
 ## 실행
 
