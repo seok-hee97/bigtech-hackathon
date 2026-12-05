@@ -15,7 +15,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from agent import prompts
-from agent.state import FIXED_ORDER, Analysis, CAnswer, WebSummary, action_model
+from agent.state import FIXED_ORDER, Analysis, CAnswer, Transcript, WebSummary, action_model
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / ".env"  # 어디서 실행해도 프로젝트의 .env를 읽음
@@ -32,7 +32,31 @@ CALLS = {
     "search": ("low", 4000),
     "summarize": ("low", 1000),
     "baseline": ("medium", 6000),
+    "transcribe": ("low", 4000),
 }
+# 캡처 이미지 (12단계): Claude가 받는 형식과 한 장의 크기 한도
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+TRANSCRIBE_TIMEOUT = 30  # 이미지는 글보다 오래 걸림. 분석 전 단계라 40초 한도에 들지 않음
+
+
+def check_image(image: bytes, media_type: str) -> None:
+    if media_type not in IMAGE_TYPES:
+        raise ValueError(f"PNG, JPG, WEBP, GIF 이미지만 올릴 수 있습니다 ({media_type})")
+    if not image:
+        raise ValueError("빈 파일입니다")
+    if len(image) > MAX_IMAGE_BYTES:
+        raise ValueError("이미지는 5MB 이하만 올릴 수 있습니다")
+
+
+def image_message(image: bytes, media_type: str) -> list[dict]:
+    import base64
+
+    return [
+        {"type": "image", "source": {"type": "base64", "media_type": media_type,
+                                     "data": base64.b64encode(image).decode()}},
+        {"type": "text", "text": "이 캡처의 글을 옮겨 주세요."},
+    ]
 
 
 class ClaudeFailed(Exception):
@@ -81,7 +105,8 @@ class Claude:
         )
 
     @staticmethod
-    def _messages(system: str, user: str):
+    def _messages(system: str, user):
+        """user는 글 또는 내용 블록 목록 (캡처 이미지)."""
         from langchain_core.messages import HumanMessage, SystemMessage
 
         return [SystemMessage(system), HumanMessage(user)]
@@ -103,7 +128,7 @@ class Claude:
         if stop in ("refusal", "max_tokens", "pause_turn"):
             raise ClaudeFailed(f"stop_reason {stop}", calls)
 
-    def _structured(self, call: str, schema, system: str, user: str, timeout: float) -> Reply:
+    def _structured(self, call: str, schema, system: str, user, timeout: float) -> Reply:
         """한 번 다시 시도 (A.7): 시간 초과, API 오류, 거절, 모양 오류. max_tokens·pause_turn은 다시 해도 같아 바로 실패."""
         runnable = self._llm(call, timeout).with_structured_output(
             schema, method="json_schema", include_raw=True
@@ -148,6 +173,12 @@ class Claude:
     def baseline(self, prompt: str, timeout: float) -> Reply:
         system = prompts.INJECTION_RULE
         return self._structured("baseline", CAnswer, system, prompt, timeout)
+
+    def transcribe(self, image: bytes, media_type: str, timeout: float = TRANSCRIBE_TIMEOUT) -> Reply:
+        """캡처 이미지 → 글. 원래 이미지(가리지 않은 이름·번호)가 나가므로 화면에서 따로 동의받음."""
+        check_image(image, media_type)
+        return self._structured("transcribe", Transcript, prompts.TRANSCRIBE_SYSTEM,
+                                image_message(image, media_type), timeout)
 
 
 def parse_search(content, text: str) -> tuple[str, list[dict]]:
@@ -360,6 +391,12 @@ class FakeClaude:
         self._start("summarize")
         value = EXAMPLES["tune_example_2"]["search"] if "oo.co.kr" in user else NOT_FOUND
         return Reply(WebSummary.model_validate(value).model_dump(mode="json"))
+
+    def transcribe(self, image: bytes, media_type: str, timeout: float = TRANSCRIBE_TIMEOUT) -> Reply:
+        """가짜: 이미지 대신 예시 1의 글을 돌려줌."""
+        check_image(image, media_type)
+        self._start("transcribe")
+        return Reply({"글": EXAMPLES["tune_example_1"]["text"]})
 
     def baseline(self, prompt: str, timeout: float = 30) -> Reply:
         self._start("baseline")

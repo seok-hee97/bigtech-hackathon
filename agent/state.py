@@ -292,6 +292,14 @@ class WebSummary(BaseModel):
     출처: list[str] = Field(description="쓴 검색 결과의 URL")
 
 
+class Transcript(BaseModel):
+    """캡처 이미지의 글 (transcribe, 12단계 선택 기능)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    글: str = Field(description="이미지에 보이는 문자·대화의 글을 그대로. 글이 없으면 빈 문자열")
+
+
 class CFactor(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

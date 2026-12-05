@@ -16,7 +16,7 @@ from langgraph.types import Command
 
 from agent import rules
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
-from agent.models import EXAMPLES, load_claude, load_kcelectra
+from agent.models import EXAMPLES, ClaudeFailed, load_claude, load_kcelectra
 from agent.nodes import answer_problem
 from agent.privacy import TOOL_LABELS, check_links, result_line, unmask
 from agent.score import TRAVEL_NOTE
@@ -116,6 +116,28 @@ def run_baseline(ss, text, inputs, situations) -> None:
     ss.phase = "baseline"
 
 
+def capture_view(ss) -> None:
+    """캡처 이미지 → 글 (12단계 선택 기능). 원래 이미지가 Claude에 가므로 따로 동의받고, 옮긴 글은 사용자가 고친 뒤 확인."""
+    with st.expander("캡처 이미지로 넣기 (선택)"):
+        image = st.file_uploader("문자·메신저 대화 캡처 (PNG, JPG, WEBP, 5MB 이하)", type=["png", "jpg", "jpeg", "webp"],
+                                 key="capture")
+        agree = st.checkbox(
+            "캡처 이미지는 **가리기 전 그대로**(보이는 이름·번호·계좌 포함) Claude(Anthropic)에 보내 글로 옮기는 데 "
+            "동의합니다. 이미지는 저장하지 않습니다. 옮긴 글은 아래 칸에 들어가며, 확인하기 전에 이름을 지울 수 있습니다.",
+            key="agree_capture",
+        )
+        if st.button("글로 옮기기", disabled=not (image and agree), key="transcribe"):
+            media_type = "image/jpeg" if image.type in ("image/jpg", "image/pjpeg") else image.type
+            try:
+                text = load_claude().transcribe(image.getvalue(), media_type).value["글"]
+            except (ValueError, ClaudeFailed) as e:
+                ss.error = f"캡처를 글로 옮기지 못했습니다: {getattr(e, 'reason', e)}"
+            else:
+                st.session_state.text = text
+                ss.error = "" if text.strip() else "캡처에서 글을 찾지 못했습니다."
+            st.rerun()
+
+
 def input_view(ss) -> None:
     st.title("구직 사기 검증")
     st.caption("받은 구인 글을 넣으면 위험 요소를 찾고, 회사·링크·해외 근무지를 확인한 뒤 할 일을 알려 줍니다.")
@@ -124,6 +146,7 @@ def input_view(ss) -> None:
         if col.button(f"예시 {key[-1]} 넣기", key=f"example_{key}"):
             st.session_state.text = ex["text"]
             st.session_state.company = ex["inputs"]["company"]
+    capture_view(ss)
     text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160)
     st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가립니다. 사람 이름은 모두 가릴 수 없으니 "
                "**이름은 지우고 넣어 주세요.**")

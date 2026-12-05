@@ -45,6 +45,31 @@ def test_fake_search_and_summary():
     assert claude.summarize("못 찾음").value["회사찾음"] == "없음"
 
 
+def test_transcribe_checks_image_and_sends_it_once(monkeypatch):
+    with pytest.raises(ValueError, match="PNG"):
+        M.check_image(b"x", "application/pdf")
+    with pytest.raises(ValueError, match="5MB"):
+        M.check_image(b"x" * (M.MAX_IMAGE_BYTES + 1), "image/png")
+    assert M.FakeClaude().transcribe(b"png", "image/png").value["글"] == EX1["text"]
+    blocks = M.image_message(b"\x89PNG", "image/png")
+    assert blocks[0]["source"] == {"type": "base64", "media_type": "image/png", "data": "iVBORw=="}
+
+    from agent.state import Transcript
+
+    sent = []
+
+    class Runnable:
+        def invoke(self, messages):
+            sent.append(messages)
+            return {"raw": _Raw("end_turn"), "parsed": Transcript(글="상대: 재택 부업 안내"), "parsing_error": None}
+
+    claude = M.Claude()
+    monkeypatch.setattr(claude, "_llm", lambda *a, **k: _LLM(Runnable()))
+    reply = claude.transcribe(b"\x89PNG", "image/png")
+    assert reply.value == {"글": "상대: 재택 부업 안내"} and reply.calls == 1
+    assert sent[0][0].content == M.prompts.TRANSCRIBE_SYSTEM and sent[0][1].content[0]["type"] == "image"
+
+
 def test_fake_failure():
     with pytest.raises(M.ClaudeFailed):
         M.FakeClaude(fail=("choose",)).choose("x", ["ask_user", "finish"])

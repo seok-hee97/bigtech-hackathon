@@ -14,7 +14,8 @@ def test_analysis_system_has_all_names():
 
 
 def test_injection_rule_everywhere():
-    for text in (prompts.ANALYSIS_SYSTEM, prompts.CHOOSE_SYSTEM, prompts.SEARCH_SYSTEM, prompts.SUMMARY_SYSTEM):
+    for text in (prompts.ANALYSIS_SYSTEM, prompts.CHOOSE_SYSTEM, prompts.SEARCH_SYSTEM, prompts.SUMMARY_SYSTEM,
+                 prompts.TRANSCRIBE_SYSTEM):
         assert prompts.INJECTION_RULE in text
     assert "<받은글>{text}</받은글>" in prompts.BASELINE_TEMPLATE
 

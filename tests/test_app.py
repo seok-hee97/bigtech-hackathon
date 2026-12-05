@@ -72,3 +72,12 @@ def test_sub_choice_required(app):
     app.checkbox(key="agree").check().run()
     app.button(key="go").click().run()
     assert app.session_state.phase == "input" and app.error
+
+
+def test_capture_needs_image_and_its_own_consent(app):
+    # 파일 올리기는 AppTest가 흉내내지 못해, 버튼이 막혀 있는지만 봄 (옮기기는 test_models.py)
+    assert app.button(key="transcribe").disabled
+    app.checkbox(key="agree").check().run()
+    assert app.button(key="transcribe").disabled  # 분석 동의와 따로
+    app.checkbox(key="agree_capture").check().run()
+    assert app.button(key="transcribe").disabled  # 이미지가 없음
