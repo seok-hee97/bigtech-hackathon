@@ -63,6 +63,8 @@ python -m eval.run --set t3                     # T3: 사기·정상 각 200건 
 python -m eval.metrics eval/out/2026-12-07-t3-scambench --public
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (40초)
 python -m eval.capture                          # 캡처 5장 (data/eval/captures/c01.png + c01.txt)의 글이 맞게 나오는지
+python -m agent.rag --fetch                     # 공식 안내 35개 (rules/guides.csv)의 본문을 data/rag/에 받음
+python -m eval.rag                              # 질문 20개 (data/eval/rag_questions.jsonl) 중 맞는 문서가 3위 안인 수 (--kind: 유형도 씀)
 ```
 
 ## 학습 (RunPod만)

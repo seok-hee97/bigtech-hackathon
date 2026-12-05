@@ -1,5 +1,6 @@
 """9단계: 화면 (가짜 모델과 고정 결과로 예시 1·2를 끝까지, 질문 뒤 처음으로 돌아가지 않음)."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -81,3 +82,37 @@ def test_capture_needs_image_and_its_own_consent(app):
     assert app.button(key="transcribe").disabled  # 분석 동의와 따로
     app.checkbox(key="agree_capture").check().run()
     assert app.button(key="transcribe").disabled  # 이미지가 없음
+
+
+def test_official_guides_shown_when_fetched(monkeypatch, tmp_path):
+    # 받은 공식 안내가 있으면 결과 아래에 참고로 보임 (agent/rag.py). 위험도는 그대로
+    docs = tmp_path / "docs.jsonl"
+    docs.write_text(json.dumps({
+        "id": "g01", "title": "[카드뉴스] 현금 수거책 모집 주의", "institution": "경찰청", "url": "https://a.go.kr/1",
+        "license": "4유형", "date": "2026-10-01",
+        "text": "고액 일당 아르바이트라며 현금을 받아 다른 사람에게 전달하게 하는 것은 보이스피싱 현금 수거책 모집입니다."},
+        ensure_ascii=False) + "\n", encoding="utf-8")
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    monkeypatch.setenv("SYSTEM_MODE", "B")
+    monkeypatch.setenv("CHOOSE_MODE", "claude")
+    monkeypatch.setenv("RAG_DOCS", str(docs))
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    submit(at, "tune_example_1")
+    at.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    at.button(key="answer").click().run()
+    page = " ".join(m.value for m in at.markdown)
+    assert "위험도: 높음" in page
+    assert "비슷한 공식 안내" in " ".join(h.value for h in at.subheader)
+    assert "\\[카드뉴스\\] 현금 수거책 모집 주의](https://a.go.kr/1) — 경찰청" in page
+    assert "위험도에는 쓰지 않았고" in " ".join(c.value for c in at.caption)
+
+
+def test_no_guides_section_without_fetched_pages(app, monkeypatch, tmp_path):
+    monkeypatch.setenv("RAG_DOCS", str(tmp_path / "없음.jsonl"))
+    submit(app, "tune_example_1")
+    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "done"
+    assert "비슷한 공식 안내" not in " ".join(h.value for h in app.subheader)

@@ -8,13 +8,15 @@ KcELECTRA는 st.cache_resource로 한 번만 올립니다. 질문에 답하면 C
 from __future__ import annotations
 
 import html
+import os
+import re
 import time
 import uuid
 
 import streamlit as st
 from langgraph.types import Command
 
-from agent import rules
+from agent import rag, rules
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, load_claude, load_kcelectra
 from agent.nodes import answer_problem
@@ -35,6 +37,11 @@ st.set_page_config(page_title="구직 사기 검증", page_icon="🔎", layout="
 @st.cache_resource
 def kcelectra():
     return load_kcelectra()
+
+
+@st.cache_resource
+def guide_index(path: str):
+    return rag.Index.load(path or None)
 
 
 def new_graph():
@@ -278,9 +285,32 @@ def result_view(ss) -> None:
         if row["sources"]:
             line += f"  \n  근거: {source_links(row['sources'])}"
         st.markdown(line)
+    guides_view(v)
     if st.button("다른 글 확인하기", key="again"):
         ss.phase = "input"
         st.rerun()
+
+
+def guides_view(v: dict) -> None:
+    """비슷한 수법을 다룬 공식 예방 안내 (선택 기능, agent/rag.py). 가린 글로 노트북 안에서만 찾음."""
+    index = guide_index(os.getenv("RAG_DOCS", ""))
+    if index is None:
+        return
+    found = index.search(v["masked_text"], kind=(v.get("analysis") or {}).get("유형"))
+    if not found:
+        return
+    st.subheader("비슷한 공식 안내 (참고)")
+    st.caption("추정한 유형과 같은 주제이거나 받은 글과 글자가 비슷한 공공기관 예방 안내입니다. "
+               "위험도에는 쓰지 않았고, 아래 글은 원문 그대로의 짧은 발췌입니다.")
+    for g in found:
+        date = f" ({g['date']})" if g["date"] else ""
+        st.markdown(f"- [{plain(g['title'])}]({g['url']}) — {plain(g['institution'])}{date}  \n"
+                    f"  “{plain(g['snippet'])}”")
+
+
+def plain(text: str) -> str:
+    """남의 페이지 글을 마크다운 기호 없이 그대로 보이게."""
+    return re.sub(r"([\\`*_\[\]<>~$|#])", r"\\\1", text)
 
 
 def baseline_view(ss) -> None:
