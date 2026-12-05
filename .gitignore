@@ -1,7 +1,7 @@
 # old drafts
 docs/temp/
 .env
-# datasets: licenses forbid redistribution (AI Hub, CC BY-NC). Keep only data/split/ (IDs) in git.
+# datasets: kept out of git for size and personal info (EMSCAD and AI Hub files may not be redistributed). Keep only data/split/ (IDs) in git.
 data/*
 !data/split/
 !data/README.md

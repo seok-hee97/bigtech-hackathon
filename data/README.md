@@ -1,144 +1,107 @@
 # data/
 
-보이스피싱·스미싱 탐지 에이전트에서 쓰는 데이터입니다. 데이터마다 어디에 쓰는지는 [기획서](../docs/project_plan.md)의 5장과 부록 B에 있습니다.
+청년 구직 사기 탐지·검증 에이전트에서 쓰는 데이터입니다. 데이터마다 어디에 쓰는지는 [기획서](../docs/project_plan.md)의 5장과 부록 B에 있습니다.
 
 ## 먼저 지킬 것
 
-- **데이터 파일은 git에 올리지 않습니다.** `.gitignore`가 `data/`를 막아 두었고, 올라가는 것은 이 README와 `data/split/`(글 ID만 적은 파일)뿐입니다. 데이터는 아래 [받는 방법](#받는-방법)을 보고 각자 받습니다.
-- **다시 배포하지 않습니다.** 대부분 영리 금지(NC) 조건입니다. 상금이 걸린 대회에서 써도 되는지는 주최 측에 확인 중입니다 (기획서 7.3).
+- **데이터 파일은 git에 올리지 않습니다.** 크기가 크고 개인정보가 든 글이 있기 때문입니다. `.gitignore`가 `data/`를 막아 두었고, 올라가는 것은 이 README와 `data/split/`(글 ID만 적은 파일)뿐입니다. 데이터는 아래 [받는 방법](#받는-방법)을 보고 각자 받습니다.
+- **CC BY-NC 4.0 데이터(Law&Order, SCAMBENCH)는 학습, 시험, 배포에 씁니다.** 이 프로젝트는 영리 서비스가 아니기 때문입니다 (기획서 5장). 가공한 데이터나 학습한 모델을 공개할 때는 비영리 조건과 [출처 표시](#출처-표시)를 지킵니다.
+- **EMSCAD는 시험에만 쓰고 다시 배포하지 않습니다.** 원본에 라이선스 표시가 없습니다.
 - **RunPod에는 가린 학습 데이터만 올리고, 학습이 끝나면 지웁니다.**
-- **AI Hub 데이터는 쓰지 않습니다.** 받아 둔 파일도 다른 팀원에게 넘기거나 RunPod에 올리거나 Claude에 보내지 않습니다.
-- 발표 자료와 화면 아래에 [출처 표시](#출처-표시)를 적습니다.
+- **시나리오 시험 글(`data/eval/`)은 어떤 학습에도 넣지 않습니다.**
+- 발표 자료와 화면 아래에 출처 표시를 적습니다.
 
 ## 한눈에 보기
 
-| 폴더·파일 | 데이터 | 언어 | 수 | 라이선스 | 기획서에서 쓰는 곳 |
+| 폴더 | 데이터 | 언어 | 수 | 라이선스 | 기획서에서 쓰는 곳 |
 |---|---|---|---|---|---|
-| `kor-smishing-message/` | 한국어 스미싱 문자 | 한국어 | 18,270행 | CC BY-NC-SA 4.0 | KcELECTRA 학습·시험, Gemma '해당 없음' 학습, 에이전트 시험의 정상 글과 사기 일부 |
-| `laworder/` | Law&Order 경찰 벤치마크 | 한국어 | 문자 24,947건, 통화 23,766조각 | CC BY-NC 4.0 | Gemma 종류·신호 학습과 시험, KcELECTRA 다른 출처 시험, 에이전트 시험의 사기 글 |
-| `kisa_phishing_url/` | KISA 피싱사이트 주소 | 주소 목록 | 27,582행 | 이용허락범위 제한 없음 | 링크 조사 |
-| `police_vishing_stats/` | 경찰청 보이스피싱 현황 | 한국어 | 2016~2025년 | 이용허락범위 제한 없음 | 2장 문제 정의 |
-| `2026년형 금융사기 … 합성 데이터셋/` | AI Hub KR-MOB-SMISHING v1 | 한국어 | 사건 100개 | CC BY-NC 4.0 | 쓰지 않음 (기획서 부록 B.3) |
-| `scambench-kr/` | ScamBench-KR | 한국어 | 160건 | **없음** | 쓰지 않음 (라이선스 없음) |
-| `한국언론진흥재단_뉴스빅데이터_메타데이터_보이스피싱_20241231.csv` | 보이스피싱 뉴스 메타데이터 | 한국어 | 11,968행 | 공공누리 4유형 | 쓰지 않음 (참고용) |
+| `laworder/` | Law&Order의 구인구직 스팸 문자 | 한국어 | 1,308건 (같은 글을 빼면 1,182건) | CC BY-NC 4.0 | KcELECTRA 학습(사기 쪽), T2 |
+| `scambench/` | SCAMBENCH의 Employment | 영어 | 받아서 셈 (전체 사기 1,836 / 정상 1,834) | CC BY-NC 4.0 | T3 |
+| `emscad/` | EMSCAD 채용공고 (선택) | 영어 | 17,880건 (사기 866). 400건만 씀 | 표시 없음. 시험에만 | T3 보조 |
+| `jobalio/` | 잡알리오 공공기관 채용정보 | 한국어 | API, 하루 1,000건 | 제한 없음 | KcELECTRA 학습(정상 쪽), T2 |
+| `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
+| `nps/` | 국민연금 가입 사업장 월별 파일 | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
+| `eval/` | 시나리오 시험 글 60, 조정용 20 | 한국어 | 80건 | 팀 작성 | T1, 규칙 맞추기 (부록 B.4) |
+| `synthetic/` | 합성 글 (RunPod에서 만듦) | 한국어 | 600건 | 팀이 만든 글 | KcELECTRA 학습만 |
 
 ## 데이터별 설명
-
-### kor-smishing-message
-
-- **출처:** [Hugging Face jmjmjm3/kor-smishing-message](https://huggingface.co/datasets/jmjmjm3/kor-smishing-message)
-- **파일:** `smishing.csv` (UTF-8), `README.md` (데이터 소개 원문)
-- **열:**
-  - `content`: 문자 글
-  - `label`: `정상` 또는 `스미싱`
-  - `explanation`: 판단 이유
-  - `type`: 8행에만 값이 있음
-- **수:** 정상 12,258건, 스미싱 6,012건. 같은 글을 빼면 17,589건 (정상 11,912, 사기 5,677)
-- **주의:**
-  - 문자를 어디서 모았는지, 정답을 어떻게 붙였는지 적혀 있지 않습니다.
-  - `explanation` 열은 맨 앞에 정답이 적혀 있어 쓰지 않습니다.
-  - 실종자 안내처럼 개인정보가 든 글이 있으므로, 가린 뒤에 씁니다.
 
 ### laworder
 
 - **출처:** [GitHub Heedou/policingai](https://github.com/Heedou/policingai). 데이터 파일은 이 저장소 README에 있는 Google Drive 링크에서 받습니다.
-- **파일:**
-  - `LawOrder_Dataset.zip`: 원본 전체 (과제 11개)
-  - `Law&Order Dataset/`: 보이스피싱 관련 과제 3개만 압축을 풀어 둔 것
-  - `repo/`: 원 저장소의 코드와 README
-
-| 과제 (폴더 이름) | 기획서 이름 | 학습 / 조정 / 시험 | 쓰는지 |
-|---|---|---|---|
-| Deceptive Message Analysis | 문자 종류 | 17,458 / 3,742 / 3,747 | 씀 |
-| Fradulent Intention Interpretation | 통화 의도 | 17,188 / 4,298 / 2,280 | 씀 |
-| Fradulent Scenario Detection | 통화 구분 | 19,658 / 5,546 / 2,856 | 안 씀 (출처만 보고 정답을 맞힐 수 있음) |
-
+- **쓰는 것:** 문자 종류 과제(`Deceptive Message Analysis`)의 '구인구직 스팸신고 내역'만 씁니다.
 - **주의:**
-  - 문자의 정답은 '○○스팸신고내역'(신고 분류)이라, 모두 사기로 확인된 글은 아닙니다.
-  - 원래 시험 쪽 3,747건 중 818건이 학습 쪽에도 똑같이 있습니다. 그래서 기획서 부록 B.1대로 처음에 한 번 다시 나눕니다.
-  - 통화의 원래 조정 쪽은 통화 파일 878개 중 875개가 학습 쪽과 같은 통화입니다. 그래서 쓰지 않고, 학습 쪽 통화 파일의 10%를 떼어 조정용으로 씁니다.
+  - 정답은 신고 분류라, 모두 사기로 확인된 글은 아닙니다.
+  - 대부분 재택 부업·리뷰 모집입니다. 다른 5개 유형은 합성 글과 시나리오로 채웁니다 (부록 B.1).
+  - 원래 시험 쪽 글이 학습 쪽에도 똑같이 있습니다. 그래서 원래 나눔은 쓰지 않고 처음에 한 번 다시 나눕니다 (부록 B.2).
+  - 신고 흔적(`SMS/-`, `MMS 스팸신고`, `_x000D_`)은 지우고, 발신 표시는 서비스와 같은 `mask`가 지웁니다 (5장 전처리).
+
+### scambench
+
+- **출처:** [Hugging Face Shouninger/ScamBench](https://huggingface.co/datasets/Shouninger/ScamBench), 논문 [SCAMBENCH (EMNLP 2026 Findings)](https://aclanthology.org/2026.findings-emnlp.404/)
+- **받기 전:** Hugging Face에서 로그인하고 데이터 페이지의 이용 조건에 동의합니다. `.env`의 `HF_TOKEN`을 씁니다.
+- **쓰는 것:** Employment 사기와 정상. 많으면 각 200건만 씁니다. Employment 건수는 받아서 셉니다 (기획서 7.3).
+- **주의:** 한국어 ScamBench-KR과는 다른 데이터입니다.
+
+### emscad (선택)
+
+- **출처:** [Vidros 외 2017](https://www.mdpi.com/1999-5903/9/1/6), [Kaggle 복사본](https://www.kaggle.com/datasets/shivamb/real-or-fake-fake-jobposting-prediction)
+- **쓰는 것:** 같은 틀의 공고를 묶어 한 건만 남기고, 사기 200 / 정상 200을 뽑습니다.
+- **주의:** 원본에 라이선스 표시가 없습니다. Kaggle 복사본의 CC0은 올린 사람의 표시입니다. 그래서 **시험에만 쓰고 다시 배포하지 않습니다.**
+
+### jobalio
+
+- **출처:** [공공데이터포털 15125273, 공공기관 채용정보 (잡알리오)](https://www.data.go.kr/data/15125273/openapi.do)
+- **받는 법:** `DATA_GO_KR_KEY`로 API를 부르는 코드를 2단계에서 만듭니다 (`train/`).
+- **주의:** 공고 본문 필드가 있는지 먼저 확인합니다 (기획서 7.3). 공문 말투라 정상 쪽에 메신저 말투의 합성 글을 섞습니다. T1에 쓴 기관의 공고는 학습에서 뺍니다.
 
 ### kisa_phishing_url
 
-- **출처:** [공공데이터포털, 한국인터넷진흥원_피싱사이트 URL](https://www.data.go.kr/data/15109780/fileData.do)
-- **파일:** `한국인터넷진흥원_피싱사이트 URL_20231231.csv` (UTF-8). 열은 `날짜`, `홈페이지주소`입니다.
-- **기간:** 2023-01-01 ~ 2023-12-31. 이 공개본은 2023년 것이 가장 최신입니다.
-- **주의:** 짧은 주소 서비스의 호스트(t.ly, han.gl, naver.me 등)가 많고 kakao.com도 있습니다. 짧은 주소 서비스와 큰 서비스는 호스트만 같다고 피싱 주소로 보지 않습니다. 두 목록은 `rules/shorteners.txt`, `rules/big_services.txt`에 둡니다 (기획서 부록 B.5 ⑥).
+- **출처:** [공공데이터포털 15143094, 한국인터넷진흥원 피싱사이트 URL (2024)](https://www.data.go.kr/data/15143094/fileData.do)
+- **주의:** 짧은 주소 서비스의 호스트가 많습니다. 링크는 호스트만이 아니라 전체 주소(호스트 + 경로)로 비교합니다 (부록 A.4). 2024년 목록이라 새로 만든 사기 주소는 거의 없습니다.
+- 이 폴더에 있던 2023년 파일(15109780)은 2024년 파일로 바꿉니다.
 
-### police_vishing_stats
+### nps
 
-- **출처:** [공공데이터포털, 경찰청_보이스피싱 현황](https://www.data.go.kr/data/15063815/fileData.do)
-- **파일:** `경찰청_보이스피싱 현황_20251231.csv`. 글자 코드가 **CP949**라서 열 때 맞춰야 합니다.
-- **열:** 연도, 그리고 기관사칭형·대출사기형 각각의 발생건수, 피해액(억 원), 검거인원
-- **2025년 합계:** 23,360건, 1조 2,578억 원
-
-### AI Hub KR-MOB-SMISHING v1
-
-- **출처:** [AI Hub, 2026년형 금융사기 대응 중심 한국 모바일 스미싱·피싱 탐지 훈련·평가용 합성 데이터셋](https://aihub.or.kr/aihubdata/data/view.do?&aihubDataSe=extrldata&dataSetSn=71983). 기관 제공 데이터이고 2026-08-25에 공개되었습니다.
-- **파일:** `1.데이터/1.개방데이터/KR-MOB-SMISHING-100-v1.zip` (압축은 풀지 않음). 안에 들어 있는 것:
-  - 사건 JSON 100개
-    - `inc-MOB-MAL-*`: 사기 37개
-    - `inc-MOB-BEN-*`: 정상 63개 (사기처럼 보이는 정상 32개, 그냥 정상 31개)
-  - README, LICENSE, 평가 스크립트
-- **내용:** 합성 데이터입니다. 사건마다 보안 기록(SIEM 이벤트)이 평균 10개 있고, 문자 예시와 링크가 넘어가는 경로가 들어 있습니다.
-- **기획서에서는 쓰지 않습니다.** 사건 100개뿐이고 보안 기록 중심이라 문자 글이 적습니다. 헷갈리는 정상 문자는 kor-smishing에서 뽑습니다 (약 590건).
-- **주의:** 내국인이 본인 이름으로 신청해서 받습니다. AI Hub 이용 정책(제3자 제공 금지, 국외 반출은 별도 합의)도 함께 지킵니다.
-
-### scambench-kr
-
-- **출처:** [Hugging Face corrision/ScamBench-KR](https://huggingface.co/datasets/corrision/ScamBench-KR)
-- **파일:**
-  - `data/*_inputs.jsonl`: 입력
-  - `data/*_gold.jsonl`: 정답
-  - 각각 all / dev / test로 나뉘어 있고, 그 밖에 `docs/`, `prompts/`
-- **수:** 160건
-  - 사기 120건 (12종류 × 10건)
-  - 사기가 아닌 글 40건 (그중 헷갈리는 정상 16건)
-  - dev 60건 / test 100건
-- **내용:** 공공기관 발표를 바탕으로 다시 만든 합성 글입니다.
-- **주의:** **라이선스가 어디에도 없어서, 쓸 권리를 받은 상태가 아닙니다.** 기획서에서는 학습에도 시험에도 쓰지 않습니다 (부록 B.3). 새로 받을 필요도 없습니다.
-
-### 한국언론진흥재단 보이스피싱 뉴스 메타데이터
-
-- **출처:** [공공데이터포털, 한국언론진흥재단_뉴스빅데이터_메타데이터_보이스피싱](https://www.data.go.kr/data/15156238/fileData.do) (빅카인즈)
-- **내용:** 2024-01-01 ~ 2024-12-31 기사 11,968건의 일자, 언론사, 제목, 분류, 개체명, 키워드입니다. 기사 본문은 없습니다.
-- **라이선스:** 공공누리 4유형 (출처 표시, 상업적 이용 금지, 변경 금지)
-- **기획서에서는 쓰지 않습니다.**
+- **출처:** [공공데이터포털 15083277, 국민연금 가입 사업장 내역 (월별 파일)](https://www.data.go.kr/data/15083277/fileData.do)
+- **주의:** 법인 3명 이상, 개인사업장 10명 이상만 들어 있습니다. 없다는 것만으로는 위험 요소로 세지 않습니다 (부록 A.2).
 
 ## 받는 방법
 
 아래 명령은 `data/` 폴더 안에서 실행합니다.
 
 ```bash
-# kor-smishing-message
-mkdir -p kor-smishing-message
-curl -L -o kor-smishing-message/smishing.csv \
-  https://huggingface.co/datasets/jmjmjm3/kor-smishing-message/resolve/main/smishing.csv
-
 # Law&Order (약 200MB). 압축을 풀면 과제 11개가 나옵니다.
 mkdir -p laworder
 curl -L -o laworder/LawOrder_Dataset.zip \
   "https://drive.usercontent.google.com/download?id=16RTs00zWr1H8vFOU0Wgt0IklXAoDyXNN&export=download&confirm=t"
+
+# SCAMBENCH (Hugging Face에서 이용 조건에 동의한 뒤, HF_TOKEN이 있어야 함)
+hf download Shouninger/ScamBench --repo-type dataset --local-dir scambench
 ```
 
-- **공공데이터포털 3개** (KISA, 경찰청, 언론진흥재단): 위 출처 페이지에서 '다운로드' 버튼을 누릅니다.
-- **AI Hub, ScamBench-KR:** 기획서에서 쓰지 않으므로 받지 않아도 됩니다.
+- **공공데이터포털 파일 2개** (KISA 2024, 국민연금 월별): 위 출처 페이지에서 '다운로드' 버튼을 누릅니다.
+- **EMSCAD (선택):** Kaggle 페이지에서 로그인하고 받습니다.
+- **잡알리오:** API로 받습니다 (2단계 코드).
 
-## 받지 않은 데이터
+## 쓰지 않는 데이터
 
-| 데이터 | 받지 않은 이유 |
-|---|---|
-| AI Hub 콜센터 질의-응답 데이터 (dataSetSn=98, 금융·보험 상담 통화 포함) | 본인이 로그인해서 신청해야 하고, 기획서에서 쓰지 않음 (부록 B.3) |
-| 금융감독원 보이스피싱 음성 | 영리 목적으로 쓰려면 금감원의 사전 허락이 필요함 |
-| KorCCVi | 원 데이터(금감원, AI Hub)의 권리를 다시 허락받지 않았고 재배포가 금지됨. 사기는 금감원, 정상은 AI Hub에서만 와서 출처만 보고 정답을 맞힐 수 있음 |
-| KorCCVi의 IEEE DataPort 판 | 위와 같은 원 데이터 권리 문제가 있음 |
-| ClovaCall | 학술 기관 소속만 신청할 수 있고 데이터 수정이 금지됨. 사기 통화가 없음 |
-| LREC 2026 보이스피싱 벤치마크 | 공개 링크를 찾지 못함 |
+예전 주제(보이스피싱)에서 받아 둔 아래 폴더는 이 기획에서 쓰지 않습니다. 이유는 기획서 부록 B.5에 있습니다.
+
+| 폴더 | 데이터 | 쓰지 않는 이유 |
+|---|---|---|
+| `kor-smishing-message/` | 한국어 스미싱 문자 | 구직 관련 글이 적음 |
+| `scambench-kr/` | ScamBench-KR | 라이선스가 없음 |
+| `2026년형 금융사기 … 합성 데이터셋/` | AI Hub KR-MOB-SMISHING | 채용 사칭이 적고 기록 형식. 내국인만 이용하며 제3자 제공 금지라, 다른 사람에게 넘기거나 RunPod에 올리거나 Claude에 보내지 않음 |
+| `022.민원(콜센터) 질의-응답 데이터/` | AI Hub 콜센터 | 구직 사기와 관계없음. AI Hub 이용 정책은 위와 같음 |
+| `police_vishing_stats/` | 경찰청 보이스피싱 현황 | 예전 주제의 통계 |
+| `한국언론진흥재단_…보이스피싱_….csv` | 보이스피싱 뉴스 메타데이터 | 예전 주제의 참고 자료 |
 
 ## 출처 표시
 
 발표 자료와 화면 아래에 적습니다. '바꾼 점'은 우리가 원본에서 바꾼 내용입니다.
 
-- kor-smishing-message, jmjmjm3 (Hugging Face), CC BY-NC-SA 4.0. 바꾼 점: 개인정보 가림, 같은 글 제거, 다시 나눔
-- Law&Order, Heedou (GitHub Heedou/policingai), CC BY-NC 4.0. 바꾼 점: 개인정보 가림, 같은 글 제거, 다시 나눔
-- 한국인터넷진흥원 피싱사이트 URL, 경찰청 보이스피싱 현황 (공공데이터포털)
+- Law&Order, Heedou (GitHub Heedou/policingai), CC BY-NC 4.0. 바꾼 점: 구인구직 문자만 고름, 개인정보 가림, 같은 글 제거, 다시 나눔
+- SCAMBENCH, Hugging Face Shouninger/ScamBench (EMNLP 2026 Findings), CC BY-NC 4.0. 바꾼 점: Employment만 고름
+- EMSCAD, Vidros 외 2017 (시험에만 씀)
+- 한국인터넷진흥원 피싱사이트 URL, 국민연금 가입 사업장 내역, 공공기관 채용정보 (공공데이터포털)

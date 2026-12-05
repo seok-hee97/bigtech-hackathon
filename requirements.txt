@@ -1,34 +1,32 @@
-# 보이스피싱·스미싱 탐지 에이전트
+# 청년 구직 사기 탐지·검증 에이전트
 # Python 3.11. 버전은 docs/project_plan.md 4.3 기술 스택과 같습니다.
 #
 # 노트북 (서비스·시연): pip install -r requirements.txt
 #   아래 '학습' 묶음은 리눅스에서만 깔립니다. 노트북에서는 학습하지 않습니다.
-# RunPod (학습·Gemma 시험): pip install -r requirements.txt
+# RunPod (학습): pip install -r requirements.txt
 #   리눅스라 '학습' 묶음까지 함께 깔립니다.
 #
-# pip로 깔지 않는 것: Ollama 앱 (Gemma 4 E2B 실행). 학습한 GGUF 모델은 RunPod에서 만들어 옮깁니다.
+# pip로 깔지 않는 것: RunPod에서 합성 글을 만들 때만 쓰는 Ollama와 Gemma 4 31B (서비스에는 들어가지 않음).
 # 키는 .env에 둡니다 (.env.example 참고).
 
 # 에이전트
 langchain==1.5.2
 langgraph==1.2.25
 
-# Claude API (claude-haiku-5-5)
+# Claude API (claude-haiku-5-5, 웹 검색 도구)
 langchain-anthropic==1.7.13
 
-# 로컬 LLM: Gemma 4 E2B (Ollama)
-langchain-ollama==1.2.0
-
-# 분류: KcELECTRA
+# 로컬 분류 모델: KcELECTRA (A 구성만)
 transformers==5.17.0
 torch==2.14.1
 
-# 기준 모델·공식 자료 검색: TF-IDF
+# 비교 기준: TF-IDF + 로지스틱 회귀
 scikit-learn==1.9.1
 
-# 백엔드
-pydantic==2.14.4
+# 백엔드: 공공 API·RDAP 조회, 도메인 나누기, 답 형식, 키
+requests==2.34.2
 tldextract==5.4.0
+pydantic==2.14.4
 python-dotenv==1.2.4
 
 # 화면
@@ -39,13 +37,5 @@ rapidfuzz==3.14.7
 pytest==9.2.0
 
 # 학습 (RunPod만)
-unsloth==2026.11.13; sys_platform == "linux"
-trl==1.15.0; sys_platform == "linux"
-peft==0.22.0; sys_platform == "linux"
 accelerate==1.16.0; sys_platform == "linux"
 datasets==4.8.5; sys_platform == "linux"
-bitsandbytes==0.50.2; sys_platform == "linux"
-
-# 선택 기능: 쓸 때 앞의 #을 지웁니다
-# pywhispercpp==1.5.1   # 녹음 → 글 (Whisper large-v3-turbo)
-# captum==0.9.0         # KcELECTRA 낱말 색칠 (부록 A.6)
