@@ -11,7 +11,7 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태:** 부록 D 1단계(공통 약속, 가짜 모델, `rules/` 초안)까지 했습니다. `rules/`의 출처 확인(`checked_on`)은 8단계에서 합니다.
+**지금 상태:** 부록 D 1, 3, 4, 5, 6, 9, 10단계(공통 약속, 가리기, 점수, 조회 도구, 그래프, 화면, C와 시험 코드)를 했습니다. 남은 것: 2단계(데이터 나누기), 7단계(KcELECTRA 학습, RunPod), 8단계(`rules/` 출처 확인과 시나리오 60 + 20건 작성), 11단계(시험 실행). KcELECTRA가 없으면 `.env`의 `FAKE_MODELS`로 가짜를 씁니다.
 
 ## 설치 (노트북)
 
@@ -47,7 +47,16 @@ python -c "from dotenv import load_dotenv; load_dotenv(); from langchain_anthrop
 streamlit run app.py
 ```
 
-`app.py`는 부록 D 9단계에서 만듭니다. `SYSTEM_MODE`로 A (에이전트 + KcELECTRA), B (에이전트만), C (Claude만)를 바꿉니다.
+`SYSTEM_MODE`로 A (에이전트 + KcELECTRA), B (에이전트만), C (Claude만)를 바꿉니다. `TOOL_MODE=fixed`이면 예시 버튼의 정해진 조회 결과를 씁니다 (공공데이터포털 키 없이 시연).
+
+시험 (시나리오는 `data/eval/scenarios.jsonl`, 8단계에서 팀이 씀):
+
+```bash
+python -m eval.run --set tune --runs 1 --fake   # 가짜 모델로 흐름만 확인
+python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl
+python -m eval.metrics eval/out/2026-12-07      # 비교표
+python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림)
+```
 
 ## 폴더
 

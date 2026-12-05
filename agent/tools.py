@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 TOOL_MODES = ("live", "fixed", "off")
 TIMEOUT = 5  # 조회마다 초, 다시 시도 없음
-SEARCH_TIMEOUT = 8  # 웹 검색 호출 (A.7)
+SEARCH_TIMEOUT = 20  # 웹 검색 호출 (A.7). 10단계에서 잰 값 12.0초
 FAILED = "조회 실패"
 KST = timezone(timedelta(hours=9))
 

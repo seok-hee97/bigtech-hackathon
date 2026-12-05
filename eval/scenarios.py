@@ -1,0 +1,176 @@
+"""시나리오 파일 읽기와 확인 (기획서 부록 B.4, 구현 상세 명세 9.1).
+
+하나라도 틀리면 시험을 시작하지 않습니다.
+python -m eval.scenarios data/eval/scenarios.jsonl
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from agent import rules
+from agent.privacy import mask
+from agent.score import evidence_ok
+from agent.state import (
+    CELLS,
+    FACTORS,
+    TOOLS,
+    Inputs,
+    ScamType,
+    Situation,
+    SituationIn,
+    check_situations,
+    normalize_dot,
+)
+
+DEFAULT_PATH = Path(__file__).resolve().parents[1] / "data" / "eval" / "scenarios.jsonl"
+FROM = Literal["글", "답", "상황", "도구"]
+_Factor = Literal[tuple(FACTORS)]  # type: ignore[valid-type]
+_Type = Literal[tuple(t.value for t in ScamType)]  # type: ignore[valid-type]
+_Cell = Literal[CELLS]  # type: ignore[valid-type]
+_Tool = Literal[TOOLS]  # type: ignore[valid-type]
+
+
+class GoldFactor(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    name: _Factor
+    from_: list[FROM] = Field(alias="from", min_length=1)
+    evidence: str = ""
+
+
+class Gold(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scam: bool
+    type: _Type
+    factors: list[GoldFactor]
+    branches: list[_Cell] = Field(min_length=1)
+    must_steps: list[str] = Field(min_length=1)
+
+
+class Scenario(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    set: Literal["t1", "tune"]
+    text: str
+    inputs: Inputs = Field(default_factory=Inputs)
+    situations: list[SituationIn] = Field(min_length=1)
+    facts: list[str] = Field(default_factory=list)
+    gold: Gold
+    answers: dict[str, list[str]]
+    result_source: dict[_Tool, Literal["real", "written"]] = Field(default_factory=dict)
+    fixed_results: dict[_Tool, dict] = Field(default_factory=dict)
+    source: str
+    writer: str
+    checker: str
+
+    @field_validator("situations")
+    @classmethod
+    def _situations(cls, v):
+        check_situations(v)
+        return v
+
+    @model_validator(mode="after")
+    def _check(self):
+        questions = rules.questions()
+        if set(self.answers) != set(questions):
+            raise ValueError(f"answers에 질문 7개가 모두 있어야 함: {sorted(set(questions) ^ set(self.answers))}")
+        for qid, picked in self.answers.items():
+            buttons = {b["button"] for b in questions[qid]["buttons"]}
+            if not picked or not set(picked) <= buttons:
+                raise ValueError(f"{qid}의 답이 버튼에 없음: {picked}")
+        if set(self.result_source) != set(self.fixed_results):
+            raise ValueError("result_source의 키는 fixed_results의 키와 같아야 함")
+        url = self.fixed_results.get("check_url", {})
+        if self.result_source.get("check_url") == "written" and any(
+            isinstance(r, dict) and r.get("KISA") == "적중" for r in url.values()
+        ):
+            raise ValueError("KISA 적중은 지어 쓰지 않음 (written)")
+        if self.writer.strip() == self.checker.strip():
+            raise ValueError("writer와 checker가 같음")
+        masked = mask(self.text, self.inputs.model_dump())["masked_text"]
+        for f in self.gold.factors:
+            if "글" in f.from_ and f.name != "회사 정보 숨김" and not evidence_ok(f.evidence, masked):
+                raise ValueError(f"정답 근거가 가린 글에 없음: {f.name} / {f.evidence}")
+        return self
+
+    def case(self) -> dict:
+        """그래프와 C에 넣는 모양."""
+        return {
+            "id": self.id,
+            "text": self.text,
+            "inputs": self.inputs.model_dump(),
+            "situations": [s.model_dump(mode="json", exclude_defaults=True) for s in self.situations],
+            "answers": self.answers,
+            "fixed_results": self.fixed_results,
+        }
+
+
+def _normalize(value):
+    if isinstance(value, str):
+        return normalize_dot(value)
+    if isinstance(value, list):
+        return [_normalize(v) for v in value]
+    if isinstance(value, dict):
+        return {normalize_dot(k): _normalize(v) for k, v in value.items()}
+    return value
+
+
+def load(path: Path = DEFAULT_PATH, strict: bool = True) -> list[Scenario]:
+    """시나리오를 읽고 확인합니다. strict면 개수까지 확인 (명세 9.1)."""
+    out, errors = [], []
+    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            out.append(Scenario.model_validate(_normalize(json.loads(line))))
+        except ValueError as e:
+            errors.append(f"{i}번째 줄: {e}")
+    ids = Counter(s.id for s in out)
+    errors += [f"id가 겹침: {k}" for k, n in ids.items() if n > 1]
+    if strict and not errors:
+        errors += count_errors(out)
+    if errors:
+        raise ValueError("시나리오 파일 확인 실패\n" + "\n".join(errors))
+    return out
+
+
+def count_errors(scenarios: list[Scenario]) -> list[str]:
+    errors = []
+    t1 = [s for s in scenarios if s.set == "t1"]
+    tune = [s for s in scenarios if s.set == "tune"]
+
+    def expect(name, got, want):
+        if got != want:
+            errors.append(f"{name}: {got}건 (필요 {want}건)")
+
+    scam = [s for s in t1 if s.gold.scam]
+    expect("t1", len(t1), 60)
+    expect("t1 사기", len(scam), 36)
+    expect("t1 정상", len(t1) - len(scam), 24)
+    by_type = Counter(s.gold.type for s in scam)
+    for t in ScamType:
+        if t != ScamType.UNKNOWN:
+            expect(f"t1 사기 {t}", by_type.get(t.value, 0), 6)
+    contact = [s for s in t1 if [x.name for x in s.situations] == [Situation.CONTACT_ONLY]]
+    expect("t1 연락만 받음", len(contact), 40)
+    expect("t1 연락만 받음 사기", sum(s.gold.scam for s in contact), 20)
+    damage = [s for s in t1 if s not in contact]
+    expect("t1 피해 상황", len(damage), 20)
+    expect("t1 피해 상황 사기", sum(s.gold.scam for s in damage), 16)
+    expect("tune", len(tune), 20)
+    expect("tune 사기", sum(s.gold.scam for s in tune), 12)
+    return errors
+
+
+if __name__ == "__main__":
+    scenarios = load(Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PATH)
+    print(f"확인 통과: {len(scenarios)}건")

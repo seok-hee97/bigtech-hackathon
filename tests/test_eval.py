@@ -1,0 +1,260 @@
+"""10단계: 시나리오 확인, 돌리는 순서, 지표 (구현 상세 명세 9장).
+
+예시 1·2(기획서 4.1, B.4의 형식 예시)와 정상 1건으로 만든 3건짜리 시험용 파일만 씁니다.
+T1·조정용 시나리오는 팀이 실제 출처로 씁니다 (8단계).
+"""
+
+import json
+
+import pytest
+
+from agent.models import EXAMPLES, FakeClaude, Reply
+from eval import metrics as M
+from eval.run import record, run_all, run_case
+from eval.scenarios import load
+
+EX1, EX2 = EXAMPLES["tune_example_1"], EXAMPLES["tune_example_2"]
+ALL_UNKNOWN = {q: ["모르겠음"] for q in ("q_side", "q_fee", "q_fake", "q_account", "q_courier", "q_abroad", "q_unknown")}
+
+S1 = {
+    "id": "tune_example_1", "set": "tune", "text": EX1["text"], "inputs": EX1["inputs"],
+    "situations": EX1["situations"], "facts": ["전달할 서류는 처음 보는 사람에게서 받는 현금 봉투"],
+    "gold": {"scam": True, "type": "현금 수거·전달",
+             "factors": [{"name": "너무 높은 보수", "from": ["글"], "evidence": "하루 3시간 일당 15만 원 당일 지급"},
+                         {"name": "메신저로만 연락", "from": ["글"], "evidence": "카톡 [메신저1]로 연락 주세요"},
+                         {"name": "현금 수거·전달", "from": ["답"]},
+                         {"name": "회사 실체 확인 안 됨", "from": ["도구"]}],
+             "branches": ["거래 중단 및 검증: 공통", "거래 중단 및 검증: 현금 수거·전달"],
+             "must_steps": ["일을 시작하지 않기", "112 신고"]},
+    "answers": EX1["answers"], "result_source": {"check_company": "written", "search_web": "written"},
+    "fixed_results": EX1["fixed_results"], "source": "https://www.imaeil.com/page/view/2026092216041437148",
+    "writer": "팀원1", "checker": "팀원2",
+}
+S2 = {
+    **S1, "id": "tune_example_2", "text": EX2["text"], "inputs": EX2["inputs"], "situations": EX2["situations"],
+    "facts": ["지원한 적 없음", "링크에서 면접 앱 설치를 요구받음"],
+    "gold": {"scam": True, "type": "채용 사칭·정보 탈취",
+             "factors": [{"name": "공식과 다른 주소", "from": ["도구"]}, {"name": "새로 만든 도메인", "from": ["도구"]},
+                         {"name": "인증번호·앱 설치 요구", "from": ["답"]}, {"name": "지원하지 않은 회사의 연락", "from": ["답"]}],
+             "branches": ["거래 중단 및 검증: 공통", "거래 중단 및 검증: 채용 사칭·정보 탈취"],
+             "must_steps": ["앱을 설치하지 않기", "회사 대표번호로 확인"]},
+    "answers": EX2["answers"],
+    "result_source": {"check_url": "written", "search_web": "written", "check_company": "written"},
+    "fixed_results": EX2["fixed_results"], "source": "https://www.fss.or.kr/fss/bbs/B0000188/view.do?nttId=189001",
+}
+S3 = {
+    **S1, "id": "tune_normal_1", "text": "○○카페 주말 아르바이트 모집합니다. 시급 10,320원, 문의는 매장으로 와 주세요.",
+    "inputs": {"links": [], "company": "○○카페", "biz_no": "", "country": ""}, "facts": [],
+    "gold": {"scam": False, "type": "모름", "factors": [], "branches": ["추가 확인 사항"],
+             "must_steps": ["회사 대표번호로 확인"]},
+    "answers": ALL_UNKNOWN, "result_source": {"check_company": "written", "search_web": "written"},
+    "fixed_results": {"check_company": {"국세청": "사업자번호 없음", "국민연금": "없음"},
+                      "search_web": {"회사찾음": "있음", "공식도메인": [], "공식공고": "모름", "사기보도": [], "출처": []}},
+}
+
+
+def write(tmp_path, *rows):
+    path = tmp_path / "scenarios.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    return path
+
+
+# ── 시나리오 확인 (명세 9.1) ─────────────────────────────
+
+
+def test_three_cases_load(tmp_path):
+    scenarios = load(write(tmp_path, S1, S2, S3), strict=False)
+    assert [s.id for s in scenarios] == ["tune_example_1", "tune_example_2", "tune_normal_1"]
+    case = scenarios[0].case()
+    assert case["situations"] == [{"name": "연락만 받음"}] and case["fixed_results"] == EX1["fixed_results"]
+
+
+def test_strict_counts(tmp_path):
+    with pytest.raises(ValueError, match="t1: 0건"):
+        load(write(tmp_path, S1, S2, S3), strict=True)
+
+
+def test_middle_dot_normalized(tmp_path):
+    row = {**S1, "gold": {**S1["gold"], "type": "현금 수거ㆍ전달"}}
+    assert load(write(tmp_path, row), strict=False)[0].gold.type == "현금 수거·전달"
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"answers": {k: v for k, v in EX1["answers"].items() if k != "q_fee"}}, "질문 7개"),
+    ({"answers": {**EX1["answers"], "q_side": ["아마도"]}}, "버튼에 없음"),
+    ({"checker": "팀원1"}, "writer와 checker"),
+    ({"gold": {**S1["gold"], "factors": [{"name": "메신저로만 연락", "from": ["글"], "evidence": "텔레그램으로 연락"}]}},
+     "가린 글에 없음"),
+    ({"gold": {**S1["gold"], "branches": ["거래 중단: 공통"]}}, "branches"),
+    ({"result_source": {"check_company": "written"}}, "result_source"),
+    ({"situations": [{"name": "연락만 받음"}, {"name": "해외에 있음"}]}, "함께 고를 수 없습니다"),
+])
+def test_invalid_rows(tmp_path, change, message):
+    with pytest.raises(ValueError, match=message):
+        load(write(tmp_path, {**S1, **change}), strict=False)
+
+
+def test_written_kisa_hit_rejected(tmp_path):
+    url = {"[링크1]": {**EX2["fixed_results"]["check_url"]["[링크1]"], "KISA": "적중"}}
+    row = {**S2, "fixed_results": {**EX2["fixed_results"], "check_url": url}}
+    with pytest.raises(ValueError, match="KISA"):
+        load(write(tmp_path, row), strict=False)
+
+
+def test_duplicate_id(tmp_path):
+    with pytest.raises(ValueError, match="겹침"):
+        load(write(tmp_path, S1, S1), strict=False)
+
+
+# ── 돌리는 순서 (명세 9.2) ───────────────────────────────
+
+
+class FinishFirst(FakeClaude):
+    def choose(self, summary, choices, timeout=8):
+        if "finish" in choices:
+            self._start("choose")
+            return Reply({"행동": "finish", "이유": "가짜"})
+        return super().choose(summary, choices, timeout)
+
+
+def cases(tmp_path):
+    return {s.id: s.case() for s in load(write(tmp_path, S1, S2, S3), strict=False)}
+
+
+def test_run_case_four_records(tmp_path):
+    rows = run_case(cases(tmp_path)["tune_example_2"], 1, FakeClaude(), prob=0.2, threshold=0.5)
+    assert [r["system"] for r in rows] == ["B", "B-fixed", "A", "C"]
+    b, bf, a, c = rows
+    assert b["level"] == "높음" and [x["action"] for x in b["actions"]] == ["search_web", "check_url", "ask_user"]
+    assert bf["level"] == "높음" and [x["action"] for x in bf["actions"]] == ["ask_user"]
+    assert a["same_as_b"] and a["level"] == b["level"]  # 확률이 기준값보다 낮음
+    assert c["parse_ok"] and c["level"] in ("높음", "주의", "낮음")
+    assert {f["name"]: f["tools"] for f in b["factors"]}["새로 만든 도메인"] == ["check_url"]
+
+
+def test_run_case_a_forks_when_b_finishes(tmp_path):
+    rows = run_case(cases(tmp_path)["tune_example_1"], 1, FinishFirst(), prob=0.9, threshold=0.5)
+    b, bf, a, _ = rows
+    assert b["level"] == "낮음" and b["actions"][-1]["action"] == "finish"
+    assert not a["same_as_b"] and a["level"] == "높음"
+    assert "finish" not in [x["action"] for x in a["actions"]]
+    assert bf["level"] == "높음"  # 정해진 순서: 질문 먼저
+
+
+def test_run_all_resumes(tmp_path):
+    from agent.models import FakeKcElectra
+
+    out = tmp_path / "out"
+    cs = list(cases(tmp_path).values())
+    run_all(cs[:1], 1, out, FakeClaude(), FakeKcElectra())
+    run_all(cs, 1, out, FakeClaude(), FakeKcElectra())  # 이미 적은 사례는 건너뜀
+    lines = (out / "records.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3 * 4
+    assert json.loads((out / "prob.json").read_text(encoding="utf-8"))["tune_example_1"] == 0.9
+
+
+# ── 지표 (명세 9.4~9.6) ──────────────────────────────────
+
+
+GOLD = {"s1": {"scam": True, "type": "선입금", "factors": []}, "s2": {"scam": True, "type": "선입금", "factors": []},
+        "n1": {"scam": False, "type": "모름", "factors": []}, "n2": {"scam": False, "type": "모름", "factors": []}}
+
+
+def rec(system, case, level, run=1, **kw):
+    return {"run": run, "system": system, "case": case, "level": level, "type": "선입금", "factors": [],
+            "raw_factors": [], "actions": [], "counts": {}, "results": {}, "notes": [], **kw}
+
+
+def test_random_block():
+    lb = {"s1": "낮음", "s2": "낮음", "n1": "낮음", "n2": "낮음"}
+    lbf = {"s1": "주의", "s2": "높음", "n1": "주의", "n2": "낮음"}
+    rb = M.random_block(lb, lbf, GOLD, prob={"s1": 0.9, "s2": 0.1, "n1": 0.1, "n2": 0.1}, threshold=0.5)
+    assert rb["p"] == 0.25 and rb["gain_scam"] == 2 and rb["gain_fp"] == 1
+    assert rb["E_TP"] == 0.5 and rb["E_FP"] == 0.25
+
+
+def test_decision_rule():
+    records = []
+    for run in (1, 2, 3):
+        records += [rec("B", c, "낮음", run) for c in GOLD]
+        records += [rec("B-fixed", c, "낮음", run) for c in GOLD]
+        a_s1 = "주의" if run != 3 else "낮음"
+        records += [rec("A", "s1", a_s1, run), rec("A", "s2", "낮음", run),
+                    rec("A", "n1", "낮음", run), rec("A", "n2", "낮음", run)]
+    out = M.decision(M.by_run(records), GOLD, {c: 0.9 for c in GOLD}, 0.5)
+    assert [out["runs"][r]["extra_scam"] for r in (1, 2, 3)] == [1, 1, 0]
+    assert out["passed"] == 2 and out["choice"] == "A"
+
+
+def test_without_written():
+    factors = [
+        {"name": "새로 만든 도메인", "grade": "보통", "sources": ["도구"], "tools": ["check_url"], "evidence": []},
+        {"name": "공식과 다른 주소", "grade": "보통", "sources": ["도구"], "tools": ["search_web"], "evidence": []},
+        {"name": "인증번호·앱 설치 요구", "grade": "강", "sources": ["답", "도구"], "tools": ["check_url"], "evidence": []},
+    ]
+    r = rec("B", "s1", "높음", factors=factors)
+    again = M.without_written(r, {"check_url"})
+    names = {f["name"]: f["sources"] for f in again["factors"]}
+    assert "새로 만든 도메인" not in names and names["인증번호·앱 설치 요구"] == ["답"]
+    assert again["level"] == "높음"
+    assert M.without_written(rec("B", "s1", "주의", factors=factors[:2]), {"check_url"})["level"] == "낮음"
+
+
+def test_factor_f1_and_c_hidden_rule():
+    gold = {"c1": {"scam": True, "type": "선입금", "factors": [
+        {"name": "메신저로만 연락", "from": ["글"]}, {"name": "회사 정보 숨김", "from": ["글"]},
+        {"name": "현금 수거·전달", "from": ["답"]}]}}
+    b = rec("B", "c1", "주의", factors=[
+        {"name": "메신저로만 연락", "grade": "약함", "sources": ["글"], "tools": [], "evidence": []},
+        {"name": "현금 수거·전달", "grade": "강", "sources": ["답"], "tools": [], "evidence": []}])
+    c = rec("C", "c1", "주의", raw_factors=[{"name": "메신저로만 연락", "evidence": "x", "passed": False},
+                                          {"name": "회사 정보 숨김", "evidence": "", "passed": True}])
+    assert M.factor_f1({"c1": b}, gold) == {"TP": 1, "FP": 0, "FN": 1, "precision": 1.0, "recall": 0.5,
+                                            "f1": pytest.approx(2 / 3)}
+    assert M.factor_f1({"c1": c}, gold)["TP"] == 1  # '회사 정보 숨김'은 확인 없이 셈
+
+
+def test_report_on_run_records(tmp_path):
+    cs = cases(tmp_path)
+    records = []
+    for run in (1, 2):
+        for case in cs.values():
+            records += run_case(case, run, FakeClaude(), prob=0.9 if case["id"] == "tune_example_1" else 0.2,
+                                threshold=0.5)
+    scenarios = {s.id: s for s in load(write(tmp_path, S1, S2, S3), strict=False)}
+    gold = {k: s.gold.model_dump(by_alias=True) for k, s in scenarios.items()}
+    sources = {k: dict(s.result_source) for k, s in scenarios.items()}
+    out = M.report(records, gold, {"tune_example_1": 0.9}, 0.5, sources, set(gold))
+    assert out["detection"]["B"]["mean_f1"] == 1.0
+    assert out["stability"]["B"] == 1.0
+    assert out["decision"]["choice"] in ("A", "B")
+    assert "B" in out["without_written"] and out["contacts_to_check"] == []
+
+
+def test_record_shape():
+    values = {"level": "주의", "score": 2.0, "level_reason": ["a"], "analysis": {"유형": "모름", "위험요소": []},
+              "factors": {}, "done": [{"action": "analyze"}, {"action": "check_url", "reason": "r",
+                                                               "level_before": "낮음", "level_after": "주의"}],
+              "answers": {}, "results": {"check_url": {"result": {"x": 1}}}, "counts": {"lookups": 1},
+              "guidance": [], "notes": [], "masked_text": ""}
+    r = record(values, "B", "c", 1, 0.3, 0.5, 1.234)
+    assert r["actions"] == [values["done"][1]] and r["results"] == {"check_url": {"x": 1}}
+    assert r["elapsed_s"] == 1.23 and r["type"] == "모름"
+
+
+def test_grading_files(tmp_path):
+    import csv
+
+    from agent.models import FakeKcElectra
+    from eval.grading import make
+
+    scenarios = {s.id: s for s in load(write(tmp_path, S1, S2, S3), strict=False)}
+    out = tmp_path / "out"
+    run_all([s.case() for s in scenarios.values()], 1, out, FakeClaude(), FakeKcElectra())
+    grading, key = make(out, scenarios)
+    rows = list(csv.DictReader(open(grading, encoding="utf-8-sig")))
+    keys = list(csv.DictReader(open(key, encoding="utf-8-sig")))
+    assert len(rows) == len(keys) == 9  # 3건 × A·B·C
+    assert "system" not in rows[0] and "B" not in {r["id"] for r in rows}
+    assert {k["system"] for k in keys} == {"A", "B", "C"}
+    assert all("[메신저1]" in r["가린 글"] for r, k in zip(rows, keys) if k["case"] == "tune_example_1")

@@ -29,7 +29,7 @@ WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_use
 CALLS = {
     "analyze": ("medium", 4000),
     "choose": ("low", 1000),
-    "search": ("low", 2000),
+    "search": ("low", 4000),
     "summarize": ("low", 1000),
     "baseline": ("medium", 6000),
 }

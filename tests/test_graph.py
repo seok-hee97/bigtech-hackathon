@@ -179,7 +179,7 @@ def test_fork_b_fixed_from_first_choose():
     first, _ = choose_points(graph, cfg)
     n_calls = len(claude.calls)
     fork = graph.update_state(first.config, {"choose_mode": "fixed"}, as_node="score")
-    graph.invoke(None, fork)
+    graph.invoke(None, {"configurable": {**cfg["configurable"], **fork["configurable"]}})
     q = graph.get_state(cfg).interrupts[0].value["qid"]  # 갈라진 가지가 이 thread의 맨 끝
     bf = graph.invoke(Command(resume=EX2["answers"][q]), cfg)
     assert actions(bf) == ["analyze", "ask_user"] and bf["level"] == "높음"
@@ -194,7 +194,7 @@ def test_fork_a_from_last_choose():
     assert actions(b) == ["analyze", "finish"] and b["level"] == "낮음"
     _, last = choose_points(graph, cfg)
     fork = graph.update_state(last.config, {"mode": "A", "prob": 0.9}, as_node="score")
-    graph.invoke(None, fork)
+    graph.invoke(None, {"configurable": {**cfg["configurable"], **fork["configurable"]}})
     assert "finish" not in claude.choices[-1]
     snap = graph.get_state(cfg)
     a = graph.invoke(Command(resume=EX1["answers"][snap.interrupts[0].value["qid"]]), cfg)
