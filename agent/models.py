@@ -30,7 +30,7 @@ CALLS = {
     "analyze": ("medium", 4000),
     "choose": ("low", 1000),
     "search": ("low", 4000),
-    "summarize": ("low", 1000),
+    "summarize": ("low", 4000),  # 1,000은 생각만으로 다 써서 잘림 (2026-12-06, 검색 결과 18개)
     "baseline": ("medium", 6000),
     "transcribe": ("low", 4000),
 }

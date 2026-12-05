@@ -1,16 +1,16 @@
 id,name,phone,url,purpose,basis_url,checked_on
-police,경찰,112,,"긴급 신고, 지급정지·거래정지 연결, 의심 해외 취업 신고",https://www.counterscam112.go.kr/bbs010/board/boardList.do,
-counterscam,경찰청 전기통신금융사기 통합대응단 (피싱안심SOS),1394,https://www.counterscam112.go.kr,"24시간 신고·상담, 지급정지 지원",https://www.counterscam112.go.kr,
-ecrm,경찰청 사이버범죄 신고시스템 (ECRM),182,https://ecrm.police.go.kr/minwon/main,온라인 신고 (뒤에 경찰서 방문),https://ecrm.police.go.kr/minwon/main,
-fss,금융감독원,1332,,"지급정지 연결, 금융 상담",https://www.fss.or.kr/fss/main/contents.do?menuNo=200365,
-pd_fss,개인정보노출자 사고예방시스템,,https://pd.fss.or.kr,내 이름의 새 계좌·카드 막기,https://pd.fss.or.kr,
-msafer,엠세이퍼 (명의도용방지),,https://www.msafer.or.kr,"내 이름의 휴대폰 확인, 새 개통 막기",https://www.msafer.or.kr,
-payinfo,계좌정보통합관리,,https://www.payinfo.or.kr,"내 이름의 계좌·대출 확인, 계좌 정지",https://www.payinfo.or.kr,
-gov24,정부24,,https://www.gov.kr,"주민등록증 분실 신고, 재발급 신청",https://www.gov.kr,
-kisa_privacy,KISA 개인정보침해 신고센터,118,https://privacy.kisa.or.kr,개인정보 침해 신고,https://privacy.kisa.or.kr,
-moel,고용노동부 고객상담센터,1350,,"거짓 구인광고, 채용 상담",https://www.korea.kr/news/policyNewsView.do?newsId=148957053,
-work24,고용24,,https://www.work24.go.kr,거짓 구인광고 신고 (고객센터 → 거짓구인광고신고),https://www.korea.kr/news/policyNewsView.do?newsId=148957053,
-mofa_consular,외교부 영사콜센터,+82-2-3210-0404,https://www.0404.go.kr,해외 긴급 상황,https://www.0404.go.kr,
-kh_embassy,주캄보디아 대사관 (긴급),+855-92-555-235,https://overseas.mofa.go.kr/kh-ko/index.do,캄보디아 현지 긴급,https://overseas.mofa.go.kr/kh-ko/index.do,
-klac,대한법률구조공단,132,https://www.klac.or.kr,법률 상담,https://www.klac.or.kr,
-telecom,통신사 고객센터,114,,"회선 정지, 소액결제 차단",https://www.counterscam112.go.kr/bbs010/board/boardList.do,
+police,경찰,112,,"긴급 신고, 지급정지·거래정지 연결, 의심 해외 취업 신고",https://www.fss.or.kr/fss/main/contents.do?menuNo=200365,2026-12-06
+counterscam,경찰청 전기통신금융사기 통합대응단 (피싱안심SOS),1394,https://www.counterscam112.go.kr,24시간 피해 상담·제보,https://www.counterscam112.go.kr,2026-12-06
+ecrm,경찰청 사이버범죄 신고시스템 (ECRM),182,https://ecrm.police.go.kr/minwon/main,온라인 신고 (뒤에 경찰서 방문),https://ecrm.police.go.kr/minwon/main,2026-12-06
+fss,금융감독원,1332,,"지급정지 연결, 금융 상담",https://www.fss.or.kr/fss/main/contents.do?menuNo=200365,2026-12-06
+pd_fss,개인정보노출자 사고예방시스템,,https://pd.fss.or.kr,내 이름의 새 계좌·카드 막기,https://pd.fss.or.kr,2026-12-06
+msafer,엠세이퍼 (명의도용방지),,https://www.msafer.or.kr,"내 이름의 휴대폰 확인, 새 개통 막기",https://www.msafer.or.kr,2026-12-06
+payinfo,계좌정보통합관리,,https://www.payinfo.or.kr,"내 이름의 계좌·대출 확인, 계좌 정지",https://www.payinfo.or.kr,2026-12-06
+gov24,정부24,,https://www.gov.kr,"주민등록증 분실 신고, 재발급 신청",https://www.gov.kr,2026-12-06
+kisa_privacy,KISA 개인정보침해 신고센터,118,https://privacy.kisa.or.kr,개인정보 침해 신고,https://privacy.kisa.or.kr,2026-12-06
+moel,고용노동부 고객상담센터,1350,,"거짓 구인광고, 채용 상담",https://www.korea.kr/news/policyNewsView.do?newsId=148957053,2026-12-06
+work24,고용24,,https://www.work24.go.kr,거짓 구인광고 신고,https://www.work24.go.kr/wk/f/e/1100/lieJobadRptIndivInfoAgree.do,2026-12-06
+mofa_consular,외교부 영사콜센터,+82-2-3210-0404,https://www.0404.go.kr,해외 긴급 상황,https://www.0404.go.kr,2026-12-06
+kh_embassy,주캄보디아 대사관 (긴급),+855-92-555-235,https://overseas.mofa.go.kr/kh-ko/index.do,캄보디아 현지 긴급,https://overseas.mofa.go.kr/kh-ko/index.do,2026-12-06
+klac,대한법률구조공단,132,https://www.klac.or.kr,법률 상담,https://www.klac.or.kr,2026-12-06
+telecom,통신사 고객센터,114,,"회선 정지·해지, 명의도용 차단 (알뜰폰은 각 고객센터)",https://www.fss.or.kr/fss/main/contents.do?menuNo=200365,2026-12-06

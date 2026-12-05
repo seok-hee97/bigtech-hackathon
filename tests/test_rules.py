@@ -160,7 +160,7 @@ def test_checked_on_format():
             date.fromisoformat(row["checked_on"])
 
 
-@pytest.mark.skip(reason="8단계: 출처를 다시 열고 checked_on을 채운 뒤 켭니다")
+@pytest.mark.skip(reason="8단계 남은 것: factors.csv '지원하지 않은 회사의 연락'의 출처가 요소를 뒷받침하지 않음 (팀이 정한 뒤 켬)")
 def test_checked_on_filled():
     for row in _all_rows():
         assert row["checked_on"]
