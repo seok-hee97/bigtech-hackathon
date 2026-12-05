@@ -1,0 +1,299 @@
+"""가리기(mask)와 Claude에 보낼 입력 (구현 상세 명세 4장, 7장).
+
+학습 데이터와 서비스가 이 파일의 mask 하나를 씁니다.
+Claude에 보내는 입력은 모두 여기서 만듭니다 (원래 값, 번호표, 확률은 넣지 않음).
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from functools import cache
+from urllib.parse import urlsplit
+
+import tldextract
+
+from agent import rules
+
+# ── 도메인 ───────────────────────────────────────────────
+
+_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)  # 내장 목록만 씀 (네트워크 없음)
+
+
+@cache
+def registered_domain(host: str) -> str:
+    """등록 도메인 (예: sub.oo.co.kr → oo.co.kr). 접미사가 없으면 빈 문자열."""
+    return _EXTRACT(host.lower()).top_domain_under_public_suffix or ""
+
+
+def link_kind(host: str) -> str:
+    """보통 / 짧은 주소 / 채용 도구 (rules/shorteners.txt, rules/platforms.txt)."""
+    domain = registered_domain(host)
+    if domain in rules.domains("shorteners"):
+        return "짧은 주소"
+    if domain in rules.domains("platforms"):
+        return "채용 도구"
+    return "보통"
+
+
+def url_host(url: str) -> str:
+    """주소의 호스트 (소문자, 앞의 www.만 뺌)."""
+    value = url.strip()
+    if not re.match(r"(?i)^[a-z][a-z0-9+.-]*://", value):
+        value = "http://" + value
+    host = (urlsplit(value).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+# ── 가리기 규칙 (명세 4.2) ───────────────────────────────
+
+SENDER_TAGS = re.compile(r"\[(?:Web발신|웹발신|국외발신|국제발신|해외발신)\]\s*", re.I)
+
+EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])")
+
+_URL_CHARS = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]"
+URL = re.compile(rf"(?i)\bhttps?://{_URL_CHARS}+")
+BARE_URL = re.compile(
+    rf"(?i)(?<![A-Za-z0-9@._\-/])(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
+    rf"(?::\d{{2,5}})?(?:/{_URL_CHARS}*)?"
+)
+_URL_TAIL = ".,;:!?)]}'\""
+
+RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")
+CARD = re.compile(r"(?<!\d)\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}(?!\d)")
+BIZ = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)")
+TEN_DIGITS = re.compile(r"(?<![\d-])\d{10}(?![\d-])")
+ACCOUNT = re.compile(r"(?<![\d-])\d(?:[\d-]{8,18})\d(?![\d-])")
+PHONE = re.compile(
+    r"(?<![\d+])(?:"
+    r"\+82[-. ]?\(?0?\)?\d{1,2}[-. )]?\d{3,4}[-. ]?\d{4}"
+    r"|01[016789][-. ]?\d{3,4}[-. ]?\d{4}"
+    r"|0(?:2|[3-6][1-5])[-. )]?\d{3,4}[-. ]?\d{4}"
+    r"|0[5-8]0[-. ]?\d{3,4}[-. ]?\d{4}"
+    r"|1[5-8]\d{2}[-. ]?\d{4}"
+    r")(?!\d)"
+)
+PASSPORT = re.compile(r"(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])")
+DATE = re.compile(
+    r"(?<!\d)(?:(?:\d{4}|\d{2})\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}(?:\s*일)?|\d{8}|\d{6})(?!\d)"
+)
+
+_METRO = "서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주"
+_ADMIN = (
+    rf"(?:(?:{_METRO})(?:특별시|광역시|특별자치시|특별자치도|도|시)?|[가-힣]{{1,8}}(?:시|군|구|읍|면))\s*"
+)
+_NUM = r"\d{1,5}(?:-\d{1,5})?"
+_UNIT_AFTER = r"(?!\s*(?:시간|원|만|천|일|명|개|분|%|살|세|년|월|시|회|번(?!길)|건|주|배|등|위|차|kg|km|m\b))"
+_BUILDING = r"(?:\s*,?\s*\d{1,4}\s*(?:층|호))*"
+ADDRESS = re.compile(
+    "|".join(
+        [
+            # 도로명: (시·구 …) + …로/길 + 번호
+            rf"(?:{_ADMIN}){{1,4}}[가-힣0-9·]{{1,15}}(?:대로|로|길)\s*{_NUM}(?:\s*번길\s*{_NUM})?{_UNIT_AFTER}{_BUILDING}",
+            # 도로명만: 테헤란로 123 (조사 '으로'는 뺌)
+            rf"(?<![가-힣])[가-힣0-9]{{1,12}}(?<!으)(?:대로|로|길)\s+{_NUM}(?:\s*번길\s*{_NUM})?{_UNIT_AFTER}{_BUILDING}",
+            # 지번: (시·구 …) + …동/리/가 + 번지
+            rf"(?:{_ADMIN}){{1,4}}[가-힣0-9]{{1,10}}(?:동|리|가)\s*{_NUM}\s*(?:번지)?{_UNIT_AFTER}",
+            rf"(?<![가-힣])[가-힣]{{1,10}}(?:동|리)\s*{_NUM}\s*번지",
+        ]
+    )
+)
+
+_MESSENGER_KW = r"(?:카카오톡|카톡|텔레그램|텔레|라인|오픈채팅|위챗|ID|id|Id|아이디)"
+MESSENGER = re.compile(
+    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:추가|검색))?\s*[:：]?\s*)"
+    rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
+)
+AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
+
+TITLES = ("과장", "대리", "팀장", "실장", "부장", "차장", "이사", "대표", "매니저", "주임", "사원", "담당자", "님", "씨")
+NAME = re.compile(rf"(?<![가-힣])(?P<name>[가-힣]{{2,4}})(?P<sp>\s?)(?P<title>{'|'.join(TITLES)})")
+NOT_NAMES = {
+    "고객", "회원", "지원자", "구직자", "담당자", "담당", "여러분", "사장", "선생", "학생", "기사", "본인",
+    "상담", "관리자", "직원", "알바", "근무자", "신청자", "합격자", "면접자", "부모", "친구", "손님", "사모",
+    "강사", "교수", "의사", "원장", "소장", "점장", "센터장", "인사", "채용", "모집", "포장", "아가", "작가",
+    "대표", "고객센터", "어르신", "환자", "보호자", "기업", "업체", "협력", "파트너", "신입", "정규직", "계약직",
+    "경력", "일반", "현장", "사무", "영업", "생산", "물류", "배송", "판매", "정식", "공동", "우수", "모든", "업무",
+    "상담원", "온라인", *TITLES,
+}
+NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국")
+NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
+
+KW_BIZ = ("사업자",)
+KW_ACCOUNT = ("계좌", "통장", "입금", "은행", "뱅크", "국민", "신한", "우리", "하나", "농협", "기업", "새마을", "우체국",
+              "수협", "신협", "산업", "씨티", "SC제일", "케이뱅크", "토스")
+KW_ACCOUNT_STRONG = ("계좌", "통장", "은행", "뱅크")  # 전화번호 모양이어도 계좌로 보는 말
+KW_BIRTH = ("생년월일", "생일", "출생")
+
+_BASE = 0xE000  # 바꾼 자리는 사용 영역 문자 하나로 두었다가 끝에 표시로 바꿈 (다음 규칙이 건드리지 않게)
+
+
+def _near(text: str, start: int, words, window: int = 15) -> bool:
+    before = text[max(0, start - window):start]
+    return any(w in before for w in words)
+
+
+def _digits(value: str) -> str:
+    return re.sub(r"\D", "", value)
+
+
+def _phone_key(value: str) -> str:
+    digits = _digits(value)
+    if value.strip().startswith("+82"):
+        digits = "0" + digits[2:].lstrip("0")
+    return digits
+
+
+class _Masker:
+    def __init__(self):
+        self.shown: list[str] = []  # 자리 문자 → 화면에 보일 표시
+        self.redaction_map: dict[str, str] = {}
+        self._seen: dict[tuple[str, str], str] = {}
+        self._count: Counter = Counter()
+
+    def label(self, kind: str, key: str, original: str) -> str:
+        """같은 값은 같은 표시. 표시 이름 (예: [전화1])을 돌려줌."""
+        name = self._seen.get((kind, key))
+        if name is None:
+            self._count[kind] += 1
+            name = f"[{kind}{self._count[kind]}]"
+            self._seen[(kind, key)] = name
+            self.redaction_map[name] = original
+        return name
+
+    def slot(self, shown: str) -> str:
+        self.shown.append(shown)
+        return chr(_BASE + len(self.shown) - 1)
+
+    def put(self, kind: str, key: str, original: str) -> str:
+        return self.slot(self.label(kind, key, original))
+
+    def put_link(self, url: str) -> str:
+        host = url_host(url)
+        rest = re.sub(r"(?i)^[a-z][a-z0-9+.-]*://", "", url.strip())
+        rest = rest[len(rest.split("/", 1)[0]):].rstrip("/")  # 경로는 대소문자를 그대로 (짧은 주소)
+        name = self.label("링크", host + rest, url)
+        return self.slot(f"{name[:-1]}: {host}]")
+
+    def render(self, text: str) -> str:
+        return re.sub(r"[-]", lambda m: self.shown[ord(m.group()) - _BASE], text)
+
+    # ── 규칙 ──
+
+    def links(self, text: str) -> str:
+        def scheme(m):
+            url = m.group().rstrip(_URL_TAIL)
+            return self.put_link(url) + m.group()[len(url):]
+
+        def bare(m):
+            url = m.group().rstrip(_URL_TAIL)
+            host = url_host(url)
+            if not registered_domain(host):
+                return m.group()
+            return self.put_link(url) + m.group()[len(url):]
+
+        return BARE_URL.sub(bare, URL.sub(scheme, text))
+
+    def numbers(self, text: str) -> str:
+        text = RRN.sub(lambda m: self.put("주민", _digits(m.group()), _digits(m.group())), text)
+        text = CARD.sub(lambda m: self.put("카드", _digits(m.group()), _digits(m.group())), text)
+        text = BIZ.sub(lambda m: self.put("사업자", _digits(m.group()), _digits(m.group())), text)
+        text = TEN_DIGITS.sub(
+            lambda m: self.put("사업자", m.group(), m.group()) if _near(text, m.start(), KW_BIZ) else m.group(),
+            text,
+        )
+
+        def account(m):
+            digits = _digits(m.group())
+            if not 10 <= len(digits) <= 14 or not _near(text, m.start(), KW_ACCOUNT):
+                return m.group()
+            if PHONE.fullmatch(m.group()) and not _near(text, m.start(), KW_ACCOUNT_STRONG):
+                return m.group()
+            return self.put("계좌", digits, digits)
+
+        text = ACCOUNT.sub(account, text)
+        text = PHONE.sub(lambda m: self.put("전화", _phone_key(m.group()), _phone_key(m.group())), text)
+        text = PASSPORT.sub(lambda m: self.put("여권", m.group(), m.group()), text)
+        text = DATE.sub(
+            lambda m: self.put("생일", _digits(m.group()), m.group().strip())
+            if _near(text, m.start(), KW_BIRTH)
+            else m.group(),
+            text,
+        )
+        return text
+
+    def words(self, text: str) -> str:
+        text = ADDRESS.sub(lambda m: self.put("주소", " ".join(m.group().split()), m.group().strip()), text)
+
+        def messenger(m):
+            value = m.group("id").rstrip(".")
+            rest = m.group("id")[len(value):]
+            return m.group("kw") + self.put("메신저", value.lstrip("@").lower(), value) + rest
+
+        text = MESSENGER.sub(messenger, text)
+        text = AT_ID.sub(lambda m: self.put("메신저", m.group()[1:].lower(), m.group()), text)
+
+        def name(m):
+            value, title = m.group("name"), m.group("title")
+            if (
+                value in NOT_NAMES
+                or value.endswith(NOT_NAME_ENDINGS)
+                or (value[-1] + title) in NOT_NAME_WORDS
+                or (value[-2:] + title) in NOT_NAME_WORDS
+            ):
+                return m.group()
+            return self.put("이름", value, value) + m.group("sp") + title
+
+        return NAME.sub(name, text)
+
+
+def mask(raw_text: str, inputs: dict | None = None) -> dict:
+    """글과 따로 넣은 입력을 함께 가립니다 (명세 4.1).
+
+    돌려주는 것: masked_text, masked_inputs, redaction_map, targets
+    """
+    inputs = {"links": [], "company": "", "biz_no": "", "country": "", **(inputs or {})}
+    m = _Masker()
+
+    text = SENDER_TAGS.sub("", raw_text)
+    text = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), text)
+    text = m.links(text)
+    text = m.numbers(text)
+    text = m.words(text)
+    masked_text = m.render(text).strip()
+
+    link_slots = [m.put_link(link) for link in inputs["links"] if link.strip()]
+    biz = inputs["biz_no"].strip()
+    biz_slot = m.put("사업자", _digits(biz) or biz, _digits(biz) or biz) if biz else ""
+    masked_inputs = {
+        "links": [m.render(s) for s in link_slots],
+        "company": inputs["company"].strip(),
+        "biz_no": m.render(biz_slot),
+        "country": inputs["country"].strip(),
+    }
+
+    hosts = {}
+    for shown in re.findall(r"\[링크\d+: [^\]]+\]", masked_text) + masked_inputs["links"]:
+        name, host = shown[1:-1].split(": ", 1)
+        hosts.setdefault(f"[{name}]", host)
+    biz_nos = list(dict.fromkeys(k for k in m.redaction_map if k.startswith("[사업자")))
+    targets = {
+        "companies": [masked_inputs["company"]] if masked_inputs["company"] else [],
+        "links": list(hosts),
+        "hosts": hosts,
+        "biz_nos": biz_nos,
+        "country": masked_inputs["country"],
+    }
+    return {
+        "masked_text": masked_text,
+        "masked_inputs": masked_inputs,
+        "redaction_map": dict(m.redaction_map),
+        "targets": targets,
+    }
+
+
+def group_key(masked_text: str) -> str:
+    """데이터 나누기의 묶음 기준 (부록 B.2): 표시 번호, 숫자, 띄어쓰기를 지움."""
+    text = re.sub(r"\[링크\d+: [^\]]*\]", "[링크]", masked_text)
+    text = re.sub(r"\[([가-힣]+)\d+\]", r"[\1]", text)
+    return re.sub(r"[\d\s]", "", text)

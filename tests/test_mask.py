@@ -1,0 +1,125 @@
+"""3단계: 가리기 30문장 (기획서 D 3단계, 구현 상세 명세 4장)."""
+
+import pytest
+
+from agent.models import EXAMPLES
+from agent.privacy import group_key, link_kind, mask, registered_domain, url_host
+
+CASES = [
+    # 예시 1·2 (기획서 4.1)
+    (EXAMPLES["tune_example_1"]["text"], EXAMPLES["tune_example_1"]["masked"]),
+    (EXAMPLES["tune_example_2"]["text"], EXAMPLES["tune_example_2"]["masked"]),
+    # 전화
+    ("문의 010-1234-5678 또는 010 1234 5678", "문의 [전화1] 또는 [전화1]"),
+    ("+82 10-9876-5432로 연락", "[전화1]로 연락"),
+    ("대표번호 1588-1234, 사무실 02-123-4567, 인터넷전화 070-1234-5678",
+     "대표번호 [전화1], 사무실 [전화2], 인터넷전화 [전화3]"),
+    # 링크
+    ("지원은 http://bit.ly/3abcDE 에서", "지원은 [링크1: bit.ly] 에서"),
+    ("자세한 내용은 www.oo-job.kr/notice?id=3 참고", "자세한 내용은 [링크1: oo-job.kr] 참고"),
+    ("링크: HTTPS://WWW.Example.COM/Path.", "링크: [링크1: example.com]."),
+    ("naver.me/xYz12와 https://naver.me/xYz12/ 는 같고 naver.me/XYZ12는 다름",
+     "[링크1: naver.me]와 [링크1: naver.me] 는 같고 [링크2: naver.me]는 다름"),
+    ("이메일 hr.team@oo-corp.co.kr 로 이력서 제출", "이메일 [이메일1] 로 이력서 제출"),
+    # 주민·카드·사업자·계좌
+    ("주민번호 990101-1234567 보내주세요", "주민번호 [주민1] 보내주세요"),
+    ("카드번호 1234-5678-9012-3456", "카드번호 [카드1]"),
+    ("사업자등록번호 123-45-67890", "사업자등록번호 [사업자1]"),
+    ("사업자번호: 1234567890 확인 가능", "사업자번호: [사업자1] 확인 가능"),
+    ("국민은행 123456-01-234567 으로 교육비 입금", "국민은행 [계좌1] 으로 교육비 입금"),
+    ("입금 계좌 110-123-456789 (신한)", "입금 계좌 [계좌1] (신한)"),
+    ("입금 확인 후 010-2222-3333으로 문자", "입금 확인 후 [전화1]으로 문자"),
+    # 여권·생일
+    ("여권번호 M12345678 와 M123A4567", "여권번호 [여권1] 와 [여권2]"),
+    ("생년월일 1999.03.15 / 생일 990315", "생년월일 [생일1] / 생일 [생일2]"),
+    # 국내 주소 (가림)와 해외 지명 (남김)
+    ("근무지: 서울 강남구 테헤란로 123, 5층", "근무지: [주소1]"),
+    ("면접 장소는 부산광역시 해운대구 센텀중앙로 55 입니다", "면접 장소는 [주소1] 입니다"),
+    ("주소 서울 종로구 관철동 12-3번지로 오세요", "주소 [주소1]로 오세요"),
+    ("근무지 캄보디아 시하누크빌, 항공권 제공", "근무지 캄보디아 시하누크빌, 항공권 제공"),
+    ("태국 방콕 수쿰빗 소이 11 숙소 제공", "태국 방콕 수쿰빗 소이 11 숙소 제공"),
+    # 메신저
+    ("텔레그램 @scam_job 으로 연락", "텔레그램 [메신저1] 으로 연락"),
+    ("카카오톡 ID: Work2026 추가 후 오픈채팅 참여", "카카오톡 ID: [메신저1] 추가 후 오픈채팅 참여"),
+    # 호칭 앞 이름
+    ("담당 이영희 대리, 박지성님께 전달", "담당 [이름1] 대리, [이름2]님께 전달"),
+    ("인사팀 팀장님과 고객님께 안내, 신입 사원 모집", "인사팀 팀장님과 고객님께 안내, 신입 사원 모집"),
+    ("상담카톡안내 박현경담당자 카톡ID추가 : YY385, 채용담당자 문의", "상담카톡안내 [이름1]담당자 카톡ID추가 : [메신저1], 채용담당자 문의"),
+    # 발신 표시
+    ("[국제발신] [해외발신]고수익 알바", "고수익 알바"),
+    # 가리면 안 되는 숫자
+    ("카톡으로 3시간, 하루 15만원, 문자로 2건, 2026.12.05 시작", "카톡으로 3시간, 하루 15만원, 문자로 2건, 2026.12.05 시작"),
+]
+
+
+def test_thirty_sentences():
+    assert len(CASES) >= 30
+
+
+@pytest.mark.parametrize("raw, expected", CASES)
+def test_mask(raw, expected):
+    assert mask(raw)["masked_text"] == expected
+
+
+def test_redaction_map_keeps_originals():
+    out = mask("+82 10-9876-5432, https://oo-recruit-hr.com/apply?id=7, 사업자번호 123-45-67890, 김민수 과장")
+    assert out["redaction_map"] == {
+        "[링크1]": "https://oo-recruit-hr.com/apply?id=7",
+        "[사업자1]": "1234567890",
+        "[전화1]": "01098765432",
+        "[이름1]": "김민수",
+    }
+    for original in out["redaction_map"].values():
+        assert original not in out["masked_text"]
+
+
+def test_inputs_continue_numbers():
+    out = mask(
+        "아래 링크로 지원 https://oo-recruit-hr.com/apply",
+        {"links": ["oo-recruit-hr.com/apply/", "http://bit.ly/Ab1"], "company": "○○전자",
+         "biz_no": "123-45-67890", "country": "캄보디아"},
+    )
+    assert out["masked_text"] == "아래 링크로 지원 [링크1: oo-recruit-hr.com]"
+    assert out["masked_inputs"] == {
+        "links": ["[링크1: oo-recruit-hr.com]", "[링크2: bit.ly]"],
+        "company": "○○전자",
+        "biz_no": "[사업자1]",
+        "country": "캄보디아",
+    }
+    assert out["redaction_map"]["[링크2]"] == "http://bit.ly/Ab1"
+    assert out["redaction_map"]["[사업자1]"] == "1234567890"
+    assert out["targets"] == {
+        "companies": ["○○전자"],
+        "links": ["[링크1]", "[링크2]"],
+        "hosts": {"[링크1]": "oo-recruit-hr.com", "[링크2]": "bit.ly"},
+        "biz_nos": ["[사업자1]"],
+        "country": "캄보디아",
+    }
+
+
+def test_same_biz_no_in_text_and_input():
+    out = mask("사업자등록번호 123-45-67890", {"biz_no": "1234567890"})
+    assert out["masked_inputs"]["biz_no"] == "[사업자1]"
+    assert out["targets"]["biz_nos"] == ["[사업자1]"]
+
+
+def test_empty_inputs():
+    out = mask("편의점 주말 알바 구합니다")
+    assert out["masked_inputs"] == {"links": [], "company": "", "biz_no": "", "country": ""}
+    assert out["targets"] == {"companies": [], "links": [], "hosts": {}, "biz_nos": [], "country": ""}
+    assert out["redaction_map"] == {}
+
+
+def test_group_key():
+    a = mask("문의 010-1111-2222, 일당 15만 원 https://a.com/x")["masked_text"]
+    b = mask("문의 010-3333-4444,  일당 20만 원 https://b.kr")["masked_text"]
+    assert group_key(a) == group_key(b) == "문의[전화],일당만원[링크]"
+
+
+def test_domains():
+    assert url_host("HTTPS://WWW.Example.COM:8080/x") == "example.com"
+    assert registered_domain("recruit.oo.co.kr") == "oo.co.kr"
+    assert registered_domain("localhost") == ""
+    assert link_kind("bit.ly") == "짧은 주소"
+    assert link_kind("www.saramin.co.kr") == "채용 도구"
+    assert link_kind("oo-recruit-hr.com") == "보통"
