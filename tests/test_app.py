@@ -117,3 +117,14 @@ def test_no_guides_section_without_fetched_pages(app, monkeypatch, tmp_path):
     app.button(key="answer").click().run()
     assert app.session_state.phase == "done"
     assert "비슷한 공식 안내" not in " ".join(h.value for h in app.subheader)
+
+def test_long_source_list_is_cut_to_three(app, monkeypatch):
+    # 실제 웹 검색은 결과 URL을 15개까지 돌려줌: 조사 결과의 출처는 3개만 보이고 나머지는 건수로
+    from agent.models import EXAMPLES
+    urls = [f"https://news{i}.example.com/a" for i in range(5)]
+    monkeypatch.setitem(EXAMPLES["tune_example_2"]["fixed_results"]["search_web"], "출처", urls)
+    submit(app, "tune_example_2")
+    app.multiselect(key="answer_multi").select("해당 없음").run()
+    app.button(key="answer").click().run()
+    line = next(c.value for c in app.caption if "news0.example.com" in c.value)
+    assert "news2.example.com" in line and "news3.example.com" not in line and line.endswith("외 2건")

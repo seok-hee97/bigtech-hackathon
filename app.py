@@ -227,8 +227,13 @@ def highlighted(masked_text: str, factors: dict, redaction_map: dict) -> str:
     return "".join(out).replace("\n", "<br>")
 
 
-def source_links(sources: list[dict]) -> str:
-    return " · ".join(f"[{s['name']}]({s['url']})" if s["url"].startswith("http") else s["name"] for s in sources)
+SHOWN_SOURCES = 3  # 실제 웹 검색은 결과 URL을 15개까지 돌려줘 한 줄이 길어짐 (실제 Claude 시연, 2026-12-06)
+
+
+def source_links(sources: list[dict], limit: int | None = None) -> str:
+    shown = sources if limit is None else sources[:limit]
+    out = " · ".join(f"[{s['name']}]({s['url']})" if s["url"].startswith("http") else s["name"] for s in shown)
+    return out + (f" 외 {len(sources) - len(shown)}건" if len(sources) > len(shown) else "")
 
 
 def result_view(ss) -> None:
@@ -274,7 +279,7 @@ def result_view(ss) -> None:
             envelope = v.get("results", {}).get(d["action"])
             if envelope:
                 when = envelope["queried_at"] or "정해진 결과 (시연용)"
-                st.caption(f"조회 시각: {when} · 출처: {source_links(envelope['sources']) or '없음'}")
+                st.caption(f"조회 시각: {when} · 출처: {source_links(envelope['sources'], SHOWN_SOURCES) or '없음'}")
     company = (v.get("results", {}).get("check_company") or {}).get("result") or {}
     if found := confirmed_line(company):
         st.info(f"확인된 것: {found}. 회사는 있지만 연락한 사람이 그 회사 직원인지는 모릅니다. "
