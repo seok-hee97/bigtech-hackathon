@@ -22,6 +22,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # 2. 키: .env에 ANTHROPIC_API_KEY를 넣습니다
+#    아직 없는 모델은 FAKE_MODELS에 적어 가짜로 씁니다 (.env.example 참고)
 cp .env.example .env
 
 # 3. Ollama와 Gemma 4 E2B (학습 전 모델)
