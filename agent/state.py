@@ -1,336 +1,348 @@
-"""공통 약속: 이름표, 결과 형식 7개, State (기획서 부록 A.5).
+"""공통 약속: 이름표, State, 결과 형식.
 
-이름과 모양은 이 파일 한 곳에만 둡니다. 다른 파일은 여기서 가져다 씁니다.
-
-- 결과 형식: 부분끼리 주고받는 답의 모양 (pydantic). 모양이 틀리면 ValidationError가 납니다.
-  모델이 쓰는 답(Gemma, Claude)은 한글 키, 코드끼리 주고받는 값은 영어 키입니다.
-- State: LangGraph가 들고 다니는 값 (TypedDict). 노드는 바뀐 값만 돌려줍니다.
+기획서 부록 A.1(이름표), A.2(위험 요소), A.8(State와 결과 형식)과
+docs/implementation_spec.md 1장·3장을 따릅니다. 모든 곳이 이 파일의 이름만 씁니다.
 """
 
+from __future__ import annotations
+
 import operator
-import re
-from functools import lru_cache
-from typing import Annotated, Literal, NamedTuple, TypedDict
+from enum import StrEnum
+from typing import Annotated, Literal, Optional, TypedDict
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, RootModel, create_model, model_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
-# ── 이름표 ────────────────────────────────────────────────
+# ── 이름표 ───────────────────────────────────────────────
 
-TYPES = ("지인 사칭", "불법 대출", "해외 결제", "기관 사칭", "택배·배송")
-UNKNOWN_TYPE = "모름"  # 종류를 모를 때 (Gemma의 '해당 없음', 통화 상대 '모름')
-NOT_SCAM = "해당 없음"  # Gemma 질문 1의 보기에서만 씀
-TypeName = Literal[TYPES + (UNKNOWN_TYPE,)]
-GemmaTypeName = Literal[TYPES + (NOT_SCAM,)]
 
-SITUATIONS = ("받기만 함", "링크 누름", "앱 설치", "정보 입력", "돈 보냄")
-Situation = Literal[SITUATIONS]
+class ScamType(StrEnum):
+    SIDE = "부업·팀미션"
+    FEE = "선입금"
+    FAKE = "채용 사칭·정보 탈취"
+    ACCOUNT = "명의 대여"
+    COURIER = "현금 수거·전달"
+    ABROAD = "해외 고수익 취업"
+    UNKNOWN = "모름"
 
-# 통화: "상대가 누구라고 했나요?" → 종류 (기획서 4.2)
-CALL_WHO_TYPE = {
-    "검찰·경찰·금융감독원": "기관 사칭",
-    "은행·대출 회사": "불법 대출",
-    "가족·지인": "지인 사칭",
-    "모름": UNKNOWN_TYPE,
+
+class Situation(StrEnum):
+    CONTACT_ONLY = "연락만 받음"
+    SENT_INFO = "개인정보를 보냄"
+    SENT_MONEY = "돈을 보냄"
+    HANDED = "통장·카드·유심을 넘김"
+    COURIER = "수거·전달 일을 함"
+    ABROAD = "해외에 있음"
+
+
+class Sent(StrEnum):
+    ID = "신분증·주민번호"
+    ACCOUNT_NO = "계좌번호"
+    CODE_APP = "인증번호·앱 설치"
+
+
+class Reason(StrEnum):
+    WORK = "일·수익"
+    IMPERSONATION = "대출·수사기관·가족 사칭 등"
+    UNKNOWN = "모르겠음"
+
+
+class Handed(StrEnum):
+    BANK = "통장·카드"
+    SIM = "유심·휴대폰"
+
+
+class Level(StrEnum):
+    HIGH = "높음"
+    CAUTION = "주의"
+    LOW = "낮음"
+    UNSURE = "확인 부족"
+
+
+class Grade(StrEnum):
+    STRONG = "강"
+    MEDIUM = "보통"
+    WEAK = "약함"
+
+
+class Source(StrEnum):
+    TEXT = "글"
+    CODE = "코드"
+    ANSWER = "답"
+    SITUATION = "상황"
+    TOOL = "도구"
+
+
+ACTIONS = ("check_company", "check_url", "check_overseas", "search_web", "ask_user", "finish")
+TOOLS = ("check_company", "check_url", "check_overseas", "search_web")
+FIXED_ORDER = ("ask_user", "check_company", "search_web", "check_url", "check_overseas")
+DETECTED_LEVELS = (Level.CAUTION, Level.HIGH)  # 시험에서 '사기'로 세는 위험도
+
+QUESTION_ID = {
+    ScamType.SIDE: "q_side",
+    ScamType.FEE: "q_fee",
+    ScamType.FAKE: "q_fake",
+    ScamType.ACCOUNT: "q_account",
+    ScamType.COURIER: "q_courier",
+    ScamType.ABROAD: "q_abroad",
+    ScamType.UNKNOWN: "q_unknown",
 }
-CallWho = Literal[tuple(CALL_WHO_TYPE)]
 
-LEVELS = ("높음", "주의", "낮음", "확인 부족")
-Level = Literal[LEVELS]
+# ── 위험 요소 21개 (부록 A.2) ─────────────────────────────
+# 이름 → (기본 갈래, 찾는 곳). rules/factors.csv와 같아야 합니다 (tests/test_rules.py).
 
-ACTIONS = ("check_url", "check_phone", "ask_user", "search_official", "finish")
-TOOL_ACTIONS = ("check_url", "check_phone", "search_official")  # 합쳐 3번까지
-ActionName = Literal[ACTIONS]
+FACTORS: dict[str, tuple[Grade, str]] = {
+    # Claude가 근거 문장과 함께 찾는 12개
+    "돈 먼저 요구": (Grade.STRONG, "claude"),
+    "통장·카드 요구": (Grade.STRONG, "claude"),
+    "유심·휴대폰 요구": (Grade.STRONG, "claude"),
+    "현금 수거·전달": (Grade.STRONG, "claude"),
+    "받은 돈 이체·환전": (Grade.STRONG, "claude"),
+    "인증번호·앱 설치 요구": (Grade.STRONG, "claude"),
+    "면접·계약 없음": (Grade.MEDIUM, "claude"),
+    "채용 전 신분증·계좌번호 요구": (Grade.MEDIUM, "claude"),
+    "부업 알선·물품 구매": (Grade.MEDIUM, "claude"),
+    "해외 비용 지원": (Grade.MEDIUM, "claude"),
+    "지원하지 않은 회사의 연락": (Grade.MEDIUM, "claude"),
+    "메신저로만 연락": (Grade.WEAK, "claude"),
+    # 코드가 글에서 정하는 2개
+    "너무 높은 보수": (Grade.MEDIUM, "code"),
+    "회사 정보 숨김": (Grade.WEAK, "code"),
+    # 조사 도구가 찾는 7개
+    "여행경보 3단계 이상": (Grade.STRONG, "check_overseas"),
+    "피싱 주소": (Grade.STRONG, "check_url"),
+    "폐업·휴업 사업자": (Grade.STRONG, "check_company"),
+    "새로 만든 도메인": (Grade.MEDIUM, "check_url"),
+    "공식과 다른 주소": (Grade.MEDIUM, "search_web"),
+    "사기 보도": (Grade.MEDIUM, "search_web"),
+    "회사 실체 확인 안 됨": (Grade.WEAK, "check_company|search_web"),
+}
 
-# 가린 값의 표시: [전화1], [링크2] ... (기획서 4.2 ②)
-MASK_KINDS = ("전화", "계좌", "카드", "주민", "사업자", "링크", "이메일", "이름")
-MASK_TOKEN = re.compile(r"\[(" + "|".join(MASK_KINDS) + r")(\d+)\]")
+CLAUDE_FACTORS = tuple(n for n, (_, d) in FACTORS.items() if d == "claude")
+CODE_FACTORS = tuple(n for n, (_, d) in FACTORS.items() if d == "code")
+TEXT_FACTORS = CLAUDE_FACTORS + CODE_FACTORS  # 위험 요소 F1은 이 14개로 잼
+TOOL_FACTORS = tuple(n for n in FACTORS if n not in TEXT_FACTORS)
 
+# ── 대응 칸 14개 (명세 1.4) ──────────────────────────────
 
-class SignalInfo(NamedTuple):
-    name: str
-    group: str  # 속임 / 요구 / 보통 / 최소 70점 (부록 A.3)
-    source: str  # Gemma / 코드 / 사용자 답
-    found_by: str  # 찾는 노드
-
-
-# 신호 이름 14개 (부록 A.5의 신호 이름 표). Gemma 5개는 부록 C.1의 순서입니다.
-SIGNALS = (
-    SignalInfo("겁주기·비밀", "속임", "Gemma", "judge"),
-    SignalInfo("개인정보·인증번호", "요구", "Gemma", "judge"),
-    SignalInfo("돈 보내기", "요구", "Gemma", "judge"),
-    SignalInfo("앱 설치", "요구", "Gemma", "judge"),
-    SignalInfo("계좌·카드 넘김", "요구", "Gemma", "judge"),
-    SignalInfo("메신저로 옮기게 함", "보통", "코드", "verify"),
-    SignalInfo("짧은 주소", "보통", "코드", "verify"),
-    SignalInfo("공식 홈페이지와 다름", "보통", "코드", "check_url"),
-    SignalInfo("기관이라면서 공식 번호가 아님", "보통", "코드", "check_phone"),
-    SignalInfo("070·해외 번호", "보통", "코드", "check_phone"),
-    SignalInfo("답: 요구받음", "요구", "사용자 답", "ask_user"),
-    SignalInfo("답: 결제 안 함", "보통", "사용자 답", "ask_user"),
-    SignalInfo("답: 주문 없음", "보통", "사용자 답", "ask_user"),
-    SignalInfo("답: 본인 아님", "최소 70점", "사용자 답", "ask_user"),
+CELL_EXTRA = "추가 확인 사항"
+CELL_STOP_COMMON = "거래 중단 및 검증: 공통"
+CELL_STOP_TYPE = {t: f"거래 중단 및 검증: {t}" for t in ScamType if t != ScamType.UNKNOWN}
+CELL_MONEY = {
+    Reason.WORK: "긴급: 돈을 보냄 (일·수익)",
+    Reason.IMPERSONATION: "긴급: 돈을 보냄 (대출·수사기관·가족 사칭 등)",
+}
+CELL_EMERGENCY = {
+    Situation.SENT_INFO: "긴급: 개인정보를 보냄",
+    Situation.HANDED: "긴급: 통장·카드·유심을 넘김",
+    Situation.COURIER: "긴급: 수거·전달 일을 함",
+    Situation.ABROAD: "긴급: 해외에 있음",
+}
+CELLS = (
+    (CELL_EXTRA, CELL_STOP_COMMON)
+    + tuple(CELL_STOP_TYPE.values())
+    + (CELL_EMERGENCY[Situation.SENT_INFO], *CELL_MONEY.values())
+    + tuple(v for k, v in CELL_EMERGENCY.items() if k != Situation.SENT_INFO)
 )
-SIGNAL_INFO = {s.name: s for s in SIGNALS}
-GEMMA_SIGNALS = tuple(s.name for s in SIGNALS if s.source == "Gemma")
-CODE_SIGNALS = tuple(s.name for s in SIGNALS if s.source == "코드")
-ANSWER_SIGNALS = tuple(s.name for s in SIGNALS if s.source == "사용자 답")
-SignalName = Literal[tuple(SIGNAL_INFO)]
-SignalSource = Literal["Gemma", "코드", "사용자 답"]
+NOTE_MONEY_UNKNOWN = "안내: 돈을 보낸 이유 모름"
+NOTE_LOW = "안내: 낮음의 예방 조치"
+NOTES = (NOTE_MONEY_UNKNOWN, NOTE_LOW)
 
-# 질문은 종류마다 하나 (부록 A.2). 질문 문장과 답 버튼은 rules/questions.csv (4단계)
-QUESTION_IDS = {
-    "지인 사칭": "q_friend",
-    "불법 대출": "q_loan",
-    "기관 사칭": "q_gov",
-    "해외 결제": "q_pay",
-    "택배·배송": "q_delivery",
-    UNKNOWN_TYPE: "q_unknown",
-}
-QuestionId = Literal[tuple(QUESTION_IDS.values())]
-
-# 조사 결과 (기획서 4.2 ⑤)
-LINK_RESULTS = ("피싱 주소", "공식 홈페이지와 같음", "공식 홈페이지와 다름", "목록에 없음", "조회 실패")
-PHONE_RESULTS = ("공식 번호와 같음", "기관이라면서 공식 번호가 아님", "070·해외 번호", "비교할 기관 없음")
-
-# ── 결과 형식 ─────────────────────────────────────────────
-
-STRICT = ConfigDict(extra="forbid")
+# 피해 상황의 긴급 대응 순서 (부록 A.6): 몸의 안전, 범죄 가담 멈추기, 명의, 돈, 정보
+EMERGENCY_ORDER = (
+    Situation.ABROAD,
+    Situation.COURIER,
+    Situation.HANDED,
+    Situation.SENT_MONEY,
+    Situation.SENT_INFO,
+)
 
 
-def _one_line(text: str) -> str:
-    """'한 줄' 이유: 첫 줄만 남기고 100자로 자릅니다."""
-    lines = text.strip().splitlines()
-    if not lines or not lines[0].strip():
-        raise ValueError("이유가 비었습니다")
-    return lines[0].strip()[:100]
+def normalize_dot(text: str) -> str:
+    """가운뎃점을 U+00B7 하나로 맞춥니다 (명세 1.1)."""
+    return text.replace("ㆍ", "·").replace("・", "·")
 
 
-OneLine = Annotated[str, AfterValidator(_one_line)]
+# ── 입력 모양 ─────────────────────────────────────────────
 
 
-class TypeAnswer(BaseModel):
-    """1. Gemma 질문 1: {"종류": 보기 6개 중 하나}"""
+class SituationIn(BaseModel):
+    """상황 하나 (명세 1.2)."""
 
-    model_config = STRICT
-    종류: GemmaTypeName
+    model_config = ConfigDict(extra="forbid")
+
+    name: Situation
+    sent: list[Sent] = Field(default_factory=list)
+    reason: Optional[Reason] = None
+    handed: list[Handed] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _sub_choices(self):
+        need = {
+            Situation.SENT_INFO: bool(self.sent),
+            Situation.SENT_MONEY: self.reason is not None,
+            Situation.HANDED: bool(self.handed),
+        }
+        if not need.get(self.name, True):
+            raise ValueError(f"'{self.name}'은 함께 고르는 것이 필요합니다")
+        if self.name != Situation.SENT_INFO and self.sent:
+            raise ValueError("sent는 '개인정보를 보냄'에만 씁니다")
+        if self.name != Situation.SENT_MONEY and self.reason is not None:
+            raise ValueError("reason은 '돈을 보냄'에만 씁니다")
+        if self.name != Situation.HANDED and self.handed:
+            raise ValueError("handed는 '통장·카드·유심을 넘김'에만 씁니다")
+        return self
 
 
-class SignalItem(BaseModel):
-    """Gemma 질문 2의 신호 하나: {"답": "있음" 또는 "없음", "근거": 원문 문장}"""
+def check_situations(situations: list[SituationIn]) -> None:
+    names = [s.name for s in situations]
+    if not names:
+        raise ValueError("상황을 하나 이상 고르세요")
+    if len(set(names)) != len(names):
+        raise ValueError("같은 상황을 두 번 골랐습니다")
+    if Situation.CONTACT_ONLY in names and len(names) > 1:
+        raise ValueError("'연락만 받음'은 다른 상황과 함께 고를 수 없습니다")
 
-    model_config = STRICT
-    답: Literal["있음", "없음"]
+
+class Inputs(BaseModel):
+    """따로 넣은 입력 (선택)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    links: list[str] = Field(default_factory=list)
+    company: str = ""
+    biz_no: str = ""
+    country: str = ""
+
+
+# ── Claude 결과 형식 (부록 A.8) ──────────────────────────
+
+_Type = Literal[tuple(t.value for t in ScamType)]  # type: ignore[valid-type]
+_ClaudeFactor = Literal[CLAUDE_FACTORS]  # type: ignore[valid-type]
+_TextFactor = Literal[TEXT_FACTORS]  # type: ignore[valid-type]
+
+
+class Pay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    금액: int = Field(description="원 단위 정수. 예: 15만 원 → 150000")
+    단위: Literal["시간", "일", "주", "월", "연", "건"]
+    하루시간: Optional[float] = Field(description="하루 일하는 시간. 글에 없으면 null")
+    단순업무: bool = Field(description="전문 기술 없이 누구나 할 수 있는 일이면 true")
+    근거: str = Field(description="보수가 나온 가린 글의 문장 그대로")
+
+
+class FoundFactor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    이름: _ClaudeFactor
+    근거: str = Field(description="가린 글의 문장을 그대로 옮김")
+
+
+class Analysis(BaseModel):
+    """분석 (analyze)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    유형: _Type
+    위험요소: list[FoundFactor]
+    회사: list[str] = Field(description="글에 나온 회사·가게 이름. 없으면 []")
+    국가: str = Field(description="근무 국가 (한국어). 국내이거나 없으면 빈 문자열")
+    지역: str = Field(description="해외 근무 지역. 없으면 빈 문자열")
+    보수: Optional[Pay]
+
+
+def action_model(choices: list[str]) -> type[BaseModel]:
+    """행동 (choose). 지금 고를 수 있는 것만 enum에 넣습니다."""
+    for c in choices:
+        if c not in ACTIONS:
+            raise ValueError(f"없는 행동: {c}")
+    return create_model(
+        "Action",
+        __config__=ConfigDict(extra="forbid"),
+        행동=(Literal[tuple(choices)], ...),  # type: ignore[valid-type]
+        이유=(str, Field(description="한 줄")),
+    )
+
+
+class WebSummary(BaseModel):
+    """웹 검색 요약 (search_web의 요약 호출)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    회사찾음: Literal["있음", "없음"]
+    공식도메인: list[str] = Field(description="회사의 공식 홈페이지·채용 페이지 도메인. 없으면 []")
+    공식공고: Literal["있음", "없음", "모름"]
+    사기보도: list[str] = Field(description="회사 이름이 나온 사기 보도·공식 경고의 URL")
+    출처: list[str] = Field(description="쓴 검색 결과의 URL")
+
+
+class CFactor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    이름: _TextFactor
     근거: str
 
-    @model_validator(mode="after")
-    def _no_evidence_when_absent(self):
-        self.근거 = self.근거.strip() if self.답 == "있음" else ""
-        return self
+
+class CStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    할일: str
+    연락처: str
+    근거: str
 
 
-def signal_answer_model(signals=GEMMA_SIGNALS, evidence: bool = True) -> type[BaseModel]:
-    """2. Gemma 질문 2의 답 모양.
+class CAnswer(BaseModel):
+    """C의 답 (부록 C.1)."""
 
-    서비스는 기본값(신호 5개, 근거 받음)만 씁니다. 학습·시험은 일부 신호나 근거 없는 모양도 씁니다.
-    키에 가운뎃점·띄어쓰기가 있어 alias로 받습니다. 값을 이름으로 꺼낼 때는 signal_dict()를 씁니다.
-    """
-    return _signal_answer_model(tuple(signals), evidence)
+    model_config = ConfigDict(extra="forbid")
 
-
-@lru_cache
-def _signal_answer_model(signals: tuple[str, ...], evidence: bool) -> type[BaseModel]:
-    if not signals or len(set(signals)) != len(signals) or not set(signals) <= set(GEMMA_SIGNALS):
-        raise ValueError(f"Gemma 신호가 아닙니다: {signals}")
-    value = SignalItem if evidence else Literal["있음", "없음"]
-    fields = {f"s{i}": (value, Field(alias=name)) for i, name in enumerate(signals)}
-    return create_model("SignalAnswer" if evidence else "SignalLabels", __config__=STRICT, **fields)
+    위험도: Literal["높음", "주의", "낮음"]
+    유형: _Type
+    위험요소: list[CFactor]
+    대응: list[CStep]
 
 
-SignalAnswer = signal_answer_model()
+# ── State (부록 A.8, 명세 3.1) ───────────────────────────
 
 
-def signal_dict(answer: BaseModel) -> dict:
-    """Gemma 질문 2의 답을 {신호 이름: 값}으로 꺼냅니다."""
-    return {field.alias: getattr(answer, key) for key, field in type(answer).model_fields.items()}
+def _merge(a: dict | None, b: dict | None) -> dict:
+    return {**(a or {}), **(b or {})}
 
 
-def action_model(allowed) -> type[BaseModel]:
-    """3. Claude 행동: {"행동": 지금 고를 수 있는 행동 중 하나, "이유": 한 줄}
-
-    고를 수 있는 행동이 매번 바뀌므로 부를 때마다 모양을 만듭니다.
-    """
-    return _action_model(tuple(allowed))
-
-
-@lru_cache
-def _action_model(allowed: tuple[str, ...]) -> type[BaseModel]:
-    if not allowed or len(set(allowed)) != len(allowed) or not set(allowed) <= set(ACTIONS):
-        raise ValueError(f"고를 수 있는 행동이 아닙니다: {allowed}")
-    return create_model("Action", __config__=STRICT, 행동=(Literal[allowed], ...), 이유=(OneLine, ...))
+def _add_counts(a: dict | None, b: dict | None) -> dict:
+    out = dict(a or {})
+    for k, v in (b or {}).items():
+        out[k] = out.get(k, 0) + v
+    return out
 
 
-class Review(BaseModel):
-    """4. 다시 보기: {"판단": "위험" 또는 "모름", "이유": 한 줄}"""
-
-    model_config = STRICT
-    판단: Literal["위험", "모름"]
-    이유: OneLine
+COUNT_KEYS = ("claude", "web_search", "lookups", "fallback")
 
 
-class UserAnswer(RootModel[dict[QuestionId, Annotated[str, Field(min_length=1)]]]):
-    """5. 사용자 답: {질문 id: 답 버튼 하나}. 건너뛰면 빈 dict.
-
-    답 버튼이 맞는지는 rules/questions.csv로 확인합니다 (4단계).
-    """
-
-
-class ToolResult(RootModel[dict[str, str]]):
-    """6. 조사 결과: {"[링크N]" 또는 "[전화N]": 결과}"""
-
-    @model_validator(mode="after")
-    def _check(self):
-        for token, result in self.root.items():
-            m = re.fullmatch(r"\[(링크|전화)\d+\]", token)
-            if not m:
-                raise ValueError(f"조사 결과의 키는 [링크N] 또는 [전화N]입니다: {token}")
-            allowed = LINK_RESULTS if m.group(1) == "링크" else PHONE_RESULTS
-            if result not in allowed:
-                raise ValueError(f"{token}의 결과가 보기에 없습니다: {result}")
-        return self
-
-
-class Signal(BaseModel):
-    """State의 신호 하나. 신호 이름별로 하나씩 둡니다."""
-
-    model_config = STRICT
-    present: bool
-    evidence: str = ""
-    source: SignalSource
-
-
-class Step(BaseModel):
-    """행동 기록 하나 (State.done, 화면의 조사 과정)."""
-
-    model_config = STRICT
-    action: ActionName
-    reason: str
-    result: str = ""
-    score_before: int
-    score_after: int
-
-
-class ScorePart(BaseModel):
-    """점수 내역 한 줄. 예: rule="계좌·카드 넘김 → 최소 55점", points=55"""
-
-    model_config = STRICT
-    rule: str
-    points: int
-
-
-class Counterfactual(BaseModel):
-    """바꿔 보기 한 줄: 이 신호가 없었다면 몇 점, 어느 단계인지 (부록 A.6)."""
-
-    model_config = STRICT
-    removed: SignalName
-    score: int = Field(ge=0, le=100)
-    level: Level
-
-
-class Contact(BaseModel):
-    model_config = STRICT
-    org: str
-    phone: str = ""
-    url: str = ""
-
-
-class Guidance(BaseModel):
-    """할 일 문구와 공식 연락처 (rules/guide.csv, official.csv)."""
-
-    model_config = STRICT
-    texts: list[str]
-    contacts: list[Contact] = []
-
-
-class FinalResult(BaseModel):
-    """7. 최종 결과 (guide 노드 → 화면)."""
-
-    model_config = STRICT
-    level: Level
-    score: int = Field(ge=0, le=100)
-    score_parts: list[ScorePart]
-    counterfactuals: list[Counterfactual] = []
-    types: list[TypeName]
-    signals: dict[SignalName, Signal]  # 확인된 신호와 근거 문장
-    steps: list[Step] = []  # 조사 과정
-    review: Review | None = None
-    guidance: Guidance
-    notes: list[str] = []  # 확인 부족
-
-
-def json_schema(model: type[BaseModel]) -> dict:
-    """$ref를 풀어 쓴 JSON 모양. Ollama의 format에 넣습니다."""
-    schema = model.model_json_schema()
-    defs = schema.pop("$defs", {})
-
-    def resolve(node):
-        if isinstance(node, dict):
-            if "$ref" in node:
-                return resolve(defs[node["$ref"].rsplit("/", 1)[-1]])
-            return {k: resolve(v) for k, v in node.items()}
-        if isinstance(node, list):
-            return [resolve(x) for x in node]
-        return node
-
-    return resolve(schema)
-
-
-# ── State ────────────────────────────────────────────────
-
-
-def merge(left: dict | None, right: dict | None) -> dict:
-    """dict 값을 합칩니다. 같은 키는 새 값이 이깁니다."""
-    return {**(left or {}), **(right or {})}
-
-
-class State(TypedDict, total=False):
-    """에이전트가 들고 다니는 값 (부록 A.5). '안 나감'은 노트북 밖으로 보내지 않는 값입니다."""
-
-    # 입력 (intake)
-    situation: Situation
-    sms_raw: str | None  # 안 나감
-    call_raw: str | None  # 안 나감
-    call_who: CallWho | None
-    sender_number: str | None  # 안 나감
-    # 가리기 (mask)
-    redaction_map: dict[str, str]  # "[링크1]" → 원래 값. 안 나감
-    sms_masked: str | None
-    call_chunks: list[str]
-    todo: list[str]  # 조사할 "[링크N]", "[전화N]". 안 나감
-    # 판단 (judge, verify)
-    prob: float | None  # 문자만
-    types: list[TypeName]  # 문자와 통화가 다르면 2개
-    signals: Annotated[dict[str, Signal], merge]
-    claimed_org: str | None
-    # 조사 반복
-    done: Annotated[list[Step], operator.add]  # 조사 수·질문 수는 여기서 셈
+class AgentState(TypedDict, total=False):
+    mode: Literal["A", "B"]
+    choose_mode: Literal["claude", "fixed"]
+    situations: list[dict]
+    raw_text: str
+    inputs: dict
+    redaction_map: dict
+    masked_text: str
+    masked_inputs: dict
+    analysis: Optional[dict]
+    prob: Optional[float]
+    factors: dict
+    rejected: list
+    targets: dict
+    results: Annotated[dict, _merge]
+    done: Annotated[list, operator.add]
+    answers: Annotated[dict, _merge]
+    next_action: Optional[str]
+    next_reason: str
+    score: float
+    level: str
+    level_reason: list
+    guidance: list
+    notes: Annotated[list, operator.add]
+    counts: Annotated[dict, _add_counts]
     started_at: float
-    waited: float  # 답을 기다린 초 (30초에서 뺌)
-    results: Annotated[dict[str, str], merge]  # ToolResult 모양
-    answers: dict[str, str]  # UserAnswer 모양
-    # 점수와 결과
-    score: int
-    score_parts: list[ScorePart]
-    level: Level
-    review: Review | None
-    guidance: Guidance | None
-    notes: Annotated[list[str], operator.add]  # 확인 부족, 실패 기록
-
-
-def tool_count(done: list[Step]) -> int:
-    """조사 도구를 쓴 수 (합쳐 3번까지)."""
-    return sum(step.action in TOOL_ACTIONS for step in done)
-
-
-def ask_count(done: list[Step]) -> int:
-    """질문한 수 (1번까지)."""
-    return sum(step.action == "ask_user" for step in done)
+    waited: float

@@ -1,146 +1,368 @@
-"""모델 부르기: KcELECTRA, Gemma, Claude.
+"""모델 부르기: Claude (분석·고르기·웹 검색·C), KcELECTRA, 가짜 모델.
 
-.env의 FAKE_MODELS에 든 모델은 정해진 답을 돌려주는 가짜를 씁니다 (기획서 부록 D 1단계).
-진짜 모델은 담당 단계에서 아래 Protocol과 같은 함수 이름으로 채웁니다:
-KcELECTRA 5단계, Gemma 6단계, Claude 7단계.
+.env의 FAKE_MODELS에 든 모델은 정해진 답을 돌려주는 가짜를 씁니다 (구현 상세 명세 11장).
+Claude 호출의 모양은 명세 7장, 실패 처리는 기획서 부록 A.7을 따릅니다.
 """
 
+from __future__ import annotations
+
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any
 
 from dotenv import load_dotenv
-from pydantic import BaseModel
 
-from agent.state import GEMMA_SIGNALS, NOT_SCAM, Review, TypeAnswer, action_model, signal_answer_model
+from agent import prompts
+from agent.state import FIXED_ORDER, Analysis, CAnswer, WebSummary, action_model
 
-ENV_FILE = Path(__file__).resolve().parents[1] / ".env"  # 어디서 실행해도 프로젝트의 .env를 읽음
-MODEL_NAMES = ("kcelectra", "gemma", "claude")
-READY_STEP = {"kcelectra": "5단계", "gemma": "6단계", "claude": "7단계"}
-CHOOSE_MODES = ("claude", "fixed")
+ROOT = Path(__file__).resolve().parents[1]
+ENV_FILE = ROOT / ".env"  # 어디서 실행해도 프로젝트의 .env를 읽음
+MODELS_DIR = ROOT / "models"
+MODEL_NAMES = ("kcelectra", "claude")
 
+CLAUDE_MODEL = "claude-haiku-5-5"
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 2}
 
-class KcElectra(Protocol):
-    threshold: float  # 조정 쪽에서 정상의 0.5%만 의심하는 값
-
-    def prob(self, text: str) -> float:
-        """가린 문자의 사기 확률 (0~1)."""
-
-
-class Gemma(Protocol):
-    def ask_type(self, text: str) -> TypeAnswer:
-        """질문 1 (prompts.type_prompt)."""
-
-    def ask_signals(self, text: str, signals=GEMMA_SIGNALS, evidence: bool = True) -> BaseModel:
-        """질문 2 (prompts.signal_prompt). 답 모양은 state.signal_answer_model(signals, evidence)."""
-
-
-class Claude(Protocol):
-    def choose(self, summary: str, allowed) -> BaseModel:
-        """행동 고르기. 답 모양은 state.action_model(allowed)."""
-
-    def review(self, summary: str) -> Review:
-        """다시 보기 (요약에서 '지금 상태'를 뺀 것)."""
-
-
-# ── 가짜 모델 ───────────────────────────────────────────
-
-# 가짜 모델이 아는 글 (가린 뒤). 기획서 4.1 예시와 부록 C.1의 통화 예입니다.
-EXAMPLE_SMS = "엄마 나 폰 액정 깨져서 임시폰이야. 이 링크로 앱 좀 깔아줘 [링크1]"
-EXAMPLE_CALL = "본인 명의 통장이 사건에 쓰였습니다. 수사 중이라 주변에 말씀하시면 안 됩니다."
-
-FAKE_THRESHOLD = 0.9
-DEFAULT_PROB = 0.10
-
-
-def _key(text: str) -> str:
-    return " ".join(text.split())
-
-
-FAKE_PROB = {_key(EXAMPLE_SMS): 0.58}
-FAKE_TYPE = {_key(EXAMPLE_SMS): "지인 사칭"}
-FAKE_SIGNALS = {  # 신호 이름 → 근거 (원문 그대로)
-    _key(EXAMPLE_SMS): {"앱 설치": "이 링크로 앱 좀 깔아줘"},
-    _key(EXAMPLE_CALL): {"겁주기·비밀": "수사 중이라 주변에 말씀하시면 안 됩니다."},
+# 호출마다 effort와 max_tokens (명세 7장). Haiku 5.5는 생각한 토큰도 max_tokens에 듦
+CALLS = {
+    "analyze": ("medium", 4000),
+    "choose": ("low", 1000),
+    "search": ("low", 2000),
+    "summarize": ("low", 1000),
+    "baseline": ("medium", 6000),
 }
+
+
+class ClaudeFailed(Exception):
+    """시간 초과, API 오류, 거절, 길이 초과, 모양 오류 (명세 7장)."""
+
+    def __init__(self, reason: str, calls: int = 1):
+        super().__init__(reason)
+        self.reason = reason
+        self.calls = calls
+
+
+@dataclass
+class Reply:
+    value: Any
+    calls: int = 1  # Claude를 부른 횟수 (모양 오류로 다시 물으면 2)
+
+
+def fake_names() -> set[str]:
+    load_dotenv(ENV_FILE)
+    names = {n.strip() for n in os.getenv("FAKE_MODELS", "").split(",") if n.strip()}
+    unknown = names - set(MODEL_NAMES)
+    if unknown:
+        raise ValueError(f"FAKE_MODELS에 모르는 이름: {sorted(unknown)}")
+    return names
+
+
+# ── 진짜 Claude ─────────────────────────────────────────
+
+
+class Claude:
+    """claude-haiku-5-5. 매번 새 대화로 부릅니다."""
+
+    def __init__(self):
+        load_dotenv(ENV_FILE)  # ANTHROPIC_API_KEY
+
+    def _llm(self, call: str, timeout: float, retries: int = 1):
+        from langchain_anthropic import ChatAnthropic
+
+        effort, max_tokens = CALLS[call]
+        return ChatAnthropic(
+            model=CLAUDE_MODEL,
+            max_tokens=max_tokens,
+            effort=effort,
+            timeout=timeout,
+            max_retries=retries,  # 시간 초과·서버 오류는 SDK가 한 번 다시 시도
+        )
+
+    @staticmethod
+    def _messages(system: str, user: str):
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        return [SystemMessage(system), HumanMessage(user)]
+
+    @staticmethod
+    def _invoke(runnable, messages, calls: int):
+        import anthropic
+
+        try:
+            return runnable.invoke(messages)
+        except anthropic.APITimeoutError as e:
+            raise ClaudeFailed("시간 초과", calls) from e
+        except anthropic.APIError as e:
+            raise ClaudeFailed(f"API 오류 ({type(e).__name__})", calls) from e
+
+    @staticmethod
+    def _check_stop(message, calls: int) -> None:
+        stop = message.response_metadata.get("stop_reason")
+        if stop in ("refusal", "max_tokens", "pause_turn"):
+            raise ClaudeFailed(f"stop_reason {stop}", calls)
+
+    def _structured(self, call: str, schema, system: str, user: str, timeout: float) -> Reply:
+        runnable = self._llm(call, timeout).with_structured_output(
+            schema, method="json_schema", include_raw=True
+        )
+        messages = self._messages(system, user)
+        for calls in (1, 2):  # 모양이 틀리면 한 번 다시 물음
+            out = self._invoke(runnable, messages, calls)
+            self._check_stop(out["raw"], calls)
+            if out["parsed"] is not None:
+                return Reply(out["parsed"].model_dump(mode="json"), calls)
+        raise ClaudeFailed("모양 오류", 2)
+
+    def analyze(self, user: str, timeout: float) -> Reply:
+        return self._structured("analyze", Analysis, prompts.ANALYSIS_SYSTEM, user, timeout)
+
+    def choose(self, summary: str, choices: list[str], timeout: float) -> Reply:
+        return self._structured(
+            "choose", action_model(choices), prompts.CHOOSE_SYSTEM, summary, timeout
+        )
+
+    def search(self, query: str, timeout: float) -> Reply:
+        """웹 검색 호출. value = (답 글, [{"url", "title"}]). 다시 시도하지 않음 (명세 6.5)."""
+        llm = self._llm("search", timeout, retries=0).bind_tools([WEB_SEARCH_TOOL])
+        message = self._invoke(llm, self._messages(prompts.SEARCH_SYSTEM, query), 1)
+        self._check_stop(message, 1)
+        return Reply(parse_search(message.content, message.text))
+
+    def summarize(self, user: str, timeout: float) -> Reply:
+        return self._structured("summarize", WebSummary, prompts.SUMMARY_SYSTEM, user, timeout)
+
+    def baseline(self, prompt: str, timeout: float) -> Reply:
+        system = prompts.INJECTION_RULE
+        return self._structured("baseline", CAnswer, system, prompt, timeout)
+
+
+def parse_search(content, text: str) -> tuple[str, list[dict]]:
+    """검색 호출의 답에서 검색 결과 URL과 제목을 모읍니다."""
+    sources: list[dict] = []
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict) or block.get("type") != "web_search_tool_result":
+            continue
+        results = block.get("content")
+        if not isinstance(results, list):  # 오류 객체
+            code = results.get("error_code", "모름") if isinstance(results, dict) else "모름"
+            raise ClaudeFailed(f"웹 검색 오류 ({code})")
+        for r in results:
+            if r.get("type") == "web_search_result" and r.get("url"):
+                sources.append({"url": r["url"], "title": r.get("title", "")})
+    return text, sources
+
+
+# ── 진짜 KcELECTRA (7단계에서 학습한 파일을 읽음) ───────
+
+
+class KcElectra:
+    """가린 글의 사기 확률. 확률은 위험도 점수에도, Claude에 보내는 입력에도 넣지 않습니다."""
+
+    def __init__(self, model_dir: Path = MODELS_DIR / "kcelectra", max_length: int = 512):
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        self._torch = torch
+        self.tokenizer = AutoTokenizer.from_pretrained(model_dir)
+        self.model = AutoModelForSequenceClassification.from_pretrained(model_dir).eval()
+        self.max_length = max_length
+        self.threshold = load_threshold()
+
+    def prob(self, masked_text: str) -> float:
+        enc = self.tokenizer(
+            masked_text, truncation=True, max_length=self.max_length, return_tensors="pt"
+        )
+        with self._torch.no_grad():
+            logits = self.model(**enc).logits
+        return float(self._torch.softmax(logits, dim=-1)[0, 1])
+
+
+def load_threshold(path: Path = MODELS_DIR / "threshold.json") -> float:
+    """models/threshold.json의 {"kcelectra": 기준값, "tfidf": 기준값}."""
+    return float(json.loads(path.read_text(encoding="utf-8"))["kcelectra"])
+
+
+# ── 가짜 모델 (명세 11장) ───────────────────────────────
+
+NOT_FOUND = {"회사찾음": "없음", "공식도메인": [], "공식공고": "모름", "사기보도": [], "출처": []}
+NO_ANSWER = ["모르겠음"]
+QIDS = ("q_side", "q_fee", "q_fake", "q_account", "q_courier", "q_abroad", "q_unknown")
+
+
+def _answers(**given) -> dict:
+    return {q: given.get(q, NO_ANSWER) for q in QIDS}
+
+
+# 기획서 4.1의 예시 1·2 (지어낸 글). 조정용 20건 쪽이며 T1에는 넣지 않습니다.
+EXAMPLES: dict[str, dict] = {
+    "tune_example_1": {
+        "text": "[Web발신] 안녕하세요 ○○물류 인사팀 김민수 과장입니다. 서류 전달 업무, 하루 3시간 일당 15만 원 당일 지급. 카톡 oo_hr77로 연락 주세요.",
+        "masked": "안녕하세요 ○○물류 인사팀 [이름1] 과장입니다. 서류 전달 업무, 하루 3시간 일당 15만 원 당일 지급. 카톡 [메신저1]로 연락 주세요.",
+        "inputs": {"links": [], "company": "○○물류", "biz_no": "", "country": ""},
+        "situations": [{"name": "연락만 받음"}],
+        "prob": 0.9,
+        "analysis": {
+            "유형": "현금 수거·전달",
+            "위험요소": [{"이름": "메신저로만 연락", "근거": "카톡 [메신저1]로 연락 주세요"}],
+            "회사": ["○○물류"],
+            "국가": "",
+            "지역": "",
+            "보수": {
+                "금액": 150000,
+                "단위": "일",
+                "하루시간": 3,
+                "단순업무": True,
+                "근거": "하루 3시간 일당 15만 원 당일 지급",
+            },
+        },
+        "choose": [("ask_user", "전달하는 것이 현금인지가 판단을 가장 크게 바꿈")],
+        "search": None,
+        "answers": _answers(q_courier=["현금·물건 전달"]),
+        "fixed_results": {
+            "check_company": {"국세청": "사업자번호 없음", "국민연금": "없음"},
+            "search_web": dict(NOT_FOUND),
+        },
+    },
+    "tune_example_2": {
+        "text": "○○전자 인사팀입니다. 서류 전형 합격을 축하드립니다. 아래 링크에서 면접 일정을 확인해 주세요. https://oo-recruit-hr.com/apply?id=7",
+        "masked": "○○전자 인사팀입니다. 서류 전형 합격을 축하드립니다. 아래 링크에서 면접 일정을 확인해 주세요. [링크1: oo-recruit-hr.com]",
+        "inputs": {"links": [], "company": "", "biz_no": "", "country": ""},
+        "situations": [{"name": "연락만 받음"}],
+        "prob": 0.2,
+        "analysis": {
+            "유형": "채용 사칭·정보 탈취",
+            "위험요소": [],
+            "회사": ["○○전자"],
+            "국가": "",
+            "지역": "",
+            "보수": None,
+        },
+        "choose": [
+            ("search_web", "공식 도메인을 알아야 링크를 비교할 수 있음"),
+            ("check_url", "링크 도메인을 언제 만들었는지 확인"),
+            ("ask_user", "앱 설치나 인증번호를 요구받았는지가 판단을 크게 바꿈"),
+        ],
+        "search": {
+            "회사찾음": "있음",
+            "공식도메인": ["oo.co.kr"],
+            "공식공고": "모름",
+            "사기보도": [],
+            "출처": ["https://oo.co.kr/recruit"],
+        },
+        "answers": _answers(q_fake=["링크에서 앱 설치·인증번호를 요구받음", "이 회사에 지원한 적 없음"]),
+        "fixed_results": {
+            "check_url": {
+                "[링크1]": {
+                    "도메인": "oo-recruit-hr.com",
+                    "종류": "보통",
+                    "KISA": "없음",
+                    "등록일": "2026-11-26",
+                    "등록일수": 9,
+                }
+            },
+            "search_web": {
+                "회사찾음": "있음",
+                "공식도메인": ["oo.co.kr"],
+                "공식공고": "모름",
+                "사기보도": [],
+                "출처": ["https://oo.co.kr/recruit"],
+            },
+            # 가짜 회사의 가짜 조회 결과 (정해진 순서에서 질문 전에 '높음'이 되지 않을 때만 씀)
+            "check_company": {
+                "국세청": "사업자번호 없음",
+                "국민연금": {
+                    "같은이름": 1,
+                    "사업장": [{"가입자": 1200, "등록": "1990-03", "탈퇴": False}],
+                    "조회": "api",
+                },
+            },
+        },
+    },
+}
+
+DEFAULT_ANALYSIS = {"유형": "모름", "위험요소": [], "회사": [], "국가": "", "지역": "", "보수": None}
+FAKE_THRESHOLD = 0.5
+DEFAULT_PROB = 0.1
+
+
+def find_example(text: str) -> dict | None:
+    """가린 글이 들어 있는 예시를 찾습니다 (Claude 입력 안에 가린 글이 그대로 있음)."""
+    for example in EXAMPLES.values():
+        if example["masked"] in text:
+            return example
+    return None
+
+
+class FakeClaude:
+    """예시 1·2에는 정해 둔 답, 그 밖의 글에는 '모름'. fail에 든 호출은 실패를 흉내냅니다."""
+
+    def __init__(self, fail: tuple[str, ...] = ()):
+        self.fail = set(fail)
+        self.calls: list[str] = []  # 부른 호출 이름 (시험에서 확인)
+
+    def _start(self, call: str) -> None:
+        self.calls.append(call)
+        if call in self.fail:
+            raise ClaudeFailed("가짜 실패")
+
+    def analyze(self, user: str, timeout: float = 8) -> Reply:
+        self._start("analyze")
+        example = find_example(user)
+        value = example["analysis"] if example else DEFAULT_ANALYSIS
+        return Reply(Analysis.model_validate(value).model_dump(mode="json"))
+
+    def choose(self, summary: str, choices: list[str], timeout: float = 8) -> Reply:
+        self._start("choose")
+        example = find_example(summary)
+        for action, reason in example["choose"] if example else []:
+            if action in choices:
+                return Reply({"행동": action, "이유": reason})
+        for action in FIXED_ORDER:
+            if action in choices:
+                return Reply({"행동": action, "이유": "정해진 순서의 첫 행동 (가짜)"})
+        return Reply({"행동": choices[0], "이유": "고를 것이 하나 (가짜)"})
+
+    def search(self, query: str, timeout: float = 8) -> Reply:
+        self._start("search")
+        if "○○전자" in query:
+            text = "○○전자의 공식 홈페이지 oo.co.kr에 채용 페이지가 있습니다. 사기 보도는 찾지 못했습니다."
+            return Reply((text, [{"url": "https://oo.co.kr/recruit", "title": "○○전자 채용"}]))
+        return Reply(("회사를 찾지 못했습니다.", []))
+
+    def summarize(self, user: str, timeout: float = 8) -> Reply:
+        self._start("summarize")
+        value = EXAMPLES["tune_example_2"]["search"] if "oo.co.kr" in user else NOT_FOUND
+        return Reply(WebSummary.model_validate(value).model_dump(mode="json"))
+
+    def baseline(self, prompt: str, timeout: float = 30) -> Reply:
+        self._start("baseline")
+        example = find_example(prompt)
+        value = {"위험도": "낮음", "유형": "모름", "위험요소": [], "대응": []}
+        if example:
+            value = {
+                "위험도": "주의",
+                "유형": example["analysis"]["유형"],
+                "위험요소": [
+                    {"이름": f["이름"], "근거": f["근거"]} for f in example["analysis"]["위험요소"]
+                ],
+                "대응": [{"할일": "회사 대표번호로 직접 확인", "연락처": "112", "근거": "금융감독원"}],
+            }
+        return Reply(CAnswer.model_validate(value).model_dump(mode="json"))
 
 
 class FakeKcElectra:
     threshold = FAKE_THRESHOLD
 
-    def prob(self, text: str) -> float:
-        return FAKE_PROB.get(_key(text), DEFAULT_PROB)
+    def prob(self, masked_text: str) -> float:
+        example = find_example(masked_text)
+        return example["prob"] if example else DEFAULT_PROB
 
 
-class FakeGemma:
-    def ask_type(self, text: str) -> TypeAnswer:
-        return TypeAnswer(종류=FAKE_TYPE.get(_key(text), NOT_SCAM))
-
-    def ask_signals(self, text: str, signals=GEMMA_SIGNALS, evidence: bool = True) -> BaseModel:
-        found = FAKE_SIGNALS.get(_key(text), {})
-        data = {}
-        for name in signals:
-            label = "있음" if name in found else "없음"
-            data[name] = {"답": label, "근거": found.get(name, "")} if evidence else label
-        return signal_answer_model(signals, evidence).model_validate(data)
+def load_claude():
+    return FakeClaude() if "claude" in fake_names() else Claude()
 
 
-class FakeClaude:
-    def choose(self, summary: str, allowed) -> BaseModel:
-        model = action_model(allowed)
-        if "ask_user" in allowed:
-            return model(행동="ask_user", 이유="본인 확인이 가장 확실함")
-        first = next((a for a in allowed if a != "finish"), "finish")
-        return model(행동=first, 이유="가짜 모델: 목록의 첫 행동")
-
-    def review(self, summary: str) -> Review:
-        return Review(판단="모름", 이유="가짜 모델이라 판단하지 않음")
-
-
-# ── 불러오기 ───────────────────────────────────────────
-
-
-@dataclass
-class Models:
-    kcelectra: KcElectra
-    gemma: Gemma
-    claude: Claude
-
-
-def fake_models(value: str | None = None) -> set[str]:
-    """가짜로 쓸 모델. value가 없으면 .env의 FAKE_MODELS를 읽습니다 (비우면 모두 진짜)."""
-    if value is None:
-        load_dotenv(ENV_FILE)
-        value = os.getenv("FAKE_MODELS", "")
-    names = {x.strip().lower() for x in value.split(",") if x.strip()}
-    unknown = names - set(MODEL_NAMES)
-    if unknown:
-        raise ValueError(f"FAKE_MODELS에 모르는 모델이 있습니다: {sorted(unknown)} (쓸 수 있는 것: {MODEL_NAMES})")
-    return names
-
-
-def choose_mode(value: str | None = None) -> str:
-    """행동 고르기 방식: claude 또는 fixed (정해진 순서: 링크 → 번호 → 질문)."""
-    if value is None:
-        load_dotenv(ENV_FILE)
-        value = os.getenv("CHOOSE_MODE", "claude")
-    value = value.strip().lower()
-    if value not in CHOOSE_MODES:
-        raise ValueError(f"CHOOSE_MODE는 {CHOOSE_MODES} 중 하나입니다: {value}")
-    return value
-
-
-def load_models(fake: set[str] | None = None) -> Models:
-    """모델 3개를 불러옵니다. fake가 없으면 .env의 FAKE_MODELS를 따릅니다."""
-    fake = fake_models() if fake is None else fake_models(",".join(fake))
-    fakes = {"kcelectra": FakeKcElectra, "gemma": FakeGemma, "claude": FakeClaude}
-
-    def pick(name: str):
-        if name in fake:
-            return fakes[name]()
-        raise NotImplementedError(
-            f"진짜 {name} 모델은 {READY_STEP[name]}에서 만듭니다. 지금은 .env의 FAKE_MODELS에 {name}을 넣으세요."
-        )
-
-    return Models(kcelectra=pick("kcelectra"), gemma=pick("gemma"), claude=pick("claude"))
+def load_kcelectra():
+    return FakeKcElectra() if "kcelectra" in fake_names() else KcElectra()

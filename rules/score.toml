@@ -1,0 +1,26 @@
+# 위험도 점수와 기준 (기획서 부록 A.2·A.3, 구현 상세 명세 2.5)
+# 모두 팀이 정한 시작값입니다. 조정용 20건으로만 바꿉니다.
+
+[points]          # 강은 점수가 아니라 바로 '높음'
+medium = 1.0      # 보통
+weak = 0.5        # 약함
+
+[levels]
+caution = 2.0     # 이 점수 이상이면 주의
+high = 3.0        # 이 점수 이상이면 높음
+
+[pay]             # 너무 높은 보수 (A.2)
+min_wage = 10320  # 2026년 시간당 최저임금 (원)
+multiple = 3.0
+day_hours = 8     # 하루 시간이 없을 때
+week_days = 5
+week_hours = 40
+month_days = 22
+month_hours = 209
+
+[domain]
+new_days = 90             # 새로 만든 도메인
+official_min_days = 365   # 공식 도메인으로 쓰는 최소 나이
+
+[travel]
+min_level = 3             # 여행경보 3단계(출국권고) 이상

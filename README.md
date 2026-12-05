@@ -11,7 +11,7 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태:** `agent/state.py`, `agent/prompts.py`, `agent/models.py`와 그 시험은 이전 주제(보이스피싱)로 만든 것이라 부록 D 1단계에서 다시 씁니다.
+**지금 상태:** 부록 D 1단계(공통 약속, 가짜 모델, `rules/` 초안)까지 했습니다. `rules/`의 출처 확인(`checked_on`)은 8단계에서 합니다.
 
 ## 설치 (노트북)
 
@@ -34,6 +34,8 @@ cp .env.example .env
 
 ```bash
 pytest tests/test_setup.py
+pytest                      # 전체 (실제 API를 부르는 시험은 빠짐)
+pytest -m live              # 실제 API를 부르는 시험만 (키 필요)
 python -c "from dotenv import load_dotenv; load_dotenv(); from langchain_anthropic import ChatAnthropic; print(ChatAnthropic(model='claude-haiku-5-5', max_tokens=20).invoke('한 단어로 답해 주세요: 안녕').content)"
 ```
 
@@ -60,6 +62,7 @@ agent/            서비스 코드 (노트북에서 돎)
   prompts.py      Claude 분석 문장, C의 문장
   tools.py        회사·링크·해외 확인, 고정 결과 모드
   privacy.py      가리기(mask), Claude에 보낼 입력(analysis_input, outbound, search_query, baseline_prompt)
+  rules.py        rules/ 표 읽기
   baseline.py     C: Claude만
 rules/            위험 요소, 대응, 연락처, 질문, 점수, 짧은 주소, 채용 플랫폼 표
 train/            데이터 나누기, 합성 글, KcELECTRA 학습 (RunPod)

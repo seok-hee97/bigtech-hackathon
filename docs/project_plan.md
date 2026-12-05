@@ -863,6 +863,7 @@ agent/            서비스 코드 (노트북에서 돎)
   prompts.py      Claude 분석 문장, C의 문장
   tools.py        회사·링크·해외 확인, 고정 결과 모드
   privacy.py      가리기(mask), Claude에 보낼 입력(analysis_input, outbound, search_query, baseline_prompt)
+  rules.py        rules/ 표 읽기
   baseline.py     C: Claude만
 rules/            factors.csv, guide.csv, contacts.csv, questions.csv, score.toml, shorteners.txt, platforms.txt
 train/            데이터 나누기, 합성 글, KcELECTRA 학습 (RunPod)

@@ -1,65 +1,190 @@
-"""1단계: 가짜 모델과 설정 (부록 D)."""
+"""1단계: 가짜 모델과 Claude 호출의 실패 처리 (구현 상세 명세 7장, 11장). 네트워크를 쓰지 않습니다."""
 
 import pytest
 
 from agent import models as M
-from agent.state import GEMMA_SIGNALS, signal_dict
+from agent import rules
+from agent.state import Analysis
 
-ALL_FAKE = {"kcelectra", "gemma", "claude"}
+EX1, EX2 = M.EXAMPLES["tune_example_1"], M.EXAMPLES["tune_example_2"]
 
 
-def test_fake_models_setting(monkeypatch):
-    assert M.fake_models("kcelectra, Gemma") == {"kcelectra", "gemma"}
-    assert M.fake_models("") == set()
+def test_fake_analysis_example_1():
+    reply = M.FakeClaude().analyze(f"[받은 글]\n<받은글>{EX1['masked']}</받은글>")
+    assert reply.value == EX1["analysis"]
+    assert reply.calls == 1
+
+
+def test_fake_analysis_other_text():
+    reply = M.FakeClaude().analyze("<받은글>안녕하세요 편의점 주말 알바 구합니다</받은글>")
+    assert reply.value["유형"] == "모름" and reply.value["위험요소"] == []
+
+
+def test_fake_choose_example_2_sequence():
+    claude = M.FakeClaude()
+    summary = f"<받은글>{EX2['masked']}</받은글>"
+    choices = ["check_company", "check_url", "search_web", "ask_user", "finish"]
+    picked = []
+    for _ in range(3):
+        action = claude.choose(summary, choices).value["행동"]
+        picked.append(action)
+        choices.remove(action)
+    assert picked == ["search_web", "check_url", "ask_user"]
+
+
+def test_fake_choose_other_text_uses_fixed_order():
+    reply = M.FakeClaude().choose("<받은글>x</받은글>", ["check_url", "ask_user", "finish"])
+    assert reply.value["행동"] == "ask_user"
+
+
+def test_fake_search_and_summary():
+    claude = M.FakeClaude()
+    text, sources = claude.search("회사 이름: ○○전자").value
+    assert sources[0]["url"] == "https://oo.co.kr/recruit"
+    assert claude.summarize(text + sources[0]["url"]).value == EX2["search"]
+    assert claude.summarize("못 찾음").value["회사찾음"] == "없음"
+
+
+def test_fake_failure():
+    with pytest.raises(M.ClaudeFailed):
+        M.FakeClaude(fail=("choose",)).choose("x", ["ask_user", "finish"])
+
+
+def test_fake_kcelectra():
+    k = M.FakeKcElectra()
+    assert k.threshold == 0.5
+    assert k.prob(EX1["masked"]) == 0.9 > k.threshold
+    assert k.prob(EX2["masked"]) == 0.2 < k.threshold
+    assert k.prob("다른 글") == M.DEFAULT_PROB
+
+
+def test_examples_follow_rules():
+    buttons = {qid: {b["button"] for b in q["buttons"]} for qid, q in rules.questions().items()}
+    for example in M.EXAMPLES.values():
+        Analysis.model_validate(example["analysis"])
+        assert set(example["answers"]) == set(buttons)
+        for qid, picked in example["answers"].items():
+            assert set(picked) <= buttons[qid], (qid, picked)
+
+
+def test_fake_names(monkeypatch):
+    monkeypatch.setattr(M, "load_dotenv", lambda *_: None)
+    monkeypatch.setenv("FAKE_MODELS", "kcelectra, claude")
+    assert M.fake_names() == {"kcelectra", "claude"}
+    assert isinstance(M.load_claude(), M.FakeClaude)
+    monkeypatch.setenv("FAKE_MODELS", "gemma")
     with pytest.raises(ValueError):
-        M.fake_models("gpt")
-    monkeypatch.setenv("FAKE_MODELS", "claude")
-    assert M.fake_models() == {"claude"}
+        M.fake_names()
 
 
-def test_choose_mode_setting():
-    assert M.choose_mode("Claude") == "claude"
-    assert M.choose_mode("fixed") == "fixed"
-    with pytest.raises(ValueError):
-        M.choose_mode("정해진 순서")
+# ── 진짜 Claude의 실패 처리 (가짜 응답으로) ──────────────
 
 
-def test_judge_4_1_example():
-    models = M.load_models(ALL_FAKE)
-    prob = models.kcelectra.prob(M.EXAMPLE_SMS)
-    assert prob == 0.58 and prob < models.kcelectra.threshold  # 기준보다 낮음
-    assert models.gemma.ask_type(M.EXAMPLE_SMS).종류 == "지인 사칭"
-    signals = signal_dict(models.gemma.ask_signals(M.EXAMPLE_SMS))
-    assert [name for name, item in signals.items() if item.답 == "있음"] == ["앱 설치"]
-    assert signals["앱 설치"].근거 in M.EXAMPLE_SMS  # 근거는 원문에 그대로 있음
+class _Raw:
+    def __init__(self, stop):
+        self.response_metadata = {"stop_reason": stop}
 
 
-def test_spacing_does_not_change_answer():
-    models = M.load_models(ALL_FAKE)
-    assert models.kcelectra.prob("엄마 나  폰 액정 깨져서\n임시폰이야. 이 링크로 앱 좀 깔아줘 [링크1]") == 0.58
+class _Runnable:
+    def __init__(self, outs):
+        self.outs = list(outs)
+        self.n = 0
+
+    def invoke(self, _messages):
+        self.n += 1
+        out = self.outs.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return out
 
 
-def test_unknown_text_gets_default():
-    models = M.load_models(ALL_FAKE)
-    assert models.kcelectra.prob("주문하신 상품이 오늘 도착합니다") == M.DEFAULT_PROB
-    assert models.gemma.ask_type("주문하신 상품이 오늘 도착합니다").종류 == "해당 없음"
-    signals = signal_dict(models.gemma.ask_signals("주문하신 상품이 오늘 도착합니다"))
-    assert set(signals) == set(GEMMA_SIGNALS)
-    assert all(item.답 == "없음" for item in signals.values())
+class _LLM:
+    def __init__(self, runnable):
+        self.runnable = runnable
+
+    def with_structured_output(self, *a, **k):
+        return self.runnable
 
 
-def test_call_example():
-    models = M.load_models(ALL_FAKE)
-    signals = signal_dict(models.gemma.ask_signals(M.EXAMPLE_CALL))
-    assert signals["겁주기·비밀"].답 == "있음"
-    assert signals["겁주기·비밀"].근거 in M.EXAMPLE_CALL
-    labels = signal_dict(models.gemma.ask_signals(M.EXAMPLE_CALL, ("겁주기·비밀",), evidence=False))
-    assert labels == {"겁주기·비밀": "있음"}
+def _claude_with(monkeypatch, outs):
+    runnable = _Runnable(outs)
+    claude = M.Claude()
+    monkeypatch.setattr(claude, "_llm", lambda *a, **k: _LLM(runnable))
+    return claude, runnable
 
 
-def test_fake_claude():
-    claude = M.load_models(ALL_FAKE).claude
-    assert claude.choose("요약", ("check_url", "ask_user", "finish")).행동 == "ask_user"  # 4.1 예시
-    assert claude.choose("요약", ("check_url", "finish")).행동 == "check_url"
-    assert claude.choose("요약", ("finish",)).행동 == "finish"
-    assert claude.review("요약").판단 == "모름"
+def _ok(stop="end_turn"):
+    return {"raw": _Raw(stop), "parsed": Analysis.model_validate(EX1["analysis"]), "parsing_error": None}
+
+
+def _bad(stop="end_turn"):
+    return {"raw": _Raw(stop), "parsed": None, "parsing_error": ValueError("x")}
+
+
+def test_structured_ok(monkeypatch):
+    claude, _ = _claude_with(monkeypatch, [_ok()])
+    reply = claude.analyze("x", timeout=8)
+    assert reply.value == EX1["analysis"] and reply.calls == 1
+
+
+def test_structured_retries_shape_once(monkeypatch):
+    claude, runnable = _claude_with(monkeypatch, [_bad(), _ok()])
+    assert claude.analyze("x", timeout=8).calls == 2
+    claude, runnable = _claude_with(monkeypatch, [_bad(), _bad()])
+    with pytest.raises(M.ClaudeFailed) as e:
+        claude.analyze("x", timeout=8)
+    assert e.value.reason == "모양 오류" and e.value.calls == 2 and runnable.n == 2
+
+
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+def test_structured_stop_reason(monkeypatch, stop):
+    claude, _ = _claude_with(monkeypatch, [_ok(stop)])
+    with pytest.raises(M.ClaudeFailed, match=stop):
+        claude.analyze("x", timeout=8)
+
+
+def test_structured_api_errors(monkeypatch):
+    import anthropic
+    import httpx
+
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    claude, _ = _claude_with(monkeypatch, [anthropic.APITimeoutError(request)])
+    with pytest.raises(M.ClaudeFailed, match="시간 초과"):
+        claude.analyze("x", timeout=8)
+    claude, _ = _claude_with(monkeypatch, [anthropic.APIConnectionError(request=request)])
+    with pytest.raises(M.ClaudeFailed, match="API 오류"):
+        claude.analyze("x", timeout=8)
+
+
+def test_llm_settings(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    llm = M.Claude()._llm("choose", timeout=8)
+    assert llm.model == M.CLAUDE_MODEL == "claude-haiku-5-5"
+    assert llm.reasoning_effort == "low" and llm.max_tokens == 1000
+    assert llm.default_request_timeout == 8 and llm.max_retries == 1
+    assert M.Claude()._llm("analyze", timeout=30).reasoning_effort == "medium"
+
+
+def test_parse_search():
+    content = [
+        {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "q"}},
+        {"type": "web_search_tool_result", "tool_use_id": "s1", "content": [
+            {"type": "web_search_result", "url": "https://oo.co.kr", "title": "○○전자"},
+        ]},
+        {"type": "text", "text": "찾음"},
+    ]
+    assert M.parse_search(content, "찾음") == ("찾음", [{"url": "https://oo.co.kr", "title": "○○전자"}])
+    error = [{"type": "web_search_tool_result", "tool_use_id": "s1",
+              "content": {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}}]
+    with pytest.raises(M.ClaudeFailed, match="max_uses_exceeded"):
+        M.parse_search(error, "")
+
+
+@pytest.mark.live
+def test_live_analysis_example_1():
+    """실제 Claude로 예시 1의 분석 (키 필요, 몇 원 듦)."""
+    from agent.prompts import ANALYSIS_SYSTEM  # noqa: F401  (문장이 불러와지는지)
+
+    user = f"[지금 상황]\n연락만 받음\n[받은 글]\n<받은글>{EX1['masked']}</받은글>"
+    reply = M.Claude().analyze(user, timeout=30)
+    assert reply.value["유형"] in {t for t in Analysis.model_fields["유형"].annotation.__args__}

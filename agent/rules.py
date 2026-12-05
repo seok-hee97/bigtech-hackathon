@@ -1,0 +1,101 @@
+"""rules/ 표 7개 읽기 (구현 상세 명세 2장).
+
+점수, 위험 요소의 공식 근거, 질문, 대응, 연락처는 코드가 아니라 이 표에 둡니다.
+읽을 때 가운뎃점을 U+00B7로 맞춥니다 (인용문 quote는 원문 그대로).
+"""
+
+from __future__ import annotations
+
+import csv
+import tomllib
+from functools import cache
+from pathlib import Path
+
+from agent.state import normalize_dot
+
+RULES_DIR = Path(__file__).resolve().parents[1] / "rules"
+
+# 가운뎃점을 맞추는 열 (이름표 값이 들어가는 열)
+NAME_COLUMNS = {"name", "grade", "grade_alt", "type", "button", "factor", "cell", "sent"}
+
+
+def _read_csv(name: str) -> list[dict]:
+    with open(RULES_DIR / name, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    for row in rows:
+        for key in NAME_COLUMNS & row.keys():
+            row[key] = normalize_dot(row[key].strip())
+    return rows
+
+
+def split(value: str) -> list[str]:
+    return [v.strip() for v in value.split("|") if v.strip()]
+
+
+def _sources(row: dict) -> list[dict]:
+    return [{"name": n, "url": u} for n, u in zip(split(row["basis"]), split(row["basis_url"]))]
+
+
+@cache
+def factors() -> dict[str, dict]:
+    """이름 → {grade, grade_alt, detector, meaning, sources: [{name, url}], quote, checked_on}."""
+    out = {}
+    for row in _read_csv("factors.csv"):
+        out[row["name"]] = {**row, "sources": _sources(row)}
+    return out
+
+
+@cache
+def questions() -> dict[str, dict]:
+    """qid → {qid, type, question, multi, buttons: [{button, factor, exclusive}]}."""
+    out: dict[str, dict] = {}
+    for row in sorted(_read_csv("questions.csv"), key=lambda r: (r["qid"], int(r["order"]))):
+        q = out.setdefault(
+            row["qid"],
+            {"qid": row["qid"], "type": row["type"], "question": row["question"],
+             "multi": row["multi"] == "1", "buttons": []},
+        )
+        q["buttons"].append(
+            {"button": row["button"], "factor": row["factor"], "exclusive": row["exclusive"] == "1"}
+        )
+    return out
+
+
+def question_for(type_: str) -> dict:
+    """유형에 맞는 질문 (명세 6.6). 없으면 '모름'의 질문."""
+    by_type = {q["type"]: q for q in questions().values()}
+    return by_type.get(type_, by_type["모름"])
+
+
+@cache
+def guide() -> dict[str, list[dict]]:
+    """칸 이름 → 할 일 줄 목록 (order 순). 줄마다 contacts는 id 목록, sources는 근거 목록."""
+    out: dict[str, list[dict]] = {}
+    for row in sorted(_read_csv("guide.csv"), key=lambda r: (r["cell"], int(r["order"]))):
+        out.setdefault(row["cell"], []).append(
+            {**row, "order": int(row["order"]), "contacts": split(row["contacts"]),
+             "sources": _sources(row)}
+        )
+    return out
+
+
+@cache
+def contacts() -> dict[str, dict]:
+    return {row["id"]: row for row in _read_csv("contacts.csv")}
+
+
+@cache
+def score_config() -> dict:
+    with open(RULES_DIR / "score.toml", "rb") as f:
+        return tomllib.load(f)
+
+
+@cache
+def domains(name: str) -> frozenset[str]:
+    """shorteners 또는 platforms의 등록 도메인 목록."""
+    out = set()
+    for line in (RULES_DIR / f"{name}.txt").read_text(encoding="utf-8").splitlines():
+        value = line.split("#", 1)[0].strip().lower()
+        if value:
+            out.add(value)
+    return frozenset(out)
