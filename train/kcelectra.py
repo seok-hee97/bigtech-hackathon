@@ -1,10 +1,11 @@
 """TF-IDF + 로지스틱 회귀와 KcELECTRA 학습 (기획서 6.1, 부록 D 7단계). **RunPod에서만 돌립니다.**
 
-읽는 것 (모두 가린 글):
+읽는 것 (모두 가린 글. RunPod에는 가린 글만 올림, 부록 D.1):
   data/processed/{train,tune,test}.jsonl   train/split.py가 만든 공개 데이터
   data/synthetic/synth.jsonl               train/synth.py가 만든 합성 글 (있으면 학습 쪽에만)
-  data/eval/normal50.jsonl                 팀이 쓴 정상 50건 {"id", "text"} (기준값에만, 학습에 넣지 않음)
-  data/eval/scenarios.jsonl                --final일 때 비슷한 학습 글을 빼는 데만
+  data/upload/normal50.jsonl               팀이 쓴 정상 50건을 가린 것 (기준값에만, 학습에 넣지 않음)
+  data/upload/refs.json                    시나리오·조정 글을 가린 것과 T1 정상 글의 기관 이름 (--final에서 빼는 데만)
+  data/upload/은 노트북에서 `--prepare`로 만듭니다 (data/eval/의 원래 글을 서비스와 같은 mask로 가림).
 
 쓰는 것 (노트북의 models/로 옮김):
   models/kcelectra/       모델과 토크나이저
@@ -12,6 +13,7 @@
   models/threshold.json   {"kcelectra": 기준값, "tfidf": 기준값}
   models/report.json      설정, 건수, 시험 쪽·T2의 재현율과 오경보율
 
+python -m train.kcelectra --prepare  # 노트북: 팀이 쓴 글을 가려 data/upload/에 (RunPod에 올림)
 python -m train.kcelectra            # 1차 (시나리오 전)
 python -m train.kcelectra --final    # 최종: 시나리오·조정 글과 85% 이상 비슷한 학습 글, T1에 쓴 잡알리오 기관의 공고를 뺌
 """
@@ -30,6 +32,7 @@ from rapidfuzz import fuzz, process
 
 from agent.privacy import group_key, mask
 from train.split import SIMILAR
+from train.synth import check_marks
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -75,18 +78,40 @@ def same_inst(a: str, b: str) -> bool:
     return bool(a) and norm(a) == norm(b)
 
 
+def prepare(data: Path = DATA) -> dict:
+    """노트북에서: 팀이 쓴 정상 50건과 시나리오·조정 글을 서비스의 mask로 가려 data/upload/에 적음.
+
+    기준값은 서비스처럼 가린 글로 정해야 하고(전화번호·메신저 ID가 그대로면 모양이 다름, 5장 전처리 4),
+    RunPod에는 가린 글만 올립니다 (부록 D.1). 원래 글(data/eval/)은 노트북에만 둡니다.
+    """
+    out = data / "upload"
+    out.mkdir(parents=True, exist_ok=True)
+    normal = [{"id": r["id"], "text": mask(r["text"])["masked_text"]} for r in read_jsonl(data / "eval" / "normal50.jsonl")]
+    (out / "normal50.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in normal),
+                                        encoding="utf-8")
+    texts, insts = scenario_refs(data / "eval" / "scenarios.jsonl")
+    (out / "refs.json").write_text(json.dumps({"texts": texts, "t1_insts": sorted(insts)}, ensure_ascii=False),
+                                   encoding="utf-8")
+    return {"normal50": len(normal), "refs": len(texts), "t1_insts": len(insts)}
+
+
 def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
     """쪽마다 글 목록과 뺀 건수."""
     sets = {side: read_jsonl(data / "processed" / f"{side}.jsonl") for side in ("train", "tune", "test")}
     synth = read_jsonl(data / "synthetic" / "synth.jsonl")
-    sets["train"] = sets["train"] + [{**r, "source": "synthetic"} for r in synth]
-    sets["normal50"] = [{**r, "label": 0, "source": "team"} for r in read_jsonl(data / "eval" / "normal50.jsonl")]
-    removed = {"synthetic": len(synth)}
+    wrong, _ = check_marks(data / "synthetic" / "check.csv")  # 사람이 '틀림'으로 표시한 합성 글은 뺌 (B.3의 5)
+    kept = [r for r in synth if r["id"] not in wrong]
+    sets["train"] = sets["train"] + [{**r, "source": "synthetic"} for r in kept]
+    sets["normal50"] = [{**r, "label": 0, "source": "team"} for r in read_jsonl(data / "upload" / "normal50.jsonl")]
+    removed = {"synthetic": len(kept), "synthetic_wrong": len(synth) - len(kept)}
     refs = [r["text"] for side in ("tune", "test") for r in sets[side]]
     if final:
-        scen, insts = scenario_refs(data / "eval" / "scenarios.jsonl")
+        ref_file = data / "upload" / "refs.json"
+        loaded = json.loads(ref_file.read_text(encoding="utf-8")) if ref_file.exists() else {}
+        scen, insts = loaded.get("texts", []), set(loaded.get("t1_insts", []))
         if not scen:
-            raise SystemExit("--final인데 data/eval/scenarios.jsonl이 없습니다 (8단계)")
+            raise SystemExit("--final인데 data/upload/refs.json에 시나리오가 없습니다 "
+                             "(노트북에서 8단계 시나리오를 쓴 뒤 python -m train.kcelectra --prepare)")
         refs += scen
         before = len(sets["train"])
         sets["train"] = [r for r in sets["train"]
@@ -228,10 +253,14 @@ def main() -> None:
     import joblib
 
     parser = argparse.ArgumentParser()
+    parser.add_argument("--prepare", action="store_true", help="노트북: 팀이 쓴 글을 가려 data/upload/에 (학습 안 함)")
     parser.add_argument("--final", action="store_true")
     parser.add_argument("--base", default=BASE_MODEL)
     parser.add_argument("--out", type=Path, default=MODELS)
     args = parser.parse_args()
+    if args.prepare:
+        print(f"가려서 적음 (data/upload/): {prepare()}")
+        return
 
     sets, removed = gather(args.final)
     tune_normal = [r for r in sets["tune"] if r["label"] == 0]
@@ -240,7 +269,7 @@ def main() -> None:
     if not sets["normal50"]:
         print("주의: 팀이 쓴 정상 50건이 없어 조정 쪽 정상만으로 기준값을 정합니다 (1차만 허용)")
         if args.final:
-            raise SystemExit("--final에는 data/eval/normal50.jsonl이 필요합니다")
+            raise SystemExit("--final에는 data/upload/normal50.jsonl이 필요합니다 (노트북에서 --prepare)")
     args.out.mkdir(parents=True, exist_ok=True)
     t2 = t2_ids()
     report = {"base": args.base, "config": CONFIG, "final": args.final, "removed": removed,

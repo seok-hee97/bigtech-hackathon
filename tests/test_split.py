@@ -22,6 +22,8 @@ def test_clean_removes_report_traces():
     assert clean("부업 안내_x000D_\nSMS/-") == "부업 안내"
     assert clean("부업 안내_x000D_\nMMS/null") == "부업 안내"
     assert clean("하루 30분 업무_x000D_\nMMS/프리랜서 모집") == "프리랜서 모집 하루 30분 업무"
+    assert clean("수수료 절대 없음MMS/[제목없음]") == "수수료 절대 없음"  # 줄바꿈 없이 붙은 흔적
+    assert clean("교육비 일체 없음.MMS/안녕하세요") == "안녕하세요 교육비 일체 없음."
 
 
 def distinct(seed: int, n: int = 30) -> str:

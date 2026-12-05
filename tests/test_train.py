@@ -65,8 +65,28 @@ def test_gather_needs_both_labels_and_final_drops_t1_institution(tmp_path):
                 "inputs": {"links": [], "company": "(주)한국가상공단", "biz_no": "", "country": ""},
                 "gold": {"scam": False}}
     write_jsonl(tmp_path / "eval" / "scenarios.jsonl", [scenario])
+    with pytest.raises(SystemExit):  # 원래 글은 읽지 않음: --prepare로 가린 것만
+        kcelectra.gather(final=True, data=tmp_path)
+    kcelectra.prepare(tmp_path)
     sets, removed = kcelectra.gather(final=True, data=tmp_path)
     assert removed["t1_inst"] == 1 and all(r["source"] != "jobalio" for r in sets["train"])
+
+
+def test_prepare_masks_team_texts_before_upload(tmp_path):
+    # 기준값을 정하는 정상 50건도 서비스와 같은 mask로 가린 글이어야 함 (5장 전처리 4, 부록 D.1)
+    write_jsonl(tmp_path / "eval" / "normal50.jsonl",
+                [{"id": "n01", "text": "[Web발신] 주말 카페 알바 구해요 010-1234-5678 카톡 아이디 cafe_boss 로 연락"}])
+    write_jsonl(tmp_path / "eval" / "scenarios.jsonl", [{
+        "id": "t1_s01", "set": "t1", "text": "서류 전달 알바 일당 15만 원 담당자 010-9876-5432",
+        "inputs": {"links": [], "company": "", "biz_no": "", "country": ""}, "gold": {"scam": True}}])
+    counts = kcelectra.prepare(tmp_path)
+    assert counts == {"normal50": 1, "refs": 1, "t1_insts": 0}
+    uploaded = (tmp_path / "upload" / "normal50.jsonl").read_text(encoding="utf-8") + \
+        (tmp_path / "upload" / "refs.json").read_text(encoding="utf-8")
+    for raw in ("010-1234-5678", "cafe_boss", "Web발신", "010-9876-5432"):
+        assert raw not in uploaded, raw
+    assert "[전화1]" in uploaded
+    assert kcelectra.read_jsonl(tmp_path / "upload" / "normal50.jsonl")[0]["text"].startswith("주말 카페 알바")
 
 
 def cards():
@@ -113,3 +133,34 @@ def test_synth_generate_uses_ollama_and_strips_fences():
     job = {"id": "synth:0007", "label": 1, "type": "선입금", "card": "c0", "form": "문자"}
     assert synth.generate(job, c, "gemma", http=http) == "안녕하세요 선입금 안내드립니다"
     assert http.sent["model"] == "gemma" and http.sent["options"]["seed"] == synth.SEED + 7
+
+
+def test_synth_style_is_same_for_both_labels():
+    # 맞춤법 틀림·이모티콘을 한쪽에만 허용하면 모델이 그 표시로 나눌 수 있음 (5장 전처리)
+    card = {"type": "선입금", "method": "수법", "words": ["말"], "demands": ["요구"]}
+    assert synth.STYLE in synth.scam_prompt(card, "문자") and synth.STYLE in synth.normal_prompt("알바 모집", "문자")
+
+
+def test_synth_checked_wrong_rows_and_changed_plan(tmp_path):
+    check = tmp_path / "synthetic" / "check.csv"
+    check.parent.mkdir(parents=True)
+    check.write_text("id,label,type,card,form,text,틀림(o),이유\n"
+                     "synth:0000,1,선입금,c0,문자,글,o,정상처럼 보임\nsynth:0001,0,정상,x,문자,글,,\n", encoding="utf-8-sig")
+    assert synth.check_marks(check) == ({"synth:0000"}, 2)
+    # 사람이 틀렸다고 한 합성 글은 학습에서 뺌
+    write_jsonl(tmp_path / "processed" / "train.jsonl", [
+        {"id": "laworder:1", "source": "laworder", "label": 1, "text": "재택 부업 수당 당일 지급 카톡 문의"},
+        {"id": "jobalio:9", "source": "jobalio", "label": 0, "inst": "가", "text": "신입 채용 공고 응시 자격 서류 전형"}])
+    for side in ("tune", "test"):
+        write_jsonl(tmp_path / "processed" / f"{side}.jsonl", [])
+    write_jsonl(tmp_path / "synthetic" / "synth.jsonl", [
+        {"id": "synth:0000", "label": 1, "text": "교육비 먼저 보내 주시면 바로 일 시작 가능해요"},
+        {"id": "synth:0001", "label": 0, "text": "편의점 주말 알바 구합니다 시급 만 원 매장으로 연락 주세요"}])
+    sets, removed = kcelectra.gather(final=False, data=tmp_path)
+    assert removed["synthetic"] == 1 and removed["synthetic_wrong"] == 1
+    assert "synth:0000" not in {r["id"] for r in sets["train"]}
+    # 카드가 바뀌어 계획이 다시 섞이면 이미 만든 글과 맞지 않음 → --restart
+    jobs = synth.plan(cards())
+    made = [{**jobs[0], "text": "x"}]
+    assert synth.plan_changed(made, jobs) == []
+    assert synth.plan_changed([{**made[0], "card": "다른 카드"}], jobs) == [jobs[0]["id"]]

@@ -56,7 +56,7 @@ def short(text: str) -> str:
 
 # ── 전처리 1: 신고 흔적 지우기 ───────────────────────────
 
-TAIL = re.compile(r"\n\s*(?:MMS|SMS|LMS)/([^\n]*)\s*$")
+TAIL = re.compile(r"\s*(?:MMS|SMS|LMS)/([^\n]*)\s*$")  # 줄바꿈 없이 글 끝에 붙은 것도 (2건)
 
 
 def clean(raw: str) -> str:

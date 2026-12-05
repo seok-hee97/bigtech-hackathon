@@ -8,8 +8,10 @@ Claude가 만든 글은 학습에 쓰지 않습니다 (6.1). 합성 글은 KcELE
 쓰는 것: data/synthetic/synth.jsonl  {"id", "label", "type", "card", "form", "text"} (text는 mask로 가린 글)
         data/synthetic/check.csv     사람이 볼 표 (--first)
 
-python -m train.synth --model gemma4:31b --first 100   # 먼저 100건 → 사람이 봄 (5% 넘게 틀리면 문장을 고침)
-python -m train.synth --model gemma4:31b               # 600건 (사기 300 / 정상 300)
+python -m train.synth --model gemma4:31b --first 100   # 먼저 100건 → 사람이 check.csv의 '틀림(o)'에 표시
+python -m train.synth --model gemma4:31b               # 600건 (사기 300 / 정상 300). 5% 넘게 틀렸으면 멈춤
+python -m train.synth --model gemma4:31b --restart --first 100   # 카드·문장을 고친 뒤: 만든 글을 지우고 다시
+'틀림'으로 표시한 글은 학습에서 뺍니다 (train/kcelectra.py). 카드가 바뀌면 만든 글의 계획과 달라지므로 --restart로 다시 만듭니다.
 모델 이름은 RunPod에서 `ollama list`로 확인합니다.
 """
 
@@ -51,6 +53,11 @@ PLAIN = (
     "학원·과외 강사 모집",
 )
 
+MAX_WRONG = 0.05  # 사람이 본 글 중 틀린 비율이 이보다 크면 방법을 고침 (B.3의 5)
+# 말투는 사기·정상에 같게: 한쪽에만 맞춤법 틀림·이모티콘을 허용하면 모델이 그것만 보고 나눌 수 있음 (5장 전처리 1·5)
+STYLE = ("공고문처럼 딱딱하게 쓰지 말고 사람이 직접 보내는 말투로 씁니다. "
+         "맞춤법을 조금 틀리거나 이모티콘·기호를 써도 됩니다. 길이는 100~600자.")
+
 SYSTEM = (
     "당신은 구직 사기 탐지 모델의 학습 데이터를 만드는 도우미입니다. 요청한 모양의 한국어 글 한 편만 씁니다. "
     "설명, 제목, 따옴표, 머리말 없이 글만 씁니다. 사람 이름, 전화번호, 계좌, 링크는 그럴듯하게 지어냅니다. "
@@ -63,8 +70,7 @@ def scam_prompt(card: dict, form: str) -> str:
         f"아래 수법을 쓰는 구직 사기 {form}를 한 편 쓰세요. 피해자에게 처음 보내는 글입니다.\n"
         f"- 유형: {card['type']}\n- 수법: {card['method']}\n"
         f"- 쓰는 말 (그대로 다 쓰지 말고 비슷하게): {', '.join(card.get('words', []))}\n"
-        f"- 요구하는 것: {', '.join(card.get('demands', []))}\n"
-        "길이는 100~600자. 맞춤법을 조금 틀리거나 이모티콘·기호를 써도 됩니다."
+        f"- 요구하는 것: {', '.join(card.get('demands', []))}\n{STYLE}"
     )
 
 
@@ -72,7 +78,7 @@ def normal_prompt(kind: str, form: str) -> str:
     return (
         f"정상적인 구인·채용 {form}를 한 편 쓰세요: {kind}.\n"
         "사기가 아닌 실제로 있을 법한 글입니다. 돈을 먼저 내라고 하거나, 통장·카드를 빌려 달라거나, "
-        "현금을 받아 전달하라고 하지 않습니다. 길이는 100~600자."
+        f"현금을 받아 전달하라고 하지 않습니다. {STYLE}"
     )
 
 
@@ -123,18 +129,44 @@ def load_cards(path: Path = DATA / "cards.jsonl", reports: Path = DATA / "split"
     return cards
 
 
+def check_marks(path: Path = OUT_DIR / "check.csv") -> tuple[set[str], int]:
+    """사람이 본 표에서 '틀림(o)'에 표시한 id와 본 건수."""
+    if not path.exists():
+        return set(), 0
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    return {r["id"] for r in rows if (r.get("틀림(o)") or "").strip()}, len(rows)
+
+
+def plan_changed(made: list[dict], jobs: list[dict]) -> list[str]:
+    """이미 만든 글 중 지금 계획과 유형·카드·모양이 다른 id (카드가 바뀌면 계획이 다시 섞임)."""
+    planned = {j["id"]: j for j in jobs}
+    keys = ("label", "type", "card", "form")
+    return [r["id"] for r in made if r["id"] in planned and any(r.get(k) != planned[r["id"]][k] for k in keys)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True, help="ollama list의 이름 (Gemma 4 31B, 메모리가 모자라면 26B)")
     parser.add_argument("--first", type=int, default=0, help="먼저 n건만 만들어 사람이 봄")
+    parser.add_argument("--restart", action="store_true", help="방법을 고친 뒤: 만든 글과 check.csv를 지우고 처음부터")
     args = parser.parse_args()
 
     cards = load_cards()
     jobs = plan(list(cards.values()), args.first or None)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / "synth.jsonl"
-    done = {r["id"] for r in map(json.loads, filter(str.strip, path.read_text(encoding="utf-8").splitlines()))} \
-        if path.exists() else set()
+    if args.restart:
+        path.unlink(missing_ok=True)
+        (OUT_DIR / "check.csv").unlink(missing_ok=True)
+    wrong, seen = check_marks()
+    if not args.first and seen and len(wrong) > MAX_WRONG * seen:
+        raise SystemExit(f"사람이 본 {seen}건 중 {len(wrong)}건이 틀림 (5% 넘음): 카드나 문장을 고치고 --restart로 다시 만드세요")
+    made = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] \
+        if path.exists() else []
+    if changed := plan_changed(made, plan(list(cards.values()))):
+        raise SystemExit(f"이미 만든 글 {len(changed)}건의 계획이 지금과 다름 (카드가 바뀜): --restart로 다시 만드세요")
+    done = {r["id"] for r in made}
     with open(path, "a", encoding="utf-8") as f:
         for job in jobs:
             if job["id"] in done:
