@@ -33,6 +33,11 @@ KST = timezone(timedelta(hours=9))
 NTS_URL = "https://api.odcloud.kr/api/nts-businessman/v1/status"
 NPS_URL = "http://apis.data.go.kr/B552015/NpsBplcInfoInqireServiceV2"
 MOFA_URL = "https://apis.data.go.kr/1262000/TravelAlarmService2/getTravelAlarmList2"
+MOFA_PAGE = "https://www.0404.go.kr/ntnSafetyInfo/{idx}/detail"  # 0404 국가 페이지 (국가 번호는 countries.csv)
+# 월드잡플러스 해외취업 모집공고 (15086630). XML만, 회사명 부분 일치. 안내서는 http (https 먼저 시도)
+WORLDJOB_URLS = ("https://apis.data.go.kr/B490007/worldjob31/openApi31",
+                 "http://apis.data.go.kr/B490007/worldjob31/openApi31")
+UNKNOWN = "모름"
 IANA_RDAP = "https://data.iana.org/rdap/dns.json"
 
 SOURCES = {
@@ -40,6 +45,7 @@ SOURCES = {
     "nps": {"name": "국민연금 가입 사업장", "url": "https://www.data.go.kr/data/3046071/openapi.do"},
     "kisa": {"name": "KISA 피싱사이트 목록", "url": "https://www.data.go.kr/data/15143094/fileData.do"},
     "mofa": {"name": "외교부 여행경보", "url": "https://www.0404.go.kr"},
+    "worldjob": {"name": "월드잡플러스 해외취업 모집공고", "url": "https://www.data.go.kr/data/15086630/openapi.do"},
     "rdap": {"name": "RDAP 도메인 등록 정보", "url": "https://data.iana.org/rdap/dns.json"},
 }
 # 고정 결과(시험·시연)에 붙이는 출처: 그 도구가 실제로 조회하는 곳 (명세 6.1)
@@ -77,6 +83,18 @@ def same_name(a: str, b: str) -> bool:
         return re.sub(r"\(주\)|㈜|주식회사|\s", "", x or "")
 
     return bool(clean(a)) and clean(a) == clean(b)
+
+
+def worldjob_companies(xml_text: str) -> list[str]:
+    """월드잡플러스 XML의 회사 이름(entNm) 목록. 태그 대소문자는 따지지 않음. 오류 코드면 ValueError."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(xml_text)
+    tags = {el.tag.lower(): (el.text or "").strip() for el in root.iter()}
+    code = tags.get("err_cd") or tags.get("resultcode") or tags.get("returnreasoncode") or "00"
+    if code not in ("00", "0"):
+        raise ValueError(f"월드잡플러스 오류 {code}")
+    return [(el.text or "").strip() for el in root.iter() if el.tag.lower() == "entnm"]
 
 
 def url_key(url: str) -> str:
@@ -306,30 +324,76 @@ class Tools:
     # ── 해외 확인 (명세 6.4) ──
 
     def check_overseas(self, state: dict, conf: dict):
+        """여행경보 (명세 6.4)와 월드잡플러스 공고 (12단계 선택).
+
+        나라 이름은 countries.csv로 ISO 2자리를 찾아 조회합니다 (API의 이름이 '미합중국'처럼 다름).
+        지금 API는 경보가 있는 나라만 돌려주므로, 나라를 찾았는데 0줄이면 '경보 없음'(단계 0)입니다.
+        """
         country = state["targets"].get("country", "")
-        result = {"국가": country, "단계": FAILED, "범위": "", "작성일": ""}
-        if not self.key or not country:
-            return result, [SOURCES["mofa"]], {}, []
-        params = {"serviceKey": self.key, "returnType": "JSON", "numOfRows": 10, "pageNo": 1,
-                  "cond[country_nm::EQ]": country}
+        row = rules.country(country)
+        result = {"국가": country, "단계": FAILED, "범위": "", "지역": "", "작성일": ""}
+        page = MOFA_PAGE.format(idx=row["idx_0404"]) if row and row["idx_0404"] else SOURCES["mofa"]["url"]
+        sources = [{"name": SOURCES["mofa"]["name"], "url": page}]
+        notes: list[str] = []
+        if row is None:
+            notes.append(f"해외 확인: 나라 이름을 찾지 못함 ({country})")
+        elif row["iso2"] == "KR":
+            result["단계"] = 0
+        elif self.key:
+            result.update(self.travel_alarm(row["iso2"]))
+        company = company_name(state)
+        if company:
+            result["월드잡공고"], worldjob_notes = self.worldjob(company)
+            sources.append(SOURCES["worldjob"])
+            notes += worldjob_notes
+        return result, sources, {}, notes
+
+    def travel_alarm(self, iso2: str) -> dict:
+        params = {"serviceKey": self.key, "returnType": "JSON", "numOfRows": 50, "pageNo": 1,
+                  "cond[country_iso_alp2::EQ]": iso2}
         try:
             r = self.http.get(MOFA_URL, params=params, timeout=TIMEOUT)
             r.raise_for_status()
             body = r.json()
-            items = body.get("data") or body.get("response", {}).get("body", {}).get("items", {}).get("item", [])
-            rows = items if isinstance(items, list) else [items]
+            if "data" in body:  # 예전 모양
+                items = body.get("data")
+            else:
+                head = body["response"].get("header") or {}
+                if str(head.get("resultCode", "0")) not in ("0", "00"):  # 키 오류 등
+                    return {}
+                items = ((body["response"].get("body") or {}).get("items") or {})
+                items = items.get("item", []) if isinstance(items, dict) else items
+            rows = items if isinstance(items, list) else [items] if items else []
             rows = [x for x in rows if str(x.get("alarm_lvl") or "").isdigit()]
-        except (requests.RequestException, ValueError, AttributeError, TypeError):
-            return result, [SOURCES["mofa"]], {}, []
-        if rows:
-            top = max(int(x["alarm_lvl"]) for x in rows)
-            at_top = [x for x in rows if int(x["alarm_lvl"]) == top]
-            result.update({
-                "단계": top,
-                "범위": "전체" if any(x.get("region_ty") == "전체" for x in at_top) else "일부",
-                "작성일": str(at_top[0].get("written_dt") or ""),
-            })
-        return result, [SOURCES["mofa"]], {}, []
+        except (requests.RequestException, ValueError, AttributeError, TypeError, KeyError):
+            return {}
+        if not rows:
+            return {"단계": 0}  # 경보가 없는 나라
+        top = max(int(x["alarm_lvl"]) for x in rows)
+        at_top = [x for x in rows if int(x["alarm_lvl"]) == top]
+        whole = any(x.get("region_ty") == "전체" for x in at_top)
+        return {
+            "단계": top,
+            "범위": "전체" if whole else "일부",
+            "지역": "" if whole else " / ".join(str(x.get("remark") or "").strip() for x in at_top)[:300],
+            "작성일": str(at_top[0].get("written_dt") or ""),
+        }
+
+    def worldjob(self, company: str) -> tuple[str, list[str]]:
+        """같은 이름의 회사 공고가 있는지: 있음 / 없음 / 모름. 선택 기능이라 실패해도 '확인 부족'으로 만들지 않음."""
+        if not self.key:
+            return UNKNOWN, []
+        params = {"serviceKey": self.key, "pageNo": 1, "numOfRows": 100, "searchEntNm": company}
+        for url in WORLDJOB_URLS:
+            try:
+                r = self.http.get(url, params=params, timeout=TIMEOUT)
+                r.raise_for_status()
+                names = worldjob_companies(r.text)
+            except (requests.RequestException, ValueError) as e:
+                last = type(e).__name__
+                continue
+            return ("있음" if any(same_name(n, company) for n in names) else "없음"), []
+        return UNKNOWN, [f"월드잡플러스 조회 실패 ({last})"]
 
     # ── 웹 검색 (명세 6.5) ──
 

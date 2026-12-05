@@ -250,18 +250,82 @@ def mofa(rows):
 
 
 def test_check_overseas(tmp_path):
-    rows = [{"country_nm": "캄보디아", "alarm_lvl": "2", "region_ty": "일부", "written_dt": "2026-07-09"},
-            {"country_nm": "캄보디아", "alarm_lvl": "3", "region_ty": "일부", "written_dt": "2026-07-09"}]
-    t = tools(tmp_path, {"TravelAlarmService2": mofa(rows)})
-    result, *_ = t.check_overseas(make_state("캄보디아 고수익 알바", {"country": "캄보디아"}), {})
-    assert result == {"국가": "캄보디아", "단계": 3, "범위": "일부", "작성일": "2026-07-09"}
+    rows = [{"country_nm": "캄보디아", "alarm_lvl": "2", "region_ty": "일부", "remark": "시하누크빌 주", "written_dt": None},
+            {"country_nm": "캄보디아", "alarm_lvl": "3", "region_ty": "일부", "remark": "태국 국경 50km", "written_dt": None}]
+    seen = []
+    t = tools(tmp_path, {"TravelAlarmService2": lambda kw: seen.append(kw["params"]) or mofa(rows)})
+    result, sources, _, notes = t.check_overseas(make_state("캄보디아 고수익 알바", {"country": "캄보디아"}), {})
+    assert result == {"국가": "캄보디아", "단계": 3, "범위": "일부", "지역": "태국 국경 50km", "작성일": ""}
+    assert seen[0]["cond[country_iso_alp2::EQ]"] == "KH"  # 이름이 아니라 ISO로 조회
+    assert sources[0]["url"] == "https://www.0404.go.kr/ntnSafetyInfo/259/detail" and notes == []
 
 
-@pytest.mark.parametrize("route", [mofa([]), requests.Timeout("t"), Resp(status=500)])
+def test_check_overseas_no_alert_and_names(tmp_path):
+    # 지금 API는 경보가 있는 나라만 줌: 나라를 찾았는데 0줄이면 경보 없음
+    seen = []
+    t = tools(tmp_path, {"TravelAlarmService2": lambda kw: seen.append(kw["params"]) or mofa([])})
+    result, *_ = t.check_overseas(make_state("미국 현지 채용 안내 메일입니다", {"country": "미국"}), {})
+    assert result["단계"] == 0 and seen[0]["cond[country_iso_alp2::EQ]"] == "US"  # API 이름은 '미합중국'
+    old = Resp({"data": [{"alarm_lvl": 2, "region_ty": "전체", "remark": None, "written_dt": "2024-08-01"}]})
+    t = tools(tmp_path, {"TravelAlarmService2": old})  # 예전 모양 (2024)
+    result, *_ = t.check_overseas(make_state("해외 고수익 알바 모집", {"country": "Cambodia"}), {})
+    assert (result["단계"], result["범위"], result["지역"]) == (2, "전체", "")
+
+
+def test_check_overseas_unknown_country(tmp_path):
+    t = tools(tmp_path, {})
+    result, sources, _, notes = t.check_overseas(make_state("해외 고수익 알바 모집", {"country": "아틀란티스"}), {})
+    assert result["단계"] == "조회 실패" and "나라 이름을 찾지 못함" in notes[0]
+    assert t.http.calls == [] and sources[0]["url"] == "https://www.0404.go.kr"
+
+
+@pytest.mark.parametrize("route", [requests.Timeout("t"), Resp(status=500),
+                                   Resp({"response": {"header": {"resultCode": "30", "resultMsg": "키 오류"}}})])
 def test_check_overseas_failures(tmp_path, route):
     t = tools(tmp_path, {"TravelAlarmService2": route})
     result, *_ = t.check_overseas(make_state("해외 고수익 알바 모집", {"country": "캄보디아"}), {})
     assert result["단계"] == "조회 실패"
+
+
+def worldjob_xml(*names, code="00"):
+    items = "".join(f"<ITEM><entNm>{n}</entNm><rctntcSj>공고</rctntcSj></ITEM>" for n in names)
+    return Resp(text=f"<WORLDJOB><HEADER><ERR_CD>{code}</ERR_CD></HEADER><BODY>{items}</BODY></WORLDJOB>")
+
+
+@pytest.mark.parametrize("route, expected, noted", [
+    (worldjob_xml("주식회사 한빛글로벌", "한빛글로벌물산"), "있음", False),
+    (worldjob_xml("한빛글로벌물산"), "없음", False),  # 부분 일치로 온 다른 회사
+    (worldjob_xml(code="99"), "모름", True),
+    (requests.ConnectionError("x"), "모름", True),
+])
+def test_worldjob(tmp_path, route, expected, noted):
+    t = tools(tmp_path, {"TravelAlarmService2": mofa([]), "worldjob31": route})
+    state = make_state("베트남 현지 채용 안내", {"country": "베트남", "company": "(주)한빛글로벌"})
+    result, sources, _, notes = t.check_overseas(state, {})
+    assert result["월드잡공고"] == expected and bool(notes) == noted
+    assert result["단계"] == 0  # 월드잡 실패는 '조회 실패'로 만들지 않음 (선택 기능)
+    assert sources[-1]["name"] == "월드잡플러스 해외취업 모집공고"
+    if isinstance(route, requests.ConnectionError):
+        assert sum("worldjob31" in c for c in t.http.calls) == 2  # https 다음 http
+
+
+def test_country_lookup():
+    from agent import rules
+
+    assert rules.country("미국")["iso2"] == "US" and rules.country("미합중국")["iso2"] == "US"
+    assert rules.country(" cambodia ")["idx_0404"] == "259" and rules.country("터키")["iso2"] == "TR"
+    assert rules.country("일본")["idx_0404"] == "183" and rules.country("아틀란티스") is None
+
+
+def test_overseas_result_line():
+    from agent.privacy import result_line
+
+    def line(r):
+        return result_line("check_overseas", {"results": {"check_overseas": {"result": r}}})
+
+    assert line({"국가": "일본", "단계": 0}).endswith("일본 여행경보 없음")
+    assert line({"국가": "캄보디아", "단계": 3, "범위": "일부", "지역": "태국 국경 50km", "월드잡공고": "없음"}).endswith(
+        "캄보디아 여행경보 3단계 (일부: 태국 국경 50km), 월드잡플러스에 같은 회사 공고 없음")
 
 
 # ── 웹 검색 ──────────────────────────────────────────────

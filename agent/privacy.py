@@ -484,8 +484,15 @@ def result_line(action: str, state: dict) -> str:
     if action == "check_overseas":
         level = r.get("단계")
         if not isinstance(level, int):
-            return f"{label}: {r.get('국가', '')} 여행경보 {level}"
-        return f"{label}: {r.get('국가', '')} 여행경보 {level}단계 ({r.get('범위', '')})"
+            text = f"{label}: {r.get('국가', '')} 여행경보 {level}"
+        elif level == 0:
+            text = f"{label}: {r.get('국가', '')} 여행경보 없음"
+        else:
+            where = f": {r['지역'][:120]}" if r.get("지역") else ""
+            text = f"{label}: {r.get('국가', '')} 여행경보 {level}단계 ({r.get('범위', '')}{where})"
+        if r.get("월드잡공고"):
+            text += f", 월드잡플러스에 같은 회사 공고 {r['월드잡공고']}"
+        return text
     if action == "search_web":
         found = r.get("회사찾음")
         if found not in ("있음", "없음"):

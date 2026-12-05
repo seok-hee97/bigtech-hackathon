@@ -1,4 +1,4 @@
-"""rules/ 표 7개 읽기 (구현 상세 명세 2장).
+"""rules/ 표 7개와 나라 표 읽기 (구현 상세 명세 2장).
 
 점수, 위험 요소의 공식 근거, 질문, 대응, 연락처는 코드가 아니라 이 표에 둡니다.
 읽을 때 가운뎃점을 U+00B7로 맞춥니다 (인용문 quote는 원문 그대로).
@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import tomllib
 from functools import cache
 from pathlib import Path
@@ -80,6 +81,24 @@ def guide() -> dict[str, list[dict]]:
 
 
 @cache
+@cache
+def countries() -> list[dict]:
+    """countries.csv: ISO 2자리, 외교부 표준 이름, 0404 이름과 국가 번호, 영어 이름, 다른 이름 (명세 2.7)."""
+    return _read_csv("countries.csv")
+
+
+def country(name: str) -> dict | None:
+    """나라 이름(한국어·영어·ISO 2자리·다른 이름) → countries.csv의 줄. 띄어쓰기와 대소문자는 따지지 않음."""
+    key = re.sub(r"\s", "", name or "").casefold()
+    if not key:
+        return None
+    for row in countries():
+        names = [row["iso2"], row["name"], row["name_0404"], row["english"], *split(row["aliases"])]
+        if key in {re.sub(r"\s", "", n).casefold() for n in names if n}:
+            return row
+    return None
+
+
 def contacts() -> dict[str, dict]:
     return {row["id"]: row for row in _read_csv("contacts.csv")}
 
