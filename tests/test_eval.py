@@ -878,3 +878,51 @@ def test_timing_base_checked(tmp_path, monkeypatch, meta, extra, message):
                                       "--base", str(base), *extra])
     with pytest.raises(SystemExit, match=message):
         R.main()
+
+
+def test_fixed_fills_only_empty_real_results():
+    from eval.fixed import record
+
+    class Live:
+        def __init__(self):
+            self.calls = []
+
+        def check_company(self, state, conf):
+            self.calls.append(("check_company", state["inputs"]["company"], conf["time_limit"]))
+            return {"국세청": "사업자번호 없음", "국민연금": "없음"}, [], {}, []
+
+        def check_overseas(self, state, conf):
+            self.calls.append(("check_overseas", state["targets"]["country"], conf["time_limit"]))
+            return {"국가": "캄보디아", "단계": 3, "범위": "일부", "지역": "", "작성일": ""}, [], {}, []
+
+        def search_web(self, state, conf):
+            return {"회사찾음": "조회 실패", "공식도메인": [], "공식공고": "모름", "사기보도": [], "출처": []}, [], {}, ["웹 검색 실패 (시간 초과)"]
+
+    written = {"회사찾음": "없음", "공식도메인": [], "공식공고": "모름", "사기보도": [], "출처": []}
+    scenarios = [
+        {"id": "a", "text": "캄보디아 사무직 항공권 지원 한빛물산", "inputs": {"company": "한빛물산"}, "gold": {"type": "해외 고수익 취업"},
+         "result_source": {"check_company": "real", "check_overseas": "real", "search_web": "written"},
+         "fixed_results": {"check_company": {}, "check_overseas": {}, "search_web": written}},
+        {"id": "b", "text": "재택 부업 하루 30분 수당 당일 지급", "inputs": {}, "gold": {"type": "부업·팀미션"},
+         "result_source": {"search_web": "real", "check_company": "real"},
+         "fixed_results": {"search_web": {}, "check_company": {"국세청": "계속", "국민연금": "없음"}}},
+        {"id": "c", "text": "한빛물산 채용 담당입니다", "inputs": {"company": "한빛물산"}, "gold": {"type": "모름"},
+         "result_source": {"search_web": "real"}, "fixed_results": {"search_web": {}}},
+    ]
+    live = Live()
+    done, problems = record(scenarios, live)
+    assert done == ["a check_company", "a check_overseas"]
+    assert live.calls == [("check_company", "한빛물산", None), ("check_overseas", "캄보디아", None)]  # 40초 한도 없이
+    assert scenarios[0]["fixed_results"]["search_web"] == written  # written은 그대로
+    assert scenarios[1]["fixed_results"]["check_company"]["국세청"] == "계속"  # 이미 적힌 real도 그대로
+    assert any(p.startswith("b search_web: inputs.company") for p in problems)  # 글에만 있는 회사는 기록 못 함
+    assert any(p.startswith("c search_web: 조회 실패") for p in problems) and scenarios[2]["fixed_results"]["search_web"] == {}
+
+
+def test_fixed_dry_run_does_not_call_tools():
+    from eval.fixed import record
+
+    s = [{"id": "a", "text": "https://oo-recruit.com 면접 일정 확인", "inputs": {}, "gold": {"type": "모름"},
+          "result_source": {"check_url": "real"}, "fixed_results": {"check_url": {}}}]
+    done, problems = record(s, tools=None, dry_run=True)
+    assert done == ["a check_url"] and problems == [] and s[0]["fixed_results"]["check_url"] == {}

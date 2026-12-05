@@ -222,3 +222,15 @@ def test_synth_checked_wrong_rows_and_changed_plan(tmp_path):
     made = [{**jobs[0], "text": "x"}]
     assert synth.plan_changed(made, jobs) == []
     assert synth.plan_changed([{**made[0], "card": "다른 카드"}], jobs) == [jobs[0]["id"]]
+
+
+def test_bundle_refuses_raw_data_and_env(tmp_path):
+    from train import bundle
+
+    bundle.check(["agent/state.py", "data/processed/train.jsonl", "data/upload/normal50.jsonl", "data/cards.jsonl"])
+    for bad in (".env", "data/laworder/a.csv", "data/eval/scenarios.jsonl", "data/jobalio/postings.jsonl"):
+        with pytest.raises(SystemExit, match="올리면 안 되는"):
+            bundle.check(["agent/state.py", bad])
+    (tmp_path / "data" / "processed").mkdir(parents=True)
+    (tmp_path / "data" / "processed" / "train.jsonl").write_text("{}\n", encoding="utf-8")
+    assert bundle.files_under(["data/processed", "data/cards.jsonl"], tmp_path) == ["data/processed/train.jsonl"]

@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# RunPod에서만 돌립니다 (기획서 부록 D 7단계, README '학습'). 노트북에서는 학습하지 않습니다.
+#
+# 노트북: python -m train.bundle → data/bundle/runpod_upload.tar.gz를 RunPod의 /workspace에 올림
+# RunPod:  mkdir -p /workspace/app && tar xzf /workspace/runpod_upload.tar.gz -C /workspace/app && cd /workspace/app
+#
+#   bash train/runpod.sh setup        # 패키지, GPU 확인, Ollama와 Gemma 4 (처음 한 번)
+#   bash train/runpod.sh first        # 합성 글 100건 → data/synthetic/check.csv를 노트북에서 표시
+#   bash train/runpod.sh synth        # 표시한 check.csv를 올린 뒤 600건까지
+#   bash train/runpod.sh train        # 1차 학습 (TF-IDF + KcELECTRA)
+#   bash train/runpod.sh final        # 최종 학습 (--prepare로 만든 data/upload/의 시나리오가 있어야 함)
+#   bash train/runpod.sh back         # data/bundle/runpod_back.tar.gz (합성 글 + models/)를 노트북으로
+#   bash train/runpod.sh clean        # 끝나면 RunPod의 데이터 지우기 (기획서 5장 개인정보 처리)
+#
+# GEMMA=gemma4:26b bash train/runpod.sh first   # 메모리가 모자라면 26B (ollama list로 이름 확인)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+GEMMA="${GEMMA:-gemma4:31b}"
+
+ollama_up() {
+  if ! curl -sf http://localhost:11434/api/tags >/dev/null; then
+    nohup ollama serve >/tmp/ollama.log 2>&1 &
+    for _ in $(seq 1 30); do curl -sf http://localhost:11434/api/tags >/dev/null && return 0; sleep 1; done
+    echo "Ollama가 켜지지 않았습니다 (/tmp/ollama.log)" >&2; exit 1
+  fi
+}
+
+case "${1:-}" in
+  setup)
+    # 이미지의 torch(CUDA 판)를 지키려고, torch가 있으면 requirements의 torch 줄은 빼고 깖 (README '학습')
+    if python -c "import torch" 2>/dev/null; then
+      grep -v '^torch==' requirements.txt > /tmp/requirements-runpod.txt
+      pip install -q -r /tmp/requirements-runpod.txt
+    else
+      pip install -q -r requirements.txt
+    fi
+    python -c "import torch; print('torch', torch.__version__, 'GPU', torch.cuda.is_available()); assert torch.cuda.is_available(), 'GPU 없음'"
+    command -v ollama >/dev/null || curl -fsSL https://ollama.com/install.sh | sh
+    ollama_up
+    ollama pull "$GEMMA"
+    ollama list
+    ;;
+  first)
+    ollama_up
+    python -m train.synth --model "$GEMMA" --first 100
+    echo "→ data/synthetic/check.csv를 노트북으로 받아 '틀림(o)' 칸을 모두 표시한 뒤 다시 올리고: bash train/runpod.sh synth"
+    ;;
+  synth)
+    ollama_up
+    python -m train.synth --model "$GEMMA"
+    ;;
+  train)
+    python -m train.kcelectra
+    ;;
+  final)
+    test -f data/upload/refs.json || { echo "data/upload/refs.json 없음: 노트북에서 python -m train.kcelectra --prepare 뒤 다시 올림" >&2; exit 1; }
+    python -m train.kcelectra --final
+    ;;
+  back)
+    python -m train.bundle --back
+    ;;
+  clean)
+    rm -rf data/processed data/upload data/cards.jsonl data/synthetic data/bundle models
+    echo "RunPod의 데이터와 모델을 지웠습니다 (노트북에 받아 두었는지 먼저 확인)"
+    ;;
+  *)
+    sed -n '2,17p' "$0"
+    exit 1
+    ;;
+esac
