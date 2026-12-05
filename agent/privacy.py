@@ -467,11 +467,20 @@ def result_line(action: str, state: dict) -> str:
     return f"{label}: {r}"
 
 
+def _done_line(d: dict, state: dict) -> str:
+    """행동 기록 한 줄: 결과, 고른 이유, 위험도 변화 (부록 A.8 State의 done)."""
+    line = result_line(d["action"], state)
+    extra = [f"고른 이유: {d['reason']}"] if d.get("reason") else []
+    if d.get("level_before") and d.get("level_after"):
+        extra.append(f"위험도 {d['level_before']} → {d['level_after']}")
+    return line + (f" ({', '.join(extra)})" if extra else "")
+
+
 def outbound(state: dict, choices: list[str]) -> str:
     """조사 고르기 호출의 입력. 번호표의 원래 값, 확률, 기준값은 넣지 않습니다."""
     analysis = state.get("analysis")
     targets = state.get("targets", {})
-    actions = [d["action"] for d in state.get("done", []) if d["action"] in TOOL_LABELS]
+    done = [d for d in state.get("done", []) if d["action"] in TOOL_LABELS]
     lines = [
         "[상황]", situation_text(state.get("situations", [])), "",
         "[분석 결과]",
@@ -479,9 +488,10 @@ def outbound(state: dict, choices: list[str]) -> str:
         f"위험 요소: {_factor_line(state.get('factors', {}), state.get('score', 0))}",
         f"회사: {', '.join(targets.get('companies', [])) or '없음'}",
         f"국가: {targets.get('country') or '없음'}", "",
-        "[조사 결과]", *([result_line(a, state) for a in actions] or ["아직 없음"]), "",
+        "[조사 결과]", *([_done_line(d, state) for d in done] or ["아직 없음"]), "",
         "[지금 상태]",
-        f"위험도: {state.get('level', '')}",
+        f"위험도: {state.get('level', '')}" + (f" (정한 요소: {', '.join(state['level_reason'])})"
+                                             if state.get("level_reason") else ""),
         f"고를 수 있는 행동: {', '.join(choices)}",
         "(도구는 각 1번, 질문은 1번)", "",
     ]

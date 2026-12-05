@@ -22,8 +22,10 @@ def test_injection_rule_everywhere():
 def test_baseline_lists_14_factors():
     for name in TEXT_FACTORS:
         assert f"- {name}:" in prompts.BASELINE_FACTORS
-    for t in ScamType:
-        assert t.value in prompts.BASELINE_TYPES
+    # 유형도 A·B의 분석 문장과 같은 정의를 줌 (부록 C.1)
+    for t, meaning in prompts.TYPE_DEFINITIONS.items():
+        assert f"- {t.value}: {meaning}" in prompts.BASELINE_TYPES
+        assert f"- {t.value}: {meaning}" in prompts.ANALYSIS_SYSTEM
 
 
 def test_choose_system_names_actions():

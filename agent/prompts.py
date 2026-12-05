@@ -104,7 +104,8 @@ BASELINE_TEMPLATE = """다음은 구직자가 받은 글입니다. 구직 사기
 
 아래 목록에서만 고르세요.
 - 위험도: 높음 / 주의 / 낮음
-- 유형: {types}
+- 유형 (맞는 것이 없거나 정상으로 보이면 '모름'):
+{types}
 - 위험 요소 (근거는 받은 글의 문장을 그대로):
 {factors}
 - 대응: 지금 상황에서 할 일을 순서대로, 연락처와 근거를 함께
@@ -113,5 +114,6 @@ BASELINE_TEMPLATE = """다음은 구직자가 받은 글입니다. 구직 사기
 
 JSON으로만 답하세요: {{"위험도": ..., "유형": ..., "위험요소": [{{"이름": ..., "근거": ...}}], "대응": [{{"할일": ..., "연락처": ..., "근거": ...}}]}}"""
 
-BASELINE_TYPES = " / ".join(TYPE_DEFINITIONS)
+# A·B의 분석 문장과 같은 유형 정의 (부록 C.1)
+BASELINE_TYPES = _bullets(TYPE_DEFINITIONS)
 BASELINE_FACTORS = _bullets({**FACTOR_DEFINITIONS, **CODE_FACTOR_DEFINITIONS})
