@@ -28,6 +28,14 @@ ollama_up() {
   fi
 }
 
+# 학습 전에 Gemma를 GPU에서 내림: 합성 글 뒤 Ollama가 Gemma를 21GB 붙잡고 있어 학습이 메모리 부족으로 멈춤 (3090, 2026-12-06)
+gemma_down() {
+  if command -v ollama >/dev/null && curl -sf http://localhost:11434/api/tags >/dev/null; then
+    ollama stop "$GEMMA" 2>/dev/null || true
+    sleep 3
+  fi
+}
+
 case "${1:-}" in
   setup)
     # 이미지의 torch(CUDA 판)를 지키려고, torch가 있으면 requirements의 torch 줄은 빼고 깖 (README '학습')
@@ -53,10 +61,12 @@ case "${1:-}" in
     python -m train.synth --model "$GEMMA"
     ;;
   train)
+    gemma_down
     python -m train.kcelectra
     ;;
   final)
     test -f data/upload/refs.json || { echo "data/upload/refs.json 없음: 노트북에서 python -m train.kcelectra --prepare 뒤 다시 올림" >&2; exit 1; }
+    gemma_down
     python -m train.kcelectra --final
     ;;
   back)
