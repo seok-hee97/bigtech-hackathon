@@ -371,7 +371,7 @@ def mask(raw_text: str, inputs: dict) -> Masked:
 - **RunPod 순서 (`train/runpod.sh`):** `setup`(패키지. 이미지에 torch가 있으면 requirements의 torch 줄은 빼고 깖, GPU 확인, Ollama와 `gemma4:31b`, `GEMMA=`로 바꿈) → `first`(합성 100건) → 노트북에서 `check.csv` 표시 → `synth`(600건) → `train`(1차) → `final`(`data/upload/refs.json`이 없으면 멈춤) → `back` → `clean`(RunPod의 데이터·모델 지움).
 - **학습 (`python -m train.kcelectra`, 최종은 `--final`):**
   - 학습 쪽 = `processed/train.jsonl` + 합성 글. 조정·시험 쪽 글과 85% 이상 비슷한 학습 글은 뺌. `--final`은 시나리오·조정 80건과 비슷한 글, T1 정상 글의 회사(`inputs.company`)와 같은 기관의 잡알리오 공고도 뺌. 사기·정상이 모두 없으면 멈춤.
-  - TF-IDF (`char_wb` 2~4글자, `min_df` 2, `sublinear_tf`) + 로지스틱 회귀 (`class_weight="balanced"`). KcELECTRA는 `beomi/KcELECTRA-base-v2022`, 6.1의 설정 (반복 3, 16개씩, 학습률 3e-5, 512토큰, 앞 10% 워밍업, bf16), 시드 20261206. 학습 반복은 torch로 직접 씀 (accelerate·datasets 없음). GPU가 없으면 멈춤.
+  - TF-IDF (`char_wb` 2~4글자, `min_df` 2, `sublinear_tf`) + 로지스틱 회귀 (`class_weight="balanced"`). 코드가 함께 학습하고 `report.json`·`metrics.json`에 적지만, 기준이나 비교표에는 쓰지 않습니다 (기획서 6.1, 2026-12-06). KcELECTRA는 `beomi/KcELECTRA-base-v2022`, 6.1의 설정 (반복 3, 16개씩, 학습률 3e-5, 512토큰, 앞 10% 워밍업, bf16), 시드 20261206. 학습 반복은 torch로 직접 씀 (accelerate·datasets 없음). GPU가 없으면 멈춤.
   - 기준값 (`threshold_for`): 조정 쪽 정상과 팀이 쓴 정상 50건(가린 `data/upload/normal50.jsonl`. 서비스의 모델이 보는 글과 같은 모양) 각각에서 '확률 ≥ 값'인 글이 5% 이하가 되는 가장 작은 값을 구해 둘 중 높은 값. 두 모델 같은 방법. 1차는 50건이 없으면 조정 쪽만 쓰고 알림, `--final`은 50건이나 `refs.json`의 시나리오가 없으면 멈춤.
   - 쓰는 것: `models/kcelectra/`, `models/tfidf.joblib`, `models/threshold.json` (`{"kcelectra", "tfidf"}`, `agent/models.py`의 `load_threshold`가 읽음), `models/report.json` (뺀 건수, 쪽마다 건수와 '출처:라벨' 건수(`by_source`. 사람 말투 글이 한쪽 라벨에 몰렸는지), 시험 쪽·T2의 재현율과 오경보율, 조정 쪽 정상과 정상 50건의 확률 분포(`normal_probs`: 중간, 상위 5%, 최대. 기준값이 너무 높게 정해졌는지), 걸린 시간).
   - 노트북으로 옮긴 뒤 글 1건이 1초 안인지 잽니다 (README의 명령). 끝나면 RunPod의 데이터를 지웁니다.
@@ -718,7 +718,7 @@ def guidance(situations, level, type_, missing, country):
 | 탐지 | 사기로 셈 = 위험도가 주의·높음. 회차마다 TP·FP·FN·TN, 정밀도, 재현율, F1 (= 2TP / (2TP + FP + FN)), 오경보율. 분모가 0이면 비움 (예: 정상 글이 없으면 오경보율). 3회의 평균과 가장 나쁜 값 (오경보율·비용·'확인 부족'은 가장 큰 값, 나머지는 가장 작은 값). 한 줄에 정밀도, 재현율, F1, 오경보율, 유형 정확도, 건당 조회 수·질문한 비율·Claude 호출 수·웹 검색 수, '확인 부족' 건수를 적고, 60건, '연락만 받음' 40건, '높음'만 센 표, 다시 계산한 표(9.6)가 모두 이 모양. C의 조회 수·질문한 비율·웹 검색 수는 비움 |
 | C가 답하지 못함 | 회차마다 `parse_ok`가 아닌 C 기록 수, 그중 '모양 오류' 수, 까닭별 수. 위험도가 없어 사기 아님으로 셈 |
 | 무작위 막기 | 9.5. 회차마다 기대값의 정밀도·재현율·F1·오경보율, 평균과 가장 나쁜 값. '연락만 받음' 40건도 같은 `p`로 |
-| 로컬 모델만 | KcELECTRA와 TF-IDF 각각, 확률이 그 모델의 기준값 이상이면 사기로 셈 (1번. 확률은 회차와 관계없음) |
+| 로컬 모델만 | KcELECTRA 확률이 기준값 이상이면 사기로 셈 (1번. 확률은 회차와 관계없음). TF-IDF 값도 같은 방법으로 적히지만 비교표에는 넣지 않음 |
 | 유형 정확도 | 사기 사례에서 `type == gold.type`. 회차마다, 평균과 가장 나쁜 값 |
 | 근거 원문 일치 (거르기 전) | `raw_factors` 중 `passed`의 비율 (모든 사례를 합쳐 셈, 회차마다). '회사 정보 숨김'은 근거 문장이 없어 빼고 셈. A는 B의 분석을 그대로 쓰므로 B와 같은 값 |
 | 위험 요소 F1 | 사례마다 예측 = 14개 중 `sources`에 글이나 코드가 있는 이름 (C는 `passed`인 이름과 '회사 정보 숨김'. 이 요소는 근거 문장이 없어 확인 없이 셈), 정답 = `from`에 글이 있고 14개 중 하나인 이름. 모든 사례의 TP·FP·FN을 합쳐 정밀도·재현율·F1 (micro). 회차마다, 평균과 가장 나쁜 값 |

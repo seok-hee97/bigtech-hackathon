@@ -98,7 +98,7 @@ bash train/runpod.sh setup    # 패키지, GPU 확인, Ollama와 Gemma 4 (GEMMA=
 bash train/runpod.sh first    # 합성 글 100건 → data/synthetic/check.csv를 노트북으로 받아 '틀림(o)' 칸을 모두 표시 (틀리면 o, 맞으면 x)
                               # 표시한 check.csv를 RunPod의 data/synthetic/check.csv로 다시 올림
 bash train/runpod.sh synth    # 600건까지 (빈칸이 있거나 5% 넘게 틀렸으면 멈춤. 틀렸으면 카드나 문장을 고친 뒤 --restart --first 100)
-bash train/runpod.sh train    # 1차 학습 (TF-IDF + KcELECTRA)
+bash train/runpod.sh train    # 1차 학습 (KcELECTRA. TF-IDF도 함께 학습되지만 참고 값만)
 bash train/runpod.sh final    # 최종 학습 (data/upload/refs.json이 있어야 함)
 bash train/runpod.sh back     # data/bundle/runpod_back.tar.gz (합성 글 + models/) → 노트북에서 tar xzf로 풀기
 bash train/runpod.sh clean    # 받은 것을 확인한 뒤 RunPod의 데이터와 모델 지우기
