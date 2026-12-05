@@ -55,11 +55,14 @@ _URL_CHARS = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]"
 URL = re.compile(  # 한글에 붙은 주소 (상담받기http://…), 한글 도메인, 오타 hhttp://
     rf"(?i)(?<![A-Za-z0-9])h?https?://(?:(?:[가-힣a-z0-9-]+\.)+[a-z]{{2,}}(?::\d{{2,5}})?(?:[/?#]{_URL_CHARS}*)?|{_URL_CHARS}+)"
 )
-BARE_URL = re.compile(
-    rf"(?i)(?<![A-Za-z0-9@._\-/])(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
+BARE_URL = re.compile(  # 앞의 '.'은 도메인의 일부일 때만 막음 ("...abit.ly/x"는 가림)
+    rf"(?i)(?<![A-Za-z0-9@_\-/])(?<![A-Za-z0-9]\.)(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
     rf"(?::\d{{2,5}})?(?:/{_URL_CHARS}*)?"
 )
-_URL_TAIL = ".,;:!?)]}'\""
+_URL_TAIL = ".,;:!?)]}([{'\""  # 끝에 붙은 문장부호·여는 괄호는 주소가 아님 ("kakao.01(상담")
+# 붙어 쓴 주소 나누기: "co.krhttp://", "#1https://", "ID:sft28http://" → 앞에 띄어쓰기
+# 오타 'hhttp://'의 둘째 h에서 나누지 않게, 앞 글자가 글 첫머리나 기호 뒤의 h이면 건너뜀
+GLUED_URL = re.compile(r"(?i)(?<=[A-Za-z0-9])(?<![^A-Za-z0-9]h)(?<!^h)(h?https?://)")
 
 RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")
 CARD = re.compile(r"(?<!\d)\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}(?!\d)")
@@ -103,11 +106,12 @@ ADDRESS = re.compile(
 )
 
 _MESSENGER_KW = (
-    r"(?:카카오\s?톡|카\s?톡|(?<![A-Za-z])(?:[Kk]akao(?:[Tt]alk)?|[Kk]atok)|텔레그램|텔레|(?<![가-힣])라인|오픈채팅|위챗"
-    r"|(?<![A-Za-z])(?:ID|id|Id)|아이디)"
+    r"(?:카카오\s?톡|카\s?톡|(?<![A-Za-z])(?:[Kk]aka(?:o(?:[Tt]alk)?)?(?![A-Za-z])|[Kk]atok)|텔레그램|텔레|(?<![가-힣])라인"
+    r"|오픈채팅|위챗|(?<![A-Za-z])(?:ID|id|Id)|아이디"
+    r"|카[?？*](?=\s*[:：]))"  # '카?:gh43'처럼 낱말을 가린 것은 ':'가 뒤에 올 때만
 )
 MESSENGER = re.compile(
-    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|추가|검색))?\s*[:：]?\s*)"
+    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|추가|검색|문의))?\s*-?\s*[:：]?\s*\[?\s*)"
     rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
 )
 AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
@@ -117,6 +121,13 @@ NAME = re.compile(
     rf"(?<![가-힣])(?P<open>[\[(【]?)(?P<name>[가-힣]{{2,4}})(?P<close>[\])】]?)(?P<sp>\s?)(?P<title>{'|'.join(TITLES)})"
     r"(?!번호|전화|메일|이메일|홈페이지|사이트|점)"
 )
+# 직함·담당 뒤에 ':'로 적은 이름: '담당자 : 이소연', '매니저: 채연카톡'. 이름 뒤는 한글이 아니거나 카톡·톡·님
+NAME_AFTER = re.compile(
+    rf"(?P<head>(?:담\s?당\s?자?|상담원|상담사|성함|이름|{'|'.join(t for t in TITLES if t not in ('님', '씨'))})\s*[:：]\s*)"
+    r"(?P<name>[가-힣]{2,4}?)(?=[^가-힣]|$|카\s?톡|카카오|톡|님|씨)"
+    r"(?P<roman>\s?\((?P<rname>[A-Za-z]+(?: [A-Za-z]+){1,3})\))?"  # 바로 뒤 괄호의 로마자 이름: '(kim Su Yeon)'
+)
+NOT_NAME_AFTER = {"미정", "없음", "공석", "문의", "상담", "연락", "전화", "별도", "추후", "직접", "대기", "카톡", "본인"}
 # 이름은 흔한 성씨로 시작하는 것만 가림 (다이소 매니저, 쿠팡 대표처럼 회사 이름을 가리지 않게)
 SURNAMES = set(
     "김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염"
@@ -131,7 +142,8 @@ NOT_NAMES = {
     "상담원", "온라인", "광고", "공지", "안내", "알림", "긴급", "필독", "급구", "구인", "구직", *TITLES,
     "이마트", "신세계", "현대", "한화", "한진", "기아", "동원", "오뚜기", "하이마트", "한샘", "대한",
 }
-NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국")
+NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국",
+                    "요", "다", "까", "죠")  # 문장 끝: '연락 주세요 담당자'
 NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
 
 KW_BIZ = ("사업자",)
@@ -208,6 +220,7 @@ class _Masker:
                 return m.group()
             return self.put_link(url) + m.group()[len(url):]
 
+        text = GLUED_URL.sub(r" \1", text)
         return BARE_URL.sub(bare, URL.sub(scheme, text))
 
     def numbers(self, text: str) -> str:
@@ -265,7 +278,23 @@ class _Masker:
                 open_ = close = ""
             return open_ + self.put("이름", value, value) + close + m.group("sp") + title
 
-        return NAME.sub(name, text)
+        def name_after(m):
+            value = m.group("name")
+            if (
+                not (value[0] in SURNAMES or len(value) == 2)
+                or value in NOT_NAMES
+                or value in NOT_NAME_AFTER
+                or (company and value in company)
+                or value.endswith(NOT_NAME_ENDINGS)
+            ):
+                return m.group()
+            out = m.group("head") + self.put("이름", value, value)
+            if m.group("rname"):
+                roman = m.group("rname")
+                out += m.group("roman").replace(f"({roman})", f"({self.put('이름', roman.lower(), roman)})")
+            return out
+
+        return NAME_AFTER.sub(name_after, NAME.sub(name, text))
 
 
 LABEL = re.compile(r"\[([가-힣]+\d+)(?:: [^\]]*)?\]")
