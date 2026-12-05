@@ -81,21 +81,32 @@ def guide() -> dict[str, list[dict]]:
 
 
 @cache
-@cache
 def countries() -> list[dict]:
     """countries.csv: ISO 2자리, 외교부 표준 이름, 0404 이름과 국가 번호, 영어 이름, 다른 이름 (명세 2.7)."""
     return _read_csv("countries.csv")
 
 
+def _country_names(row: dict) -> set[str]:
+    """ISO를 뺀 이름들. 영어 이름의 'United Arab Emirates : UAE'는 둘로 나눔."""
+    english = [e.strip() for e in row["english"].split(" : ")]
+    names = [row["name"], row["name_0404"], *english, *split(row["aliases"])]
+    return {re.sub(r"\s", "", n).casefold() for n in names if n}
+
+
 def country(name: str) -> dict | None:
-    """나라 이름(한국어·영어·ISO 2자리·다른 이름) → countries.csv의 줄. 띄어쓰기와 대소문자는 따지지 않음."""
+    """나라 이름(한국어·영어·ISO 2자리·다른 이름) → countries.csv의 줄. 띄어쓰기와 대소문자는 따지지 않음.
+    전체가 맞지 않으면 낱말마다 찾음 ('캄보디아 프놈펜' → 캄보디아). 낱말에서는 ISO를 보지 않음 ('IT 회사'가 이탈리아가 되지 않게)."""
     key = re.sub(r"\s", "", name or "").casefold()
     if not key:
         return None
     for row in countries():
-        names = [row["iso2"], row["name"], row["name_0404"], row["english"], *split(row["aliases"])]
-        if key in {re.sub(r"\s", "", n).casefold() for n in names if n}:
+        if key == row["iso2"].casefold() or key in _country_names(row):
             return row
+    for word in re.split(r"[\s,·/()]+", name):
+        word = word.casefold()
+        for row in countries():
+            if word and word in _country_names(row):
+                return row
     return None
 
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from rapidfuzz import fuzz
 
-from agent.models import FakeClaude, load_claude
+from agent.models import FakeClaude, fake_names, load_claude
 
 ROOT = Path(__file__).resolve().parents[1]
 CAPTURE_DIR = ROOT / "data" / "eval" / "captures"
@@ -60,8 +60,11 @@ def main() -> None:
     args = parser.parse_args()
     if not args.directory.exists():
         raise SystemExit(f"캡처 폴더가 없습니다: {args.directory}")
+    if not args.fake and "claude" in fake_names():  # eval.run과 같이: 가짜 Claude의 결과를 실제 결과로 적지 않음
+        raise SystemExit(".env의 FAKE_MODELS에 claude가 있습니다. 실제 확인에는 빼고, 흐름만 볼 때는 --fake로 돌립니다")
     rows = check(args.directory, FakeClaude() if args.fake else load_claude())
-    (args.directory / "result.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    result = args.directory / ("result_fake.json" if args.fake else "result.json")
+    result.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     for r in rows:
         print(f"{r['capture']}: {r['similarity']} {'맞음' if r['ok'] else '틀림'}")
     print(f"맞음 {sum(r['ok'] for r in rows)} / {len(rows)} (완료 기준: 5장 모두)")

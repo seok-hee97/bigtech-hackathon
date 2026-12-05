@@ -8,7 +8,8 @@ Claude가 만든 글은 학습에 쓰지 않습니다 (6.1). 합성 글은 KcELE
 쓰는 것: data/synthetic/synth.jsonl  {"id", "label", "type", "card", "form", "text"} (text는 mask로 가린 글)
         data/synthetic/check.csv     사람이 볼 표 (--first)
 
-python -m train.synth --model gemma4:31b --first 100   # 먼저 100건 → 사람이 check.csv의 '틀림(o)'에 표시
+python -m train.synth --model gemma4:31b --first 100   # 먼저 100건 → 사람이 check.csv의 '틀림(o)' 칸에 모두 표시
+                                                        # (틀리면 o, 맞으면 x. 빈칸이 있으면 600건으로 가지 않음)
 python -m train.synth --model gemma4:31b               # 600건 (사기 300 / 정상 300). 사람이 100건을 본 check.csv가
                                                         # 있어야 하고, 5% 넘게 틀렸으면 멈춤
 python -m train.synth --model gemma4:31b --restart --first 100   # 카드·문장을 고친 뒤: 만든 글을 지우고 다시
@@ -131,13 +132,20 @@ def load_cards(path: Path = DATA / "cards.jsonl", reports: Path = DATA / "split"
     return cards
 
 
-def check_marks(path: Path = OUT_DIR / "check.csv") -> tuple[set[str], int]:
-    """사람이 본 표에서 '틀림(o)'에 표시한 id와 본 건수."""
+WRONG_MARKS, OK_MARKS = {"o", "ㅇ"}, {"x"}
+
+
+def check_marks(path: Path = OUT_DIR / "check.csv") -> tuple[set[str], int, list[str]]:
+    """사람이 본 표의 '틀림(o)' 칸: 틀리면 o, 맞으면 x. (o로 표시한 id, o나 x로 표시한 건수, 표시가 없거나 다른 id).
+    빈칸을 '맞음'으로 세지 않음 (보지 않고 넘기지 않게)."""
     if not path.exists():
-        return set(), 0
+        return set(), 0, []
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    return {r["id"] for r in rows if (r.get("틀림(o)") or "").strip()}, len(rows)
+    mark = {r["id"]: (r.get("틀림(o)") or "").strip().lower() for r in rows}
+    wrong = {i for i, m in mark.items() if m in WRONG_MARKS}
+    unmarked = [i for i, m in mark.items() if m not in WRONG_MARKS | OK_MARKS]
+    return wrong, len(mark) - len(unmarked), unmarked
 
 
 def plan_changed(made: list[dict], jobs: list[dict]) -> list[str]:
@@ -164,8 +172,10 @@ def main() -> None:
         check_path.unlink(missing_ok=True)
     if args.first and check_path.exists():
         raise SystemExit("check.csv가 이미 있습니다 (표시한 것을 지키려고 덮어쓰지 않음). 처음부터 다시 보려면 --restart --first 100")
-    wrong, seen = check_marks(check_path)
+    wrong, seen, unmarked = check_marks(check_path)
     if not args.first:
+        if unmarked:
+            raise SystemExit(f"check.csv에 표시하지 않은 줄 {len(unmarked)}건 (틀리면 o, 맞으면 x): {unmarked[:5]}")
         if seen < FIRST:  # 사람이 먼저 보지 않고 600건을 만들지 않음 (부록 B.3의 5)
             raise SystemExit(f"사람이 본 check.csv가 {seen}건입니다. 600건 전에 --first {FIRST}로 만든 글을 사람이 봐야 합니다")
         if len(wrong) > MAX_WRONG * seen:

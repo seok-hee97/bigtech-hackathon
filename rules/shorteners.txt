@@ -1,5 +1,31 @@
-# 짧은 주소 서비스 (등록 도메인 하나씩). 8단계에서 확인하고 더함
+# 짧은 주소 서비스 (등록 도메인 하나씩). RDAP 등록일과 '공식과 다른 주소'에서 뺌 (기획서 A.4)
+# 2026-12-05: KISA 피싱 주소 2023 파일에 많이 나온 짧은 주소 서비스를 더함 (건수). 8단계에서 서비스 페이지를 열어 다시 확인
 bit.ly
 han.gl
 me2.do
 naver.me
+t.ly          # 1,629건
+buly.kr       # 752건
+c11.kr        # 321건
+gg.gg         # 318건
+me2.kr        # 244건
+zxcv.be       # 161건
+orl.kr        # 103건
+xgo.kr        # 101건
+s8u.cn        # 95건
+vo.la         # 92건
+dokdo.in      # 78건
+zrr.kr        # 73건
+gourl.kr      # 71건
+t2m.kr        # 44건
+ko.gl         # 36건
+shorturl.asia # 31건
+# 널리 쓰는 서비스
+tinyurl.com
+cutt.ly
+is.gd
+url.kr
+rb.gy
+shorturl.at
+ow.ly
+# 확인 필요 (짧은 주소처럼 보이지만 서비스인지 확인하지 못함, 넣지 않음): swyg.link 218건, abit.ly 75건

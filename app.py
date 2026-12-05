@@ -20,14 +20,14 @@ from agent import rag, rules, score
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, load_claude, load_kcelectra
 from agent.nodes import answer_problem
-from agent.privacy import TOOL_LABELS, check_links, confirmed_line, level_line, result_line, unmask
+from agent.privacy import TOOL_LABELS, check_links, confirmed_line, level_line, result_line, unmask, unsure_line
 from agent.score import TRAVEL_NOTE
 from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
 from agent.tools import Tools, mofa_page
 
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
 DATA_SOURCES = (
-    "국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 (공공데이터포털), "
+    "국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 · 월드잡플러스 해외취업 모집공고 (공공데이터포털), "
     "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크)"
 )
 
@@ -166,7 +166,7 @@ def input_view(ss) -> None:
     agree = st.checkbox(
         "전화번호·계좌·주민번호·이메일·메신저 ID·국내 주소·이름을 가린 글을 Claude(Anthropic)에 보내 분석하는 데 "
         "동의합니다. 회사 이름과 링크의 도메인은 조사에 필요해 가리지 않고, Claude의 분석과 웹 검색, 국민연금 조회, "
-        "도메인 등록 정보(RDAP) 조회에 씁니다. 사업자번호는 국세청 조회에만 씁니다. 받은 글은 저장하지 않습니다.",
+        "월드잡플러스 공고 조회(해외 근무일 때), 도메인 등록 정보(RDAP) 조회에 씁니다. 사업자번호는 국세청 조회에만 씁니다. 받은 글은 저장하지 않습니다.",
         key="agree",
     )
     if ss.error:
@@ -241,6 +241,8 @@ def result_view(ss) -> None:
     )
     if v.get("level_reason"):
         st.write(level_line(v))
+    if line := unsure_line(v):  # '확인 부족'이면 무엇을 확인하지 못했는지 위험도 바로 아래에
+        st.write(line)
     if v.get("analysis"):
         st.caption(f"유형 (추정): {v['analysis']['유형']}")
 

@@ -110,10 +110,14 @@ def same_name(a: str, b: str) -> bool:
 
 
 def worldjob_companies(xml_text: str) -> list[str]:
-    """월드잡플러스 XML의 회사 이름(entNm) 목록. 태그 대소문자는 따지지 않음. 오류 코드면 ValueError."""
+    """월드잡플러스 XML의 회사 이름(entNm) 목록. 태그 대소문자는 따지지 않음. 오류 코드나 XML이 아니면 ValueError
+    (XML 읽기 오류 ParseError는 ValueError가 아니라서 바꿔 던짐: 선택 기능 하나로 검사 전체가 멈추지 않게)."""
     import xml.etree.ElementTree as ET
 
-    root = ET.fromstring(xml_text)
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as e:
+        raise ValueError(f"월드잡플러스 응답이 XML이 아님 ({e})") from e
     tags = {el.tag.lower(): (el.text or "").strip() for el in root.iter()}
     code = tags.get("err_cd") or tags.get("resultcode") or tags.get("returnreasoncode") or "00"
     if code not in ("00", "0"):
@@ -263,21 +267,27 @@ class Tools:
         files = sorted((self.data_dir / "nps").glob("*.csv"))
         if not files:
             return FAILED
-        rows = []
+        rows, read = [], False
         try:
             for path in files[-1:]:  # 가장 새 파일
                 for enc in ("utf-8-sig", "cp949"):
                     try:
                         with open(path, encoding=enc, newline="") as f:
-                            for row in csv.DictReader(f):
+                            reader = csv.DictReader(f)
+                            if "사업장명" not in (reader.fieldnames or []):  # 다른 파일: '없음'이 아니라 실패
+                                return FAILED
+                            for row in reader:
                                 if same_name(row.get("사업장명", ""), company) and (
                                     not biz or str(row.get("사업자등록번호", ""))[:6] in ("", biz[:6])
                                 ):
                                     rows.append(row)
+                        read = True
                         break
                     except UnicodeDecodeError:
                         rows = []
         except OSError:
+            return FAILED
+        if not read:  # 어느 인코딩으로도 읽지 못함
             return FAILED
         if not rows:
             return "없음"

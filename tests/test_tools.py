@@ -224,6 +224,19 @@ def test_nps_file_fallback(tmp_path):
     t = tools(tmp_path, {"NpsBplcInfo": requests.Timeout("t")})
     assert t.nps("㈜○○상사") == {"같은이름": 1, "사업장": [{"가입자": 5, "등록": "2020-03", "탈퇴": False}],
                                 "조회": "file"}
+    assert t.nps("없는상사") == "없음"
+
+
+@pytest.mark.parametrize("content", [
+    "회사,번호\n○○상사,123456\n".encode("utf-8"),  # 다른 파일 (사업장명 열 없음)
+    b"\xff\xff\xff\xff",  # utf-8로도 cp949로도 읽히지 않음
+])
+def test_nps_file_unreadable_is_failure(tmp_path, content):
+    """파일을 읽지 못했는데 '없음'(회사 실체 확인 안 됨의 조건)으로 두지 않음."""
+    (tmp_path / "nps").mkdir()
+    (tmp_path / "nps" / "nps_202611.csv").write_bytes(content)
+    t = tools(tmp_path, {"NpsBplcInfo": requests.Timeout("t")})
+    assert t.nps("○○상사") == "조회 실패"
 
 
 # ── 링크 확인 ────────────────────────────────────────────
@@ -347,6 +360,8 @@ def worldjob_xml(*names, code="00"):
     (worldjob_xml("한빛글로벌물산"), "없음", False),  # 부분 일치로 온 다른 회사
     (worldjob_xml(code="99"), "모름", True),
     (requests.ConnectionError("x"), "모름", True),
+    (Resp(text="<html>서비스 점검 중"), "모름", True),  # 200인데 XML이 아님 → 검사 전체를 멈추지 않음
+    (Resp(text=""), "모름", True),
 ])
 def test_worldjob(tmp_path, route, expected, noted):
     t = tools(tmp_path, {"TravelAlarmService2": mofa([]), "worldjob31": route})
@@ -372,6 +387,8 @@ def test_country_lookup():
     assert rules.country("미국")["iso2"] == "US" and rules.country("미합중국")["iso2"] == "US"
     assert rules.country(" cambodia ")["idx_0404"] == "259" and rules.country("터키")["iso2"] == "TR"
     assert rules.country("일본")["idx_0404"] == "183" and rules.country("아틀란티스") is None
+    assert rules.country("캄보디아 프놈펜")["iso2"] == "KH" and rules.country("UAE")["iso2"] == "AE"
+    assert rules.country("United Arab Emirates")["iso2"] == "AE" and rules.country("IT 회사") is None
 
 
 def test_overseas_result_line():

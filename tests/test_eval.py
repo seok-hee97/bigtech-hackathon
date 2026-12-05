@@ -250,6 +250,73 @@ def test_tune_runs_b_only_and_resumes(tmp_path):
     assert [r["system"] for r in recs] == ["B"] * 3 and len({r["case"] for r in recs}) == 3
 
 
+def test_runs_without_kcelectra(tmp_path):
+    """조정용(B만)과 --no-a(B, B-정해진 순서, C)는 KcELECTRA 없이 돎. A는 확률이 있어야 함 (기획서 7.2)."""
+    from eval.run import NO_A_SYSTEMS, SET_SYSTEMS
+
+    cs = list(cases(tmp_path).values())
+    run_all(cs, 1, tmp_path / "tune", FakeClaude(), None, systems=SET_SYSTEMS["tune"])
+    assert not (tmp_path / "tune" / "prob.json").exists()
+    run_all(cs[:1], 1, tmp_path / "noa", FakeClaude(), None, systems=NO_A_SYSTEMS)
+    recs = M.load_records(tmp_path / "noa" / "records.jsonl")
+    assert [r["system"] for r in recs] == ["B", "B-fixed", "C"] and recs[0]["prob"] is None
+    with pytest.raises(ValueError, match="--no-a"):
+        run_all(cs, 1, tmp_path / "a", FakeClaude(), None)
+
+
+def test_metrics_without_a_decides_b(tmp_path, monkeypatch):
+    import sys
+
+    from eval.run import NO_A_SYSTEMS, write_meta
+
+    out = tmp_path / "noa"
+    path = write(tmp_path, S1, S2, S3)
+    scen = [s for s in load(path, strict=False)]
+    cs = [s.case() for s in scen]
+    write_meta(out, {"set": "tune", "fake": True, "thresholds": {}, "systems": list(NO_A_SYSTEMS)})
+    run_all(cs, 1, out, FakeClaude(), None, systems=NO_A_SYSTEMS)
+    meta = json.loads((out / "run.json").read_text())
+    (out / "run.json").write_text(json.dumps({**meta, "set": "t1"}))  # 시험용 파일의 사례를 T1로 셈
+    monkeypatch.setattr("eval.scenarios.load", lambda *a, **k: [s.model_copy(update={"set": "t1"}) for s in scen])
+    monkeypatch.setattr(sys, "argv", ["eval.metrics", str(out)])
+    M.main()
+    m = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert m["decision"]["choice"] == "B" and any("A 없이" in w for w in m["warnings"])
+    assert set(m["only_by_written"]) == {"B", "B-fixed"}
+
+
+def test_probs_measured_again_when_text_changes(tmp_path):
+    from eval.run import probs
+
+    class Count:
+        calls = 0
+
+        def prob(self, text):
+            Count.calls += 1
+            return 0.3
+
+    case = {**cases(tmp_path)["tune_example_1"]}
+    probs([case], Count(), tmp_path / "prob.json")
+    probs([case], Count(), tmp_path / "prob.json")  # 같은 글은 다시 재지 않음
+    assert Count.calls == 1
+    probs([{**case, "text": case["text"] + " 추가한 문장"}], Count(), tmp_path / "prob.json")
+    assert Count.calls == 2 and (tmp_path / "prob_text.json").exists()
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["--set", "tune", "--no-a"], "T1에만"),
+    (["--timing", "2", "--base", "x", "--fake"], "--fake와 같이 쓰지 않습니다"),
+])
+def test_run_flags_refused(monkeypatch, argv, message):
+    import sys
+
+    from eval import run as R
+
+    monkeypatch.setattr(sys, "argv", ["eval.run", *argv])
+    with pytest.raises(SystemExit, match=message):
+        R.main()
+
+
 def test_out_folders_and_meta(tmp_path):
     from eval.run import out_name, write_meta
 
@@ -258,6 +325,7 @@ def test_out_folders_and_meta(tmp_path):
     assert out_name(day, "t1", fake=True) == f"{day}-fake" and out_name(day, "t2", True) == f"{day}-t2-fake"
     assert out_name(day, "t3", source="emscad") == f"{day}-t3-emscad"
     assert out_name(day, "t3", rewrite=True) == f"{day}-t3-scambench-rewrite"
+    assert out_name(day, "t1", True, no_a=True) == f"{day}-noa-fake"
     meta = {"set": "t1", "fake": False, "thresholds": {"kcelectra": 0.61, "tfidf": 0.55}}
     write_meta(tmp_path / "o", meta)
     write_meta(tmp_path / "o", meta)  # 같은 설정이면 이어 돌림
@@ -589,6 +657,7 @@ def test_grading_files(tmp_path):
     claims = {kind[r["id"]]: r["위험 요소와 조사 결과"] for r in rows}
     assert "링크 확인:" in claims[("A+B", "tune_example_2")] and "새로 만든 도메인:" in claims[("A+B", "tune_example_2")]
     assert "확인:" not in claims[("C", "tune_example_2")]
+    assert "['" not in claims[("A+B", "tune_example_2")]  # A·B의 근거 목록은 글로 풀어 적음
 
 
 def write_grading(out, rows):
@@ -719,3 +788,14 @@ def test_t3_run_turns_off_pay_check(tmp_path, monkeypatch):
     R.run_public(cs, {"x:1": {"scam": True, "type": None, "factors": []}}, tmp_path, FakeClaude(), pay_check=False)
     assert seen[0]["pay_check"] is False and seen[0]["threshold"] is None
     assert not (tmp_path / "prob.json").exists()  # 로컬 모델 없음
+
+
+def test_capture_check_stops_with_fake_claude(tmp_path, monkeypatch):
+    import sys
+
+    from eval import capture
+
+    monkeypatch.setattr(capture, "fake_names", lambda: {"claude"})
+    monkeypatch.setattr(sys, "argv", ["eval.capture", str(tmp_path)])
+    with pytest.raises(SystemExit, match="FAKE_MODELS"):  # 가짜 Claude의 결과를 result.json에 적지 않음
+        capture.main()

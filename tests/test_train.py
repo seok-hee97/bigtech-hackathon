@@ -26,6 +26,8 @@ def test_threshold_needs_normal_texts():
     with pytest.raises(SystemExit, match="정상 글이 없습니다"):
         kcelectra.threshold_for([[], []])
     assert kcelectra.threshold_for([[], [0.1] * 20]) > 0.1
+    saturated = [1.0] * 10 + [0.1] * 90  # 정상 10%가 확률 1.0: 1.0으로 자르면 10%를 의심함
+    assert sum(p >= kcelectra.threshold_for([saturated]) for p in saturated) <= 5
 
 
 def test_scores():
@@ -61,6 +63,9 @@ def test_gather_needs_both_labels_and_final_drops_t1_institution(tmp_path):
     with pytest.raises(SystemExit, match="check.csv"):  # 사람이 본 표 없이 합성 글을 쓰지 않음
         kcelectra.gather(final=False, data=tmp_path)
     (tmp_path / "synthetic" / "check.csv").write_text("id,틀림(o)\nsynth:0001,\n", encoding="utf-8-sig")
+    with pytest.raises(SystemExit, match="표시하지 않은"):  # 빈칸은 '맞음'이 아님
+        kcelectra.gather(final=False, data=tmp_path)
+    (tmp_path / "synthetic" / "check.csv").write_text("id,틀림(o)\nsynth:0001,x\n", encoding="utf-8-sig")
     sets, removed = kcelectra.gather(final=False, data=tmp_path)
     assert len(sets["train"]) == 3 and removed["synthetic"] == 1
 
@@ -131,11 +136,15 @@ def test_synth_needs_human_check_before_600_and_keeps_marks(tmp_path, monkeypatc
     with pytest.raises(SystemExit, match="덮어쓰지 않음"):  # 표시한 표를 지움
         run_synth(tmp_path, monkeypatch, "--first", "100")
     assert check.read_text(encoding="utf-8-sig") == marked
+    with pytest.raises(SystemExit, match="표시하지 않은 줄 97건"):  # 3건만 표시하고 나머지는 보지 않음
+        run_synth(tmp_path, monkeypatch)
+    check.write_text(marked.replace(",,\n", ",x,\n"), encoding="utf-8-sig")
     run_synth(tmp_path, monkeypatch)  # 100건 중 3건 틀림 (5% 이하) → 600건
     lines = (tmp_path / "synthetic" / "synth.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 600 and synth.check_marks(check)[1] == 100
+    assert len(lines) == 600 and synth.check_marks(check)[:2] == ({"synth:0000", "synth:0001", "synth:0002"}, 100)
     run_synth(tmp_path, monkeypatch, "--restart", "--first", "100")  # 처음부터 다시 보기
-    assert synth.check_marks(check) == (set(), 100)
+    wrong, seen, unmarked = synth.check_marks(check)
+    assert (wrong, seen, len(unmarked)) == (set(), 0, 100)
 
 
 def cards():
@@ -194,8 +203,8 @@ def test_synth_checked_wrong_rows_and_changed_plan(tmp_path):
     check = tmp_path / "synthetic" / "check.csv"
     check.parent.mkdir(parents=True)
     check.write_text("id,label,type,card,form,text,틀림(o),이유\n"
-                     "synth:0000,1,선입금,c0,문자,글,o,정상처럼 보임\nsynth:0001,0,정상,x,문자,글,,\n", encoding="utf-8-sig")
-    assert synth.check_marks(check) == ({"synth:0000"}, 2)
+                     "synth:0000,1,선입금,c0,문자,글,o,정상처럼 보임\nsynth:0001,0,정상,x,문자,글,X,\n", encoding="utf-8-sig")
+    assert synth.check_marks(check) == ({"synth:0000"}, 2, [])
     # 사람이 틀렸다고 한 합성 글은 학습에서 뺌
     write_jsonl(tmp_path / "processed" / "train.jsonl", [
         {"id": "laworder:1", "source": "laworder", "label": 1, "text": "재택 부업 수당 당일 지급 카톡 문의"},

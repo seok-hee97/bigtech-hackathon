@@ -41,7 +41,8 @@ def claim_lines(rec: dict) -> list[str]:
     C의 근거는 거르기 전 값 그대로 (원문에 없는 주장도 보이게)."""
     if rec["system"] == "C":
         return [f"{f['name']}: {f['evidence']}" for f in rec.get("raw_factors", [])]
-    lines = [f"{f['name']}: {f['evidence']}" for f in rec.get("factors", [])]
+    lines = [f"{f['name']}: {'; '.join(e for e in f['evidence'] if e) or '-'}"  # A·B의 근거는 목록
+             for f in rec.get("factors", [])]
     results = rec.get("results") or {}
     state = {"results": {k: {"result": v} for k, v in results.items()}}
     return lines + [result_line(k, state) for k in results if k in TOOL_LABELS]
@@ -189,7 +190,8 @@ def main() -> None:
         return
     from eval.scenarios import load
 
-    t1 = {s.id: s for s in load() if s.set == "t1"}
+    # 개수는 확인하지 않음: 기획서 7.2의 30건 대안(eval.run --limit 30)으로 돌린 폴더도 채점 파일을 만듦 (줄 확인은 그대로)
+    t1 = {s.id: s for s in load(strict=False) if s.set == "t1"}
     print(*make(args.out_dir, t1))
 
 

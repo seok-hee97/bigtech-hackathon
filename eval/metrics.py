@@ -446,7 +446,7 @@ def report(records: list[dict], gold: dict[str, dict], prob: dict[str, float], t
         out["only_by_written"] = {
             s: [sum(det(runs[r][s][c]["level"]) and not det(again[r][s][c]["level"]) and gold[c]["scam"]
                     for c in runs[r].get(s, {})) for r in sorted(runs)]
-            for s in AGENTS
+            for s in AGENTS if runs and s in runs[min(runs)]
         }
         if agents:
             out["decision_without_written"] = decision(again, gold, prob, threshold)
@@ -512,14 +512,16 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("scenarios", type=Path, nargs="?")
-    parser.add_argument("--public", action="store_true", help="eval.run --set t2·t3의 결과 (폴더의 gold.json)")
+    parser.add_argument("--public", action="store_true",
+                        help="eval.run --set t2·t3의 결과 (폴더의 gold.json). run.json이 t2·t3이면 붙이지 않아도 됨")
     args = parser.parse_args()
     out_dir = args.out_dir
     meta = read_meta(out_dir)
+    public = args.public or meta.get("set") in ("t2", "t3")
     records = load_records(out_dir / "records.jsonl")
     threshold = next((r["threshold"] for r in records if r.get("threshold") is not None), 0.5)
     local = read_local(out_dir, threshold)
-    if args.public:
+    if public:
         gold = json.loads((out_dir / "gold.json").read_text(encoding="utf-8"))
         result = report_public(records, gold, local)
     else:
@@ -532,6 +534,9 @@ def main() -> None:
         prob = local.get("kcelectra", ({}, threshold))[0]
         result = report(records, gold, prob, threshold, sources, contact_only, local)
     result["meta"], result["errors"] = meta, errors_by_run(out_dir)
+    if not public and meta.get("set", "t1") == "t1" and "A" not in meta.get("systems", ["A"]):  # eval.run --no-a
+        result.setdefault("warnings", []).append("A 없이 돌림 (KcELECTRA가 준비되지 않음): 최종 구성은 B (기획서 7.2)")
+        result["decision"] = {"choice": "B", "passed": None, "reason": "A 없이 돌림 (--no-a)"}
     if (out_dir / "timing.json").exists():  # eval.run --timing (기획서 6.2: A의 40초 초과 건수를 결정과 함께)
         result["over_40s"] = json.loads((out_dir / "timing.json").read_text(encoding="utf-8"))
     if meta.get("fake"):

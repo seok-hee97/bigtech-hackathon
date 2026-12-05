@@ -6,7 +6,8 @@
 폴더마다 run.json에 설정(묶음, 가짜 모델인지, 기준값)을 적어 다른 설정의 기록이 섞이면 멈춥니다 (명세 9.3).
 
 python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl의 t1)
-python -m eval.run --set tune --runs 1           # 조정용 20건, B만 (위험도 규칙 맞추기. 보고에 쓰지 않음)
+python -m eval.run --set tune --runs 1           # 조정용 20건, B만 (위험도 규칙 맞추기. 보고에 쓰지 않음. KcELECTRA 없이 돎)
+python -m eval.run --runs 3 --no-a               # KcELECTRA가 12/6 12:00까지 없을 때: A를 빼고 B, B-정해진 순서, C (기획서 7.2)
 python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
 python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
@@ -18,6 +19,7 @@ python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B�
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from datetime import date
@@ -37,13 +39,15 @@ from eval.metrics import META, read_meta
 OUT_DIR = Path(__file__).resolve().parent / "out"
 ALL_SYSTEMS = ("B", "B-fixed", "A", "C")
 SET_SYSTEMS = {"t1": ALL_SYSTEMS, "tune": ("B",)}  # 조정용은 B만 (기획서 6.2)
+NO_A_SYSTEMS = ("B", "B-fixed", "C")  # --no-a: KcELECTRA가 준비되지 않았을 때 (기획서 7.2의 12/6 12:00 마감선)
 
 
-def out_name(day: str, set_: str, fake: bool = False, source: str = "scambench", rewrite: bool = False) -> str:
-    """묶음마다 다른 폴더 (조정용·가짜 결과가 T1 비교표에 섞이지 않게)."""
+def out_name(day: str, set_: str, fake: bool = False, source: str = "scambench", rewrite: bool = False,
+             no_a: bool = False) -> str:
+    """묶음마다 다른 폴더 (조정용·가짜·A 없는 결과가 T1 비교표에 섞이지 않게)."""
     name = {"t1": day, "tune": f"{day}-tune", "t2": f"{day}-t2"}.get(set_) or (
         f"{day}-t3-{source}" + ("-rewrite" if rewrite else ""))
-    return name + ("-fake" if fake else "")
+    return name + ("-noa" if no_a else "") + ("-fake" if fake else "")
 
 
 def write_meta(out_dir: Path, meta: dict) -> None:
@@ -171,12 +175,18 @@ def _continue(graph, fork: dict, cfg: dict, case: dict) -> dict:
 
 
 def probs(cases: list[dict], model, path: Path) -> dict[str, float]:
-    """KcELECTRA(prob.json) 또는 TF-IDF(prob_tfidf.json)의 확률. 이미 적은 글은 다시 재지 않음."""
+    """KcELECTRA(prob.json) 또는 TF-IDF(prob_tfidf.json)의 확률. 이미 잰 글은 다시 재지 않음.
+    잰 글의 지문은 옆 파일(prob_text.json 등)에 두어, 시나리오 글을 고치면 그 글만 다시 잼."""
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    marks_path = path.with_name(f"{path.stem}_text.json")
+    marks = json.loads(marks_path.read_text(encoding="utf-8")) if marks_path.exists() else {}
     for case in cases:
-        if case["id"] not in saved:
-            saved[case["id"]] = float(model.prob(mask(case["text"], case["inputs"])["masked_text"]))
+        text = mask(case["text"], case["inputs"])["masked_text"]
+        mark = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        if case["id"] not in saved or marks.get(case["id"]) != mark:
+            saved[case["id"]], marks[case["id"]] = float(model.prob(text)), mark
     path.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
+    marks_path.write_text(json.dumps(marks, indent=1), encoding="utf-8")
     return saved
 
 
@@ -212,17 +222,20 @@ def log_error(out_dir: Path, run: int, case_id: str, error: Exception) -> None:
 
 def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfidf=None,
             systems=ALL_SYSTEMS) -> Path:
+    """kcelectra가 None이면 (조정용, --no-a) 확률을 재지 않음. A는 확률이 있어야 돌므로 systems에 A가 없어야 함."""
+    if kcelectra is None and "A" in systems:
+        raise ValueError("A에는 KcELECTRA가 필요합니다 (없으면 --no-a)")
     out_dir.mkdir(parents=True, exist_ok=True)
     records_path = out_dir / "records.jsonl"
-    prob = local_probs(cases, out_dir, kcelectra, tfidf)
-    threshold = kcelectra.threshold
+    prob = local_probs(cases, out_dir, kcelectra, tfidf) if kcelectra is not None else {}
+    threshold = kcelectra.threshold if kcelectra is not None else None
     skip = done_keys(records_path, systems[-1])
     for run in range(1, runs + 1):
         for case in cases:
             if (run, case["id"]) in skip:
                 continue
             try:
-                rows = run_case(case, run, claude, prob[case["id"]], threshold, systems)
+                rows = run_case(case, run, claude, prob.get(case["id"]), threshold, systems)
             except FixedResultMissing as e:  # 시나리오를 고친 뒤 다시 돌리면 이 사례만 다시 함
                 log_error(out_dir, run, case["id"], e)
                 continue
@@ -358,9 +371,16 @@ def main() -> None:
     parser.add_argument("--fake", action="store_true", help="가짜 Claude와 가짜 로컬 모델")
     parser.add_argument("--timing", type=int, default=0, help="실제 API로 시간을 잴 사례 수 (명세 9.7)")
     parser.add_argument("--base", type=Path, help="--timing: A가 B와 갈라진 사례를 고를 T1 결과 폴더")
+    parser.add_argument("--no-a", action="store_true",
+                        help="T1: KcELECTRA 없이 A를 빼고 B, B-정해진 순서, C (기획서 7.2의 12/6 12:00 마감선)")
     args = parser.parse_args()
 
-    check_fake(args.fake, {"claude"} if args.set == "t3" else {"claude", "kcelectra"})
+    if args.no_a and (args.set != "t1" or args.timing):
+        raise SystemExit("--no-a는 T1에만 씁니다 (시간 재기는 A를 재므로 KcELECTRA가 있어야 함)")
+    if args.timing and args.fake:  # 가짜 시간이 실제 T1 폴더의 timing.json에 적히지 않게
+        raise SystemExit("--timing은 실제 API로 잽니다. --fake와 같이 쓰지 않습니다")
+    local = args.set in ("t1", "t2") and not args.no_a  # 로컬 모델이 필요한 묶음 (조정용은 B만이라 필요 없음)
+    check_fake(args.fake, {"claude", "kcelectra"} if local else {"claude"})
     claude = FakeClaude() if args.fake else load_claude()
     day = date.today().isoformat()
     if args.set == "t3":  # 영어: 로컬 모델(한국어)은 빼고, 한국 보수 계산을 끔
@@ -372,9 +392,10 @@ def main() -> None:
         write_meta(out, {"set": "t3", "source": args.source, "rewrite": args.rewrite, "fake": args.fake})
         print(run_public(cases, gold, out, claude, pay_check=False, summary=summary))
         return
-    kcelectra = FakeKcElectra() if args.fake else load_kcelectra()
-    tfidf = None if args.fake else load_tfidf()
-    thresholds = {"kcelectra": kcelectra.threshold, "tfidf": tfidf.threshold if tfidf is not None else None}
+    kcelectra = (FakeKcElectra() if args.fake else load_kcelectra()) if local else None
+    tfidf = load_tfidf() if local and not args.fake else None
+    thresholds = {"kcelectra": kcelectra.threshold, "tfidf": tfidf.threshold if tfidf is not None else None} \
+        if kcelectra is not None else {}
     if args.set == "t2":
         gold = t2_gold()
         if not any(not g["scam"] for g in gold.values()):  # 오경보율을 잴 수 없음 (기획서 6.2: 정상도 같은 수)
@@ -396,9 +417,10 @@ def main() -> None:
         return
     if args.limit:
         cases = cases[: args.limit]
-    out = args.out or OUT_DIR / out_name(day, args.set, args.fake)
-    write_meta(out, {"set": args.set, "fake": args.fake, "thresholds": thresholds})
-    print(run_all(cases, args.runs, out, claude, kcelectra, tfidf, SET_SYSTEMS[args.set]))
+    systems = NO_A_SYSTEMS if args.no_a else SET_SYSTEMS[args.set]
+    out = args.out or OUT_DIR / out_name(day, args.set, args.fake, no_a=args.no_a)
+    write_meta(out, {"set": args.set, "fake": args.fake, "thresholds": thresholds, "systems": list(systems)})
+    print(run_all(cases, args.runs, out, claude, kcelectra, tfidf, systems))
 
 
 if __name__ == "__main__":

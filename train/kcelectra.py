@@ -110,7 +110,9 @@ def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
     synth = read_jsonl(data / "synthetic" / "synth.jsonl")
     if synth and not (data / "synthetic" / "check.csv").exists():  # 없으면 '틀림' 표시가 조용히 사라짐
         raise SystemExit("합성 글은 있는데 사람이 확인한 data/synthetic/check.csv가 없습니다 (README '학습'의 올릴 파일)")
-    wrong, _ = check_marks(data / "synthetic" / "check.csv")  # 사람이 '틀림'으로 표시한 합성 글은 뺌 (B.3의 5)
+    wrong, _, unmarked = check_marks(data / "synthetic" / "check.csv")  # 사람이 '틀림'으로 표시한 합성 글은 뺌 (B.3의 5)
+    if synth and unmarked:
+        raise SystemExit(f"data/synthetic/check.csv에 표시하지 않은 줄 {len(unmarked)}건 (틀리면 o, 맞으면 x)")
     kept = [r for r in synth if r["id"] not in wrong]
     sets["train"] = sets["train"] + [{**r, "source": "synthetic"} for r in kept]
     sets["normal50"] = [{**r, "label": 0, "source": "team"} for r in read_jsonl(data / "upload" / "normal50.jsonl")]
@@ -150,9 +152,10 @@ def threshold_for(normal_sets: list[list[float]], rate: float = FP_RATE) -> floa
             continue
         allowed = int(rate * len(probs))
         ranked = sorted(probs, reverse=True)
-        # allowed번째로 높은 값보다 조금 크면 그 위 allowed개만 의심
+        # allowed번째로 높은 값보다 조금 크면 그 위 allowed개만 의심. 1.0으로 자르지 않음: 정상이 확률 1.0으로 많이 나오면
+        # 기준값이 1.0을 조금 넘어 아무것도 의심하지 않게 됨 (5% 넘게 의심하는 것보다 나음, report의 normal_probs로 보임)
         t = ranked[allowed] + 1e-9 if allowed < len(ranked) else 0.0
-        out = max(out, min(t, 1.0))
+        out = max(out, t)
     return out
 
 

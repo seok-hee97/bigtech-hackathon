@@ -105,9 +105,9 @@ def test_jobalio_posting_text_uses_chosen_fields():
                                               "workRgnNmLst": "", "recrutSeNm": "", "acbgCondNmLst": ""}]}
     found = [p for p in map(jobalio.posting, jobalio.items(payload)) if p]
     assert found == [{"id": "307865", "inst": "한국가상공단", "text":
-                      "[○○센터] 2027년 시설관리원 채용 구분: 신입+경력 / 고용 형태: 비정규직 / 근무 지역: 전북 / "
+                      "2027년 시설관리원 채용 구분: 신입+경력 / 고용 형태: 비정규직 / 근무 지역: 전북 / "
                       "채용 분야: 경비.청소, 환경.에너지.안전 / 학력: 학력무관 "
-                      "지원 자격: □ 학력, 전공, 나이 제한 없음 □ 공단 인사규정 결격사유에 해당되지 않는 자 "
+                      "지원 자격: □ 학력, 전공, 나이 제한 없음 "
                       "우대: 취업지원대상자, 장애인 전형 방법: 1. 서류전형 2. 면접전형"}]  # 번호 없는 것, 30자 미만은 버림
     long = {**item, "aplyQlfcCn": "가나다 " * 300, "scrnprcdrMthdExpln": "서류 면접"}
     text = jobalio.posting_text(long)
@@ -115,3 +115,18 @@ def test_jobalio_posting_text_uses_chosen_fields():
     mid = {**item, "prefCn": "우대 " * 500}
     assert "전형 방법" not in jobalio.posting_text(mid) and "지원 자격" in jobalio.posting_text(mid)  # 넘는 칸 앞에서 멈춤
     assert jobalio.items({"result": {"list": payload["result"]}}) == payload["result"]
+
+
+def test_jobalio_text_drops_institution_and_legal_lines():
+    """'공공기관 이름 = 정상'으로 배우지 않게: 기관 이름(변형 포함)과 자기를 부르는 '공단'은 지우고, 다른 기관 이름은 둠."""
+    item = {"recrutPblntSn": 1, "instNm": "한국가상공단",
+            "recrutPbancTtl": "[한국가상공단 ○○지사] 칠곡한국가상공단 체험형 인턴 채용 (한국가상공단 본부)",
+            "aplyQlfcCn": "1. 임용일은 공단 사정에 따라 바뀔 수 있음\n2. 우리공단 근무 경력 우대\n"
+                          "3. 「아동복지법」 제29조의3에 해당하지 않는 자\n4. 한국다른공단이 추천한 자"}
+    text = jobalio.posting_text(item)
+    assert "가상" not in text and "결격" not in text and "아동복지법" not in text
+    assert text == ("체험형 인턴 채용 지원 자격: 1. 임용일은 회사 사정에 따라 바뀔 수 있음 2. 우리회사 근무 경력 우대 "
+                    "4. 한국다른공단이 추천한 자")
+    corp = {"recrutPblntSn": 2, "instNm": "가상원자력연료주식회사", "recrutPbancTtl": "가상원자력연료 청년인턴 채용 공고",
+            "aplyQlfcCn": "가상원자력연료(주) 인사규정에 따름"}
+    assert jobalio.posting_text(corp) == "청년인턴 채용 공고 지원 자격: 인사규정에 따름"

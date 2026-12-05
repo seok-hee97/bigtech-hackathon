@@ -527,6 +527,17 @@ def level_line(v: dict) -> str:
     return ", ".join(parts) + f" → {v['level']}" if parts else ""
 
 
+def unsure_line(v: dict) -> str:
+    """'확인 부족'의 이유 (기획서 A.3): 찾은 위험 요소로는 낮음이지만 분석이나 조사를 마치지 못함.
+    무엇을 확인하지 못했는지는 대응의 '확인하지 못한 것' 줄 (nodes.unchecked)에서 가져옴."""
+    if v.get("level") != "확인 부족":
+        return ""
+    missing = next((g["step"].split(": ", 1)[1] for g in v.get("guidance", [])
+                    if g["step"].startswith("확인하지 못한 것: ")), "")
+    line = "찾은 위험 요소로는 '낮음'이지만 확인하지 못한 것이 있어 '확인 부족'입니다"
+    return f"{line}: {missing}" if missing and missing != "없음" else line
+
+
 def confirmed_line(company: dict) -> str:
     """조사로 확인된 것 (기획서 A.2). 폐업·휴업이거나 국세청에 없으면 '회사는 있음'으로 보이지 않음."""
     nts, nps = company.get("국세청"), company.get("국민연금")
