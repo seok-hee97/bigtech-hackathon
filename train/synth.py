@@ -7,12 +7,15 @@ Claude가 만든 글은 학습에 쓰지 않습니다 (6.1). 합성 글은 KcELE
   source는 data/split/reports.csv에서 '카드' 쪽인 보도여야 합니다 (5장 전처리 7).
 쓰는 것: data/synthetic/synth.jsonl  {"id", "label", "type", "card", "form", "text"} (text는 mask로 가린 글)
         data/synthetic/check.csv     사람이 볼 표 (--first)
+        data/synthetic/extra.jsonl, check_extra.csv   추가 학습용 헷갈리는 정상 글과 사람이 모두 볼 표 (--extra)
 
 python -m train.synth --model gemma4:31b --first 100   # 먼저 100건 → 사람이 check.csv의 '틀림(o)' 칸에 모두 표시
                                                         # (틀리면 o, 맞으면 x. 빈칸이 있으면 600건으로 가지 않음)
 python -m train.synth --model gemma4:31b               # 600건 (사기 300 / 정상 300). 사람이 100건을 본 check.csv가
                                                         # 있어야 하고, 5% 넘게 틀렸으면 멈춤
 python -m train.synth --model gemma4:31b --restart --first 100   # 카드·문장을 고친 뒤: 만든 글을 지우고 다시
+python -m train.synth --model gemma4:31b --extra      # 추가 학습 (2026-12-06 검토 뒤 준비): 헷갈리는 정상 100건을 따로
+                                                        # → 사람이 check_extra.csv를 모두 표시 (600건의 계획은 그대로)
 '틀림'으로 표시한 글은 학습에서 뺍니다 (train/kcelectra.py). 카드가 바뀌면 만든 글의 계획과 달라지므로 --restart로 다시 만듭니다.
 모델 이름은 RunPod에서 `ollama list`로 확인합니다.
 """
@@ -55,6 +58,20 @@ PLAIN = (
     "학원·과외 강사 모집",
 )
 
+# 추가 학습 (2026-12-06 검토 뒤 준비): 지금 모델이 기준값 이상으로 본 정상 글(팀이 쓴 정상 50건 중 5건, T1 정상 2건)과
+# 같은 종류. 모두 건당·편당 지급이나 재택·원하는 시간이라 Law&Order의 재택 부업 사기와 겉모양이 비슷함.
+# 처음 600건의 계획(plan)은 바꾸지 않고 따로 만들고(extra.jsonl), 사람이 모두 봄(check_extra.csv).
+# 종류를 T1·정상 50건을 보고 정했으므로 효과는 따로 쓴 새 시험 글(data/eval/hard_eval.jsonl)로 잼 (train/compare.py)
+HARD_NORMAL = (
+    "배달대행·퀵 플랫폼의 배달 파트너(라이더) 모집: 건당 수수료, 본인 오토바이와 유상운송 보험, 공식 앱에서 가입",
+    "프리랜서 외주 의뢰 (영상 편집, 번역, 디자인 등): 편당·건당 단가, 계약서와 3.3% 원천징수, 선금은 맡기는 쪽이 줌",
+    "재택 데이터 작업 플랫폼(데이터 라벨링, 음성 받아쓰기 검수 등)의 새 작업 안내: 건당 단가, 무료 교육과 테스트 뒤 시작, 월 정산",
+    "공공·민간 채용 플랫폼의 입사 제안·면접 제안 알림: 플랫폼 안의 메뉴에서 확인하고 수락",
+    "리서치 회사의 설문조사 면접원·조사원 모집: 부당·건당 지급, 사무실 교육 뒤 시작",
+)
+EXTRA_PER_KIND = 20
+EXTRA_HINT = "건당·편당 지급, 재택, 원하는 시간 같은 말이 있어 사기 글과 겉모양이 비슷하지만 정상인 글입니다. "
+
 FIRST = 100  # 600건 전에 사람이 보는 건수 (부록 B.3)
 MAX_WRONG = 0.05  # 사람이 본 글 중 틀린 비율이 이보다 크면 방법을 고침 (B.3의 5)
 # 말투는 사기·정상에 같게: 한쪽에만 맞춤법 틀림·이모티콘을 허용하면 모델이 그것만 보고 나눌 수 있음 (5장 전처리 1·5)
@@ -80,7 +97,8 @@ def scam_prompt(card: dict, form: str) -> str:
 def normal_prompt(kind: str, form: str) -> str:
     return (
         f"정상적인 구인·채용 {form}를 한 편 쓰세요: {kind}.\n"
-        "사기가 아닌 실제로 있을 법한 글입니다. 돈을 먼저 내라고 하거나, 통장·카드를 빌려 달라거나, "
+        f"사기가 아닌 실제로 있을 법한 글입니다. {EXTRA_HINT if kind in HARD_NORMAL else ''}"
+        "돈을 먼저 내라고 하거나, 통장·카드를 빌려 달라거나, "
         f"현금을 받아 전달하라고 하지 않습니다. {STYLE}"
     )
 
@@ -105,6 +123,14 @@ def plan(cards: list[dict], total: int | None = None) -> list[dict]:
     rng.shuffle(jobs)
     jobs = jobs[:total] if total else jobs
     return [{**j, "id": f"synth:{i:04d}"} for i, j in enumerate(jobs)]
+
+
+def plan_extra(per_kind: int = EXTRA_PER_KIND) -> list[dict]:
+    """추가 학습용 헷갈리는 정상 글 목록 (종류마다 per_kind건, 세 모양을 고르게). id는 'extra:'로 600건과 겹치지 않음."""
+    jobs = [{"label": 0, "type": "정상", "card": kind, "form": FORMS[i % len(FORMS)]}
+            for kind in HARD_NORMAL for i in range(per_kind)]
+    random.Random(SEED + 1).shuffle(jobs)
+    return [{**j, "id": f"extra:{i:04d}"} for i, j in enumerate(jobs)]
 
 
 def clean_output(text: str) -> str:
@@ -159,6 +185,63 @@ def check_marks(path: Path = OUT_DIR / "check.csv") -> tuple[set[str], int, list
     return wrong, len(mark) - len(unmarked), unmarked
 
 
+def checked_ids(path: Path) -> set[str]:
+    """사람이 볼 표에 든 id (표시와 상관없이)."""
+    if not path.exists():
+        return set()
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return {r["id"] for r in csv.DictReader(f)}
+
+
+def write_check(path: Path, rows: list[dict]) -> None:
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "label", "type", "card", "form", "text", "틀림(o)", "이유"])
+        for r in rows:
+            w.writerow([r["id"], r["label"], r["type"], r["card"], r["form"], r["text"], "", ""])
+
+
+def generate_into(path: Path, jobs: list[dict], cards: dict, model: str) -> None:
+    """아직 만들지 않은 글만 만들어 path에 덧붙임 (가린 글). 세 번 다 빈 글이면 적지 않고 넘어감."""
+    made = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] \
+        if path.exists() else []
+    done = {r["id"] for r in made}
+    with open(path, "a", encoding="utf-8") as f:
+        for job in jobs:
+            if job["id"] in done:
+                continue
+            text = generate(job, cards, model)
+            if not text:  # 세 번 다 빈 글: 적지 않고 넘어감 (다시 돌리면 이 id부터 다시 만듦)
+                print(job["id"], "빈 글이라 건너뜀")
+                continue
+            text = mask(text)["masked_text"]
+            f.write(json.dumps({**job, "text": text}, ensure_ascii=False) + "\n")
+            f.flush()
+            print(job["id"], job["type"], len(text))
+
+
+def make_extra(model: str, restart: bool = False) -> None:
+    """--extra: 헷갈리는 정상 글을 extra.jsonl에 만들고, 사람이 모두 볼 check_extra.csv를 씀 (표시한 표는 덮어쓰지 않음)."""
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path, check_path = OUT_DIR / "extra.jsonl", OUT_DIR / "check_extra.csv"
+    if restart:
+        path.unlink(missing_ok=True)
+        check_path.unlink(missing_ok=True)
+    if check_path.exists():
+        raise SystemExit("check_extra.csv가 이미 있습니다 (표시한 것을 지키려고 덮어쓰지 않음). "
+                         "종류나 문장을 고쳐 처음부터 다시 만들려면 --extra --restart")
+    jobs = plan_extra()
+    made = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] \
+        if path.exists() else []
+    if changed := plan_changed(made, jobs):
+        raise SystemExit(f"이미 만든 추가 글 {len(changed)}건의 계획이 지금과 다름 (종류가 바뀜): --extra --restart로 다시 만드세요")
+    generate_into(path, jobs, {}, model)
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    write_check(check_path, rows)
+    skipped = len(jobs) - len(rows)
+    print(f"사람이 모두 볼 표: {check_path} ({len(rows)}건{f', 빈 글이라 못 만든 것 {skipped}건' if skipped else ''})")
+
+
 def plan_changed(made: list[dict], jobs: list[dict]) -> list[str]:
     """이미 만든 글 중 지금 계획과 유형·카드·모양이 다른 id (카드가 바뀌면 계획이 다시 섞임)."""
     planned = {j["id"]: j for j in jobs}
@@ -171,7 +254,14 @@ def main() -> None:
     parser.add_argument("--model", required=True, help="ollama list의 이름 (Gemma 4 31B, 메모리가 모자라면 26B)")
     parser.add_argument("--first", type=int, default=0, help="먼저 n건만 만들어 사람이 봄")
     parser.add_argument("--restart", action="store_true", help="방법을 고친 뒤: 만든 글과 check.csv를 지우고 처음부터")
+    parser.add_argument("--extra", action="store_true",
+                        help="추가 학습: 헷갈리는 정상 글 (HARD_NORMAL × EXTRA_PER_KIND)을 extra.jsonl에, 사람이 모두 볼 check_extra.csv")
     args = parser.parse_args()
+    if args.extra:
+        if args.first:
+            raise SystemExit("--extra는 --first 없이 씁니다 (추가 글은 사람이 모두 봄)")
+        make_extra(args.model, args.restart)
+        return
 
     cards = load_cards()
     jobs = plan(list(cards.values()), args.first or None)
@@ -195,26 +285,10 @@ def main() -> None:
         if path.exists() else []
     if changed := plan_changed(made, plan(list(cards.values()))):
         raise SystemExit(f"이미 만든 글 {len(changed)}건의 계획이 지금과 다름 (카드가 바뀜): --restart로 다시 만드세요")
-    done = {r["id"] for r in made}
-    with open(path, "a", encoding="utf-8") as f:
-        for job in jobs:
-            if job["id"] in done:
-                continue
-            text = generate(job, cards, args.model)
-            if not text:  # 세 번 다 빈 글: 적지 않고 넘어감 (다시 돌리면 이 id부터 다시 만듦)
-                print(job["id"], "빈 글이라 건너뜀")
-                continue
-            text = mask(text)["masked_text"]
-            f.write(json.dumps({**job, "text": text}, ensure_ascii=False) + "\n")
-            f.flush()
-            print(job["id"], job["type"], len(text))
+    generate_into(path, jobs, cards, args.model)
     if args.first:
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        with open(check_path, "w", encoding="utf-8-sig", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["id", "label", "type", "card", "form", "text", "틀림(o)", "이유"])
-            for r in rows[: args.first]:
-                w.writerow([r["id"], r["label"], r["type"], r["card"], r["form"], r["text"], "", ""])
+        write_check(check_path, rows[: args.first])
         print(f"사람이 볼 표: {OUT_DIR / 'check.csv'}")
 
 

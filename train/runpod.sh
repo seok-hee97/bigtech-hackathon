@@ -7,6 +7,7 @@
 #   bash train/runpod.sh setup        # 패키지, GPU 확인, Ollama와 Gemma 4 (처음 한 번)
 #   bash train/runpod.sh first        # 합성 글 100건 → data/synthetic/check.csv를 노트북에서 표시
 #   bash train/runpod.sh synth        # 표시한 check.csv를 올린 뒤 600건까지
+#   bash train/runpod.sh extra        # 추가 학습: 헷갈리는 정상 100건 → data/synthetic/check_extra.csv를 노트북에서 모두 표시
 #   bash train/runpod.sh train        # 1차 학습 (TF-IDF + KcELECTRA)
 #   bash train/runpod.sh final        # 최종 학습 (--prepare로 만든 data/upload/의 시나리오가 있어야 함)
 #   bash train/runpod.sh back         # data/bundle/runpod_back.tar.gz (합성 글 + models/)를 노트북으로
@@ -61,6 +62,11 @@ case "${1:-}" in
     ollama_up
     python -m train.synth --model "$GEMMA"
     ;;
+  extra)
+    ollama_up
+    python -m train.synth --model "$GEMMA" --extra
+    echo "→ data/synthetic/check_extra.csv를 노트북으로 받아 '틀림(o)' 칸을 모두 표시한 뒤 다시 올리고: bash train/runpod.sh final"
+    ;;
   train)
     gemma_down
     python -m train.kcelectra
@@ -80,7 +86,7 @@ case "${1:-}" in
     echo "RunPod의 데이터, 모델, 올린 묶음을 지웠습니다 (노트북에 받아 두었는지 먼저 확인)"
     ;;
   *)
-    sed -n '2,17p' "$0"
+    sed -n '2,18p' "$0"
     exit 1
     ;;
 esac

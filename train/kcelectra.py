@@ -3,8 +3,9 @@
 읽는 것 (모두 가린 글. RunPod에는 가린 글만 올림, 부록 D.1):
   data/processed/{train,tune,test}.jsonl   train/split.py가 만든 공개 데이터
   data/synthetic/synth.jsonl               train/synth.py가 만든 합성 글 (있으면 학습 쪽에만)
+  data/synthetic/extra.jsonl               추가 학습용 헷갈리는 정상 글 (--extra, 있으면 학습 쪽에만. check_extra.csv를 사람이 모두 표시)
   data/upload/normal50.jsonl               팀이 쓴 정상 50건을 가린 것 (기준값에만, 학습에 넣지 않음)
-  data/upload/refs.json                    시나리오·조정 글을 가린 것과 T1 정상 글의 기관 이름 (--final에서 빼는 데만)
+  data/upload/refs.json                    시나리오·조정 글과 새 시험 글(hard_eval)을 가린 것, T1 정상 글의 기관 이름 (--final에서 빼는 데만)
   data/upload/은 노트북에서 `--prepare`로 만듭니다 (data/eval/의 원래 글을 서비스와 같은 mask로 가림).
 
 쓰는 것 (노트북의 models/로 옮김):
@@ -36,7 +37,7 @@ from rapidfuzz import fuzz, process
 
 from agent.privacy import group_key, mask
 from train.split import SIMILAR
-from train.synth import check_marks
+from train.synth import MAX_WRONG, check_marks, checked_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -95,14 +96,21 @@ def prepare(data: Path = DATA) -> dict:
     if near:  # 기준값을 정하는 글이 시험 글과 겹치면 기준값이 시험에 맞춰짐 (6.1). 올릴 파일을 쓰기 전에 멈춤
         same = sorted({r["id"] for r in normal} - {r["id"] for r in kept})
         raise SystemExit(f"팀이 쓴 정상 50건 중 {near}건이 T1 시나리오 글과 85% 이상 비슷합니다: {same[:10]}. 고쳐 쓴 뒤 다시")
+    # 추가 학습의 새 시험 글 (train/compare.py): 종류를 정할 때 본 T1·정상 50건과 겹치면 새 글이 아님
+    hard = [{"id": r["id"], "text": mask(r["text"])["masked_text"]} for r in read_jsonl(data / "eval" / "hard_eval.jsonl")]
+    kept, near = remove_similar(hard, [r["text"] for r in t1 + normal])
+    if near:
+        same = sorted({r["id"] for r in hard} - {r["id"] for r in kept})
+        raise SystemExit(f"새 시험 글(hard_eval) 중 {near}건이 T1 시나리오나 정상 50건과 85% 이상 비슷합니다: {same[:10]}. 고쳐 쓴 뒤 다시")
     out = data / "upload"
     out.mkdir(parents=True, exist_ok=True)
     (out / "normal50.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in normal),
                                         encoding="utf-8")
     texts, insts = scenario_refs(data / "eval" / "scenarios.jsonl")
+    texts += [r["text"] for r in hard]  # --final이 새 시험 글과 85% 이상 비슷한 학습 글(추가 합성 글 포함)을 뺌
     (out / "refs.json").write_text(json.dumps({"texts": texts, "t1_insts": sorted(insts)}, ensure_ascii=False),
                                    encoding="utf-8")
-    return {"normal50": len(normal), "refs": len(texts), "t1_insts": len(insts)}
+    return {"normal50": len(normal), "refs": len(texts), "t1_insts": len(insts), "hard_eval": len(hard)}
 
 
 def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
@@ -118,6 +126,22 @@ def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
     sets["train"] = sets["train"] + [{**r, "source": "synthetic"} for r in kept]
     sets["normal50"] = [{**r, "label": 0, "source": "team"} for r in read_jsonl(data / "upload" / "normal50.jsonl")]
     removed = {"synthetic": len(kept), "synthetic_wrong": len(synth) - len(kept)}
+    extra = read_jsonl(data / "synthetic" / "extra.jsonl")
+    if extra:  # 추가 학습의 헷갈리는 정상 글: 사람이 모두 봐야 함 (train/synth.py --extra)
+        check = data / "synthetic" / "check_extra.csv"
+        if not check.exists():
+            raise SystemExit("추가 합성 글(extra.jsonl)은 있는데 사람이 모두 본 data/synthetic/check_extra.csv가 없습니다")
+        x_wrong, _, x_unmarked = check_marks(check)
+        if x_unmarked:
+            raise SystemExit(f"data/synthetic/check_extra.csv에 표시하지 않은 줄 {len(x_unmarked)}건 (틀리면 o, 맞으면 x)")
+        if unseen := sorted({r["id"] for r in extra} - checked_ids(check)):
+            raise SystemExit(f"사람이 보지 않은 추가 합성 글 {len(unseen)}건: {unseen[:5]} (check_extra.csv에 없음)")
+        if len(x_wrong) > MAX_WRONG * len(extra):  # B.3의 5와 같은 규칙: 방법을 고쳐 다시 만듦
+            raise SystemExit(f"추가 합성 글 {len(extra)}건 중 {len(x_wrong)}건이 틀림 (5% 넘음): "
+                             "train/synth.py의 HARD_NORMAL을 고치고 --extra --restart로 다시 만드세요")
+        x_kept = [r for r in extra if r["id"] not in x_wrong]
+        sets["train"] = sets["train"] + [{**r, "source": "extra"} for r in x_kept]
+        removed.update({"extra": len(x_kept), "extra_wrong": len(extra) - len(x_kept)})
     refs = [r["text"] for side in ("tune", "test") for r in sets[side]]
     if final:
         ref_file = data / "upload" / "refs.json"

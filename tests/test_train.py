@@ -132,7 +132,7 @@ def test_prepare_masks_team_texts_before_upload(tmp_path):
         "id": "t1_s01", "set": "t1", "text": "서류 전달 알바 일당 15만 원 담당자 010-9876-5432",
         "inputs": {"links": [], "company": "", "biz_no": "", "country": ""}, "gold": {"scam": True}}])
     counts = kcelectra.prepare(tmp_path)
-    assert counts == {"normal50": 1, "refs": 1, "t1_insts": 0}
+    assert counts == {"normal50": 1, "refs": 1, "t1_insts": 0, "hard_eval": 0}
     uploaded = (tmp_path / "upload" / "normal50.jsonl").read_text(encoding="utf-8") + \
         (tmp_path / "upload" / "refs.json").read_text(encoding="utf-8")
     for raw in ("010-1234-5678", "cafe_boss", "Web발신", "010-9876-5432"):
@@ -307,3 +307,118 @@ def test_bundle_refuses_raw_data_and_env(tmp_path):
     (tmp_path / "data" / "processed").mkdir(parents=True)
     (tmp_path / "data" / "processed" / "train.jsonl").write_text("{}\n", encoding="utf-8")
     assert bundle.files_under(["data/processed", "data/cards.jsonl"], tmp_path) == ["data/processed/train.jsonl"]
+
+
+# ── 추가 학습 준비 (2026-12-06 검토 뒤: 헷갈리는 정상 글, 새 시험 글, 비교) ──────────
+
+
+def test_synth_extra_plan_leaves_the_600_alone():
+    jobs = synth.plan_extra()
+    assert len(jobs) == len(synth.HARD_NORMAL) * synth.EXTRA_PER_KIND == 100
+    assert jobs == synth.plan_extra() and all(j["label"] == 0 and j["id"].startswith("extra:") for j in jobs)
+    for kind in synth.HARD_NORMAL:  # 종류마다 같은 건수, 세 모양이 다 나옴
+        mine = [j for j in jobs if j["card"] == kind]
+        assert len(mine) == synth.EXTRA_PER_KIND and {j["form"] for j in mine} == set(synth.FORMS)
+    assert all(j["id"].startswith("synth:") for j in synth.plan(cards()))
+    assert not set(synth.HARD_NORMAL) & set(synth.CONFUSING + synth.PLAIN)
+    # 헷갈리는 정상에만 '겉모양이 비슷하지만 정상'을 붙이고, 600건의 문장은 그대로
+    assert synth.EXTRA_HINT in synth.normal_prompt(synth.HARD_NORMAL[0], "문자")
+    old = synth.normal_prompt(synth.CONFUSING[0], "문자")
+    assert synth.EXTRA_HINT not in old and "사기가 아닌 실제로 있을 법한 글입니다. 돈을 먼저 내라고 하거나" in old
+
+
+def test_synth_extra_writes_check_for_every_text_and_keeps_marks(tmp_path, monkeypatch):
+    run_synth(tmp_path, monkeypatch, "--extra")
+    out = tmp_path / "synthetic"
+    assert len((out / "extra.jsonl").read_text(encoding="utf-8").splitlines()) == 100
+    wrong, seen, unmarked = synth.check_marks(out / "check_extra.csv")
+    assert (wrong, seen, len(unmarked)) == (set(), 0, 100)  # 첫 100건만이 아니라 모두 사람이 봄
+    assert not (out / "synth.jsonl").exists()  # 600건은 건드리지 않음
+    marked = (out / "check_extra.csv").read_text(encoding="utf-8-sig").replace(",,\n", ",x,\n")
+    (out / "check_extra.csv").write_text(marked, encoding="utf-8-sig")
+    with pytest.raises(SystemExit, match="덮어쓰지 않음"):
+        run_synth(tmp_path, monkeypatch, "--extra")
+    assert (out / "check_extra.csv").read_text(encoding="utf-8-sig") == marked
+    with pytest.raises(SystemExit, match="--first 없이"):
+        run_synth(tmp_path, monkeypatch, "--extra", "--first", "10")
+    run_synth(tmp_path, monkeypatch, "--extra", "--restart")
+    assert synth.check_marks(out / "check_extra.csv")[1] == 0
+
+
+def test_gather_takes_extra_only_after_every_text_is_checked(tmp_path):
+    write_jsonl(tmp_path / "processed" / "train.jsonl", [
+        {"id": "laworder:1", "source": "laworder", "label": 1, "text": "재택 부업 수당 당일 지급 카톡 문의"}])
+    for side in ("tune", "test"):
+        write_jsonl(tmp_path / "processed" / f"{side}.jsonl", [])
+    extra = [{"id": f"extra:{i:04d}", "label": 0, "type": "정상", "card": "k", "form": "문자",
+              "text": f"배달 파트너 모집 건당 {i}00원 본인 오토바이 보험 앱 가입 지점 {i}호"} for i in range(40)]
+    write_jsonl(tmp_path / "synthetic" / "extra.jsonl", extra)
+    check = tmp_path / "synthetic" / "check_extra.csv"
+    with pytest.raises(SystemExit, match="check_extra.csv가 없습니다"):
+        kcelectra.gather(final=False, data=tmp_path)
+
+    def mark(marks):
+        check.write_text("id,틀림(o)\n" + "".join(f"{i},{m}\n" for i, m in marks.items()), encoding="utf-8-sig")
+
+    mark({r["id"]: "" for r in extra})
+    with pytest.raises(SystemExit, match="표시하지 않은 줄 40건"):
+        kcelectra.gather(final=False, data=tmp_path)
+    mark({r["id"]: "x" for r in extra[:39]})
+    with pytest.raises(SystemExit, match="보지 않은 추가 합성 글 1건"):
+        kcelectra.gather(final=False, data=tmp_path)
+    mark({r["id"]: ("o" if i < 3 else "x") for i, r in enumerate(extra)})  # 3 / 40 = 7.5%
+    with pytest.raises(SystemExit, match="5% 넘음"):
+        kcelectra.gather(final=False, data=tmp_path)
+    mark({r["id"]: ("o" if i < 2 else "x") for i, r in enumerate(extra)})  # 2 / 40 = 5%
+    sets, removed = kcelectra.gather(final=False, data=tmp_path)
+    assert removed["extra"] == 38 and removed["extra_wrong"] == 2
+    assert kcelectra.by_source(sets)["train"] == {"extra:0": 38, "laworder:1": 1}
+    assert "extra:0000" not in {r["id"] for r in sets["train"]}
+
+
+def test_prepare_adds_fresh_test_texts_to_refs_and_stops_when_like_t1(tmp_path):
+    t1 = {"id": "t1_n01", "set": "t1", "text": "번개배송 파트너 모집 본인 오토바이 건당 3,500원 매주 수요일 정산 앱에서 가입",
+          "inputs": {"links": [], "company": "", "biz_no": "", "country": ""}, "gold": {"scam": False}}
+    write_jsonl(tmp_path / "eval" / "scenarios.jsonl", [t1])
+    write_jsonl(tmp_path / "eval" / "normal50.jsonl", [{"id": "n01", "text": "동네 카페 주말 알바 구합니다 매장으로 오세요"}])
+    write_jsonl(tmp_path / "eval" / "hard_eval.jsonl", [
+        {"id": "h_n01", "label": 0, "kind": "배달 파트너", "text": "자전거 배달 파트너 모집 고객센터 1600-3417 가입비 없음"}])
+    counts = kcelectra.prepare(tmp_path)
+    assert counts["hard_eval"] == 1 and counts["refs"] == 2
+    refs = json.loads((tmp_path / "upload" / "refs.json").read_text(encoding="utf-8"))["texts"]
+    assert any("자전거 배달 파트너" in t and "1600-3417" not in t for t in refs)  # 가린 글만 올림
+    write_jsonl(tmp_path / "eval" / "hard_eval.jsonl", [
+        {"id": "h_n09", "label": 0, "kind": "배달 파트너", "text": t1["text"].replace("3,500", "3,700")}])
+    with pytest.raises(SystemExit, match="h_n09"):
+        kcelectra.prepare(tmp_path)
+
+
+def test_compare_measures_each_model_at_its_own_threshold_and_decides():
+    from train import compare
+
+    sets = {"hard": [{"id": "h_n1", "label": 0, "text": "가"}, {"id": "h_n2", "label": 0, "text": "나"},
+                     {"id": "h_s1", "label": 1, "text": "다"}],
+            "test": [{"id": "s", "label": 1, "text": "다"}, {"id": "n", "label": 0, "text": "가"}],
+            "t2": [{"id": "s", "label": 1, "text": "다"}], "normal50": [], "t1": []}
+    old_p = {"가": 0.95, "나": 0.2, "다": 0.99}.get
+    new_p = {"가": 0.3, "나": 0.2, "다": 0.97}.get
+    old, new = compare.measure(old_p, 0.9, sets), compare.measure(new_p, 0.9, sets)
+    assert old["hard"]["false_alarm"] == 0.5 and old["hard"]["flagged"] == ["h_n1", "h_s1"]
+    assert old["test"]["false_alarm"] == 1.0 and new["test"]["false_alarm"] == 0.0
+    assert compare.decide(old, new) == (True, [])
+    # 정상 오경보가 줄지 않으면, 사기를 놓치면 채택하지 않음
+    ok, why = compare.decide(old, old)
+    assert not ok and "줄지 않음" in why[0]
+    worse = compare.measure({"가": 0.3, "나": 0.2, "다": 0.5}.get, 0.9, sets)
+    ok, why = compare.decide(old, worse)
+    assert not ok and any("새 시험 글의 재현율" in w for w in why) and any("T2의 재현율" in w for w in why)
+    more_fa = compare.measure({"가": 0.3, "나": 0.2, "다": 0.99}.get, 0.25, sets)
+    assert any("시험 쪽의 오경보" in w for w in compare.decide(new, more_fa)[1])
+    assert "새 시험 글" in compare.table(old, new) and "50.0% → 0.0%" in compare.table(old, new)
+
+
+def test_compare_needs_fresh_test_texts(tmp_path):
+    from train import compare
+
+    with pytest.raises(SystemExit, match="hard_eval"):
+        compare.texts(tmp_path)
