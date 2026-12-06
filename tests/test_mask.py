@@ -9,6 +9,7 @@ CASES = [
     # 예시 1·2 (기획서 4.1)
     (EXAMPLES["tune_example_1"]["text"], EXAMPLES["tune_example_1"]["masked"]),
     (EXAMPLES["tune_example_2"]["text"], EXAMPLES["tune_example_2"]["masked"]),
+    (EXAMPLES["demo_example_3"]["text"], EXAMPLES["demo_example_3"]["masked"]),  # 시연용 예시 3 (12/7)
     # 전화
     ("문의 010-1234-5678 또는 010 1234 5678", "문의 [전화1] 또는 [전화1]"),
     ("+82 10-9876-5432로 연락", "[전화1]로 연락"),

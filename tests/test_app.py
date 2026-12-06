@@ -127,6 +127,24 @@ def test_ask_back_sentence_for_first_contact_without_company(app, monkeypatch):
     assert rules.ask_back() in [c.value for c in app.code]
 
 
+def test_example_3_first_contact_asks_only(app, monkeypatch):
+    # 시연용 예시 3 (2026-12-07): 회사 정보도 링크도 없는 재택 부업 첫 연락은 조사 없이 질문만 함. 가짜 답은 12/7 실제
+    # 실행을 따름: 글의 요소로 2점 → 규칙만으로 주의. 실제 KcELECTRA 확률이 기준값 아래였으므로 A2가 올린 것이 아님
+    monkeypatch.setenv("SYSTEM_MODE", "A2")
+    app.run()
+    submit(app, "demo_example_3")
+    assert app.session_state.phase == "question" and not app.exception
+    assert "돈을 넣으라고" in " ".join(m.value for m in app.markdown)  # 부업·팀미션의 질문 (q_side)
+    app.radio(key="answer_one").set_value("모르겠음").run()
+    app.button(key="answer").click().run()
+    page = " ".join(m.value for m in app.markdown)
+    assert app.session_state.phase == "done" and not app.error
+    assert "위험도: 주의" in page and "로컬 모델 참고" not in page
+    assert "보통 요소 '부업 알선·물품 구매'" in page and "friend\\_work24" in page  # 화면에서는 메신저 ID를 되살림
+    values = app.session_state.graph.get_state(app.session_state.config).values
+    assert not values.get("results") and not values.get("local_raised")  # 회사·링크·국가가 없어 조사하지 않음
+
+
 def test_text_is_kept_after_error(app, monkeypatch):
     # 질문에 답한 뒤 실행 중 오류로 입력 화면에 돌아오면 글 칸이 비어 있었음 (2026-12-06 검토) → 넣었던 글을 다시 채움
     import agent.nodes
