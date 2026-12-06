@@ -1,7 +1,7 @@
 """6단계: 대응 고르기 (기획서 부록 A.6, 구현 상세 명세 8장)."""
 
 from agent import rules
-from agent.nodes import build_guidance, unchecked
+from agent.nodes import build_guidance, first_steps, unchecked
 
 
 def cells(rows):
@@ -98,3 +98,18 @@ def test_courier_reduction_keeps_legal_condition():
     rows = build_guidance([{"name": "수거·전달 일을 함"}], "높음", "현금 수거·전달", [])
     step = next(r["step"] for r in rows if "감경" in r["step"])
     assert step.startswith("통신사기피해환급법·범죄수익은닉법 위반으로 처벌될 때")
+
+
+def test_first_steps_take_the_first_row_of_each_cell():
+    # 결과 화면 맨 위의 '먼저 할 일' (2026-12-06 화면 검토): 급한 칸부터 칸마다 첫 줄, 3개까지
+    rows = build_guidance([{"name": "수거·전달 일을 함"}], "높음", "현금 수거·전달", [])
+    steps, note = first_steps(rows)
+    assert [r["cell"] for r in steps] == ["긴급: 수거·전달 일을 함", "거래 중단 및 검증: 공통",
+                                          "거래 중단 및 검증: 현금 수거·전달"]
+    assert steps[0]["step"] == "바로 멈추기" and note == ""
+    # 낮음 + 정상 채용에서도 생기는 상황: 예방 조치 안내는 할 일이 아니라 따로, '확인하지 못한 것' 줄은 뺌
+    low = build_guidance([{"name": "개인정보를 보냄", "sent": ["계좌번호"]}], "낮음", "모름", ["웹 검색 (조회 실패)"])
+    steps, note = first_steps(low)
+    assert note.startswith("아래 긴급 대응은 정상 채용으로 확인되면")
+    assert all(not r["cell"].startswith("안내:") and not r["step"].startswith("확인하지 못한 것") for r in steps)
+    assert first_steps([]) == ([], "")

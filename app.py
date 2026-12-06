@@ -18,7 +18,7 @@ from langgraph.types import Command
 from agent import rag, rules, score
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, fake_names, load_claude, load_kcelectra
-from agent.nodes import answer_problem
+from agent.nodes import answer_problem, first_steps
 from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, mask, md_plain, screen_result_line,
                            screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
@@ -28,7 +28,10 @@ from agent.tools import Tools, mofa_page, tool_mode
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
 DATA_SOURCES = (
     "국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 · 월드잡플러스 해외취업 모집공고 (공공데이터포털), "
-    "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크). "
+    "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크)."
+)
+# KcELECTRA는 A 구성에서만 씀. 최종 구성 B의 화면에 학습 데이터를 적으면 결과에 쓴 것처럼 보임 (2026-12-06 화면 검토)
+KCELECTRA_SOURCES = (
     "KcELECTRA 학습: Law&Order (Heedou, CC BY-NC 4.0, 구인구직 문자만 고르고 개인정보를 가림), 공공기관 채용정보 (잡알리오)"
 )
 
@@ -122,8 +125,12 @@ def same_inputs(a: dict, b: dict) -> bool:
 
 
 def advance(ss, value) -> None:
+    # 분석과 조사는 20~40초 걸림. 안내가 없으면 시연에서 화면이 멈춘 것처럼 보였음 (2026-12-06 화면 검토)
+    wait = ("답을 반영해 다시 판단하는 중입니다..." if isinstance(value, Command)
+            else "받은 글을 분석하고 회사·링크·근무지를 확인하는 중입니다 (최대 40초)...")
     try:
-        ss.graph.invoke(value, ss.config)
+        with st.spinner(wait):
+            ss.graph.invoke(value, ss.config)
     except Exception as e:  # 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
         ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
         ss.phase = "input"
@@ -139,8 +146,9 @@ def advance(ss, value) -> None:
 def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
-    ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations},
-                               timeout=LIVE_CONFIG["claude_timeout"])
+    with st.spinner("Claude에게 바로 묻는 중입니다..."):
+        ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations},
+                                   timeout=LIVE_CONFIG["claude_timeout"])
     ss.baseline_map = mask(text, inputs)["redaction_map"]  # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음)
     ss.phase = "baseline"
 
@@ -296,15 +304,22 @@ def result_view(ss) -> None:
     level = v["level"]
     st.markdown(
         f"<div style='padding:12px;border-radius:8px;background:{LEVEL_COLORS[level]};color:white'>"
-        f"<b>위험도: {level}</b> &nbsp; (점수 {v['score']:g})</div>",
+        f"<b>위험도: {level}</b></div>",  # 점수는 빼고 아래 줄로 설명: 같은 2점이 강한 요소가 있으면 높음, 없으면 주의라 헷갈렸음
         unsafe_allow_html=True,
     )
     if v.get("level_reason"):
         st.write(screen_text(level_line(v), v["redaction_map"]))
     if line := unsure_line(v):  # '확인 부족'이면 무엇을 확인하지 못했는지 위험도 바로 아래에
         st.write(line)
-    if v.get("analysis"):
-        st.caption(f"유형 (추정): {v['analysis']['유형']}")
+    type_line(v.get("analysis"))
+    steps, note = first_steps(v["guidance"])
+    if steps:
+        with st.container(border=True):
+            st.markdown("**먼저 할 일** (전체 목록과 근거는 아래 '할 일')")
+            if note:
+                st.caption(note)
+            for row in steps:
+                st.markdown(f"- {step_text(row)}")
 
     st.subheader("위험 요소와 근거")
     table = rules.factors()
@@ -354,10 +369,7 @@ def result_view(ss) -> None:
         if row["cell"] != cell:
             cell = row["cell"]
             st.markdown(f"**{cell}**")
-        contacts = ", ".join(
-            f"{c['name']} {c['phone']}".strip() + (f" ({c['url']})" if c["url"] else "") for c in row["contacts"]
-        )
-        line = f"- {row['step']}" + (f" — {contacts}" if contacts else "")
+        line = f"- {step_text(row)}"
         if row["sources"]:
             line += f"  \n  근거: {source_links(row['sources'])}"
         st.markdown(line)
@@ -365,6 +377,20 @@ def result_view(ss) -> None:
     if st.button("다른 글 확인하기", key="again"):
         ss.phase = "input"
         st.rerun()
+
+
+def step_text(row: dict) -> str:
+    """할 일 한 줄과 연락처."""
+    contacts = ", ".join(
+        f"{c['name']} {c['phone']}".strip() + (f" ({c['url']})" if c["url"] else "") for c in row["contacts"]
+    )
+    return row["step"] + (f" — {contacts}" if contacts else "")
+
+
+def type_line(analysis: dict | None) -> None:
+    """추정 유형. '모름'은 실패처럼 보여 적지 않음 (위험도는 유형이 아니라 위험 요소로 정함, 2026-12-06 화면 검토)."""
+    if analysis and analysis.get("유형") and analysis["유형"] != "모름":
+        st.caption(f"유형 (추정): {analysis['유형']}")
 
 
 def guides_view(v: dict) -> None:
@@ -405,7 +431,7 @@ def baseline_view(ss) -> None:
             f"<b>위험도: {level}</b> &nbsp; (Claude가 정함)</div>",
             unsafe_allow_html=True,
         )
-        st.caption(f"유형 (추정): {answer['유형']}")
+        type_line(answer)
         st.subheader("위험 요소와 근거")
         if not answer["위험요소"]:
             st.write("찾은 위험 요소가 없습니다.")
@@ -421,7 +447,7 @@ def baseline_view(ss) -> None:
 
 def footer() -> None:
     st.divider()
-    st.caption(f"데이터 출처: {DATA_SOURCES}")
+    st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() == "A" else ""))
     st.caption("이 결과는 법률 자문이 아닙니다. 법률 상담은 132(대한법률구조공단), 급하면 112, "
                "사기 상담은 1394(피싱안심SOS)로 연락하세요.")
 

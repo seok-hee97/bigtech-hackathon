@@ -269,6 +269,23 @@ def build_guidance(situations: list[dict], level: str, type_: str, missing: list
     return [r for r in _guidance(situations, level, type_, missing) if not r.get("country") or r["country"] == iso]
 
 
+def first_steps(guidance: list[dict], limit: int = 3) -> tuple[list[dict], str]:
+    """결과 화면 맨 위의 '먼저 할 일': 칸마다 첫 줄을 build_guidance의 순서(급한 것 먼저)대로 limit개까지.
+
+    '낮음의 예방 조치' 안내는 할 일이 아니라 아래 긴급 대응을 읽는 법이라 따로 돌려주고, '확인하지 못한 것' 줄은 뺌.
+    전에는 할 일이 위험 요소·받은 글·조사 결과 아래에 있어 두세 화면을 내려야 보였음 (2026-12-06 화면 검토)."""
+    note = next((r["step"] for r in guidance if r["cell"] == NOTE_LOW), "")
+    out, seen = [], set()
+    for r in guidance:
+        if r["cell"] == NOTE_LOW or r["cell"] in seen or r["step"].startswith("확인하지 못한 것: "):
+            continue
+        seen.add(r["cell"])
+        out.append(r)
+        if len(out) == limit:
+            break
+    return out, note
+
+
 def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]) -> list[dict]:
     order = {str(s): i for i, s in enumerate(EMERGENCY_ORDER)}
     damage = sorted((s for s in situations if s["name"] != Situation.CONTACT_ONLY), key=lambda s: order[s["name"]])

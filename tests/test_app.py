@@ -42,6 +42,12 @@ def test_example_1_question_then_result(app):
     assert shown.startswith("<div>") and not set("_[]~*$") & set(shown.replace("<mark title=", ""))
     footer = " ".join(c.value for c in app.caption)
     assert "법률 자문이 아닙니다" in footer and "132(대한법률구조공단)" in footer  # 기획서 7.3
+    assert "KcELECTRA" not in footer  # B는 로컬 모델을 쓰지 않음 (A일 때만 학습 데이터를 적음)
+    # 위험도 띠 아래 '먼저 할 일': 칸마다 첫 줄 (공통 → 유형), 점수는 띠에 적지 않음 (2026-12-06 화면 검토)
+    top = page.index("먼저 할 일")
+    assert top < page.index("찾은 곳:")  # 위험 요소 카드보다 위
+    assert page.index("더 답하거나 보내지 않기", top) < page.index("일을 시작하지 않기", top)
+    assert "(점수" not in page
 
 
 def test_example_2_reaches_question_after_tools(app):
@@ -94,6 +100,7 @@ def test_other_text_in_fixed_mode_is_checked_live(app, monkeypatch):
     assert "10&#126;18시" in page and "10~18시" not in page  # 받은 글의 '~'가 취소선이 되지 않게
     captions = " ".join(c.value for c in app.caption)
     assert "정해진 결과 (시연용)" not in captions
+    assert "유형 (추정)" not in captions  # 가짜 분석의 유형 '모름'은 적지 않음
 
 
 def test_text_is_kept_after_error(app, monkeypatch):
@@ -212,3 +219,14 @@ def test_c_mode_shows_readable_answer(monkeypatch):
     assert "연락처: 112" in page and not at.json
     at.button(key="again_c").click().run()
     assert at.session_state.phase == "input"
+
+
+def test_a_mode_names_local_model_data(monkeypatch):
+    # A (에이전트 + 로컬 모델)일 때만 화면 아래에 KcELECTRA 학습 데이터를 적음
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    monkeypatch.setenv("SYSTEM_MODE", "A")
+    monkeypatch.setenv("CHOOSE_MODE", "claude")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    assert "KcELECTRA 학습: Law&Order" in " ".join(c.value for c in at.caption)
