@@ -10,6 +10,7 @@
 #   bash train/runpod.sh extra        # 추가 학습: 헷갈리는 정상 100건 → data/synthetic/check_extra.csv를 노트북에서 모두 표시
 #   bash train/runpod.sh train        # 1차 학습 (TF-IDF + KcELECTRA)
 #   bash train/runpod.sh final        # 최종 학습 (--prepare로 만든 data/upload/의 시나리오가 있어야 함)
+#   bash train/runpod.sh final-laworder  # 추가 학습 2: Law&Order 다른 분류의 글을 더해 models/candidate-2026-12-07-laworder/로
 #   bash train/runpod.sh back         # data/bundle/runpod_back.tar.gz (합성 글 + models/)를 노트북으로
 #   bash train/runpod.sh clean        # 끝나면 RunPod의 데이터와 올린 묶음 지우기 (기획서 5장 개인정보 처리)
 #                                     # 묶음을 /workspace가 아닌 곳에 올렸으면 UPLOAD=경로 bash train/runpod.sh clean
@@ -92,6 +93,13 @@ case "${1:-}" in
     gemma_down
     python -m train.kcelectra --final
     ;;
+  final-laworder)
+    # 기획서 6.1 '추가 학습 2'. 노트북에서 python -m train.laworder_extra와 check_laworder.csv 표시 뒤 올림
+    test -f data/upload/refs.json || { echo "data/upload/refs.json 없음: 노트북에서 python -m train.kcelectra --prepare 뒤 다시 올림" >&2; exit 1; }
+    test -f data/processed/laworder_extra.jsonl || { echo "data/processed/laworder_extra.jsonl 없음: 노트북에서 python -m train.laworder_extra" >&2; exit 1; }
+    gemma_down
+    python -m train.kcelectra --final --laworder-extra --out models/candidate-2026-12-07-laworder
+    ;;
   back)
     python -m train.bundle --back
     ;;
@@ -102,7 +110,7 @@ case "${1:-}" in
     echo "RunPod의 데이터, 모델, 올린 묶음을 지웠습니다 (노트북에 받아 두었는지 먼저 확인)"
     ;;
   *)
-    sed -n '2,18p' "$0"
+    sed -n '2,19p' "$0"
     exit 1
     ;;
 esac

@@ -422,3 +422,73 @@ def test_compare_needs_fresh_test_texts(tmp_path):
 
     with pytest.raises(SystemExit, match="hard_eval"):
         compare.texts(tmp_path)
+
+
+def test_compare_rule_either_wants_hard_recall_or_false_alarm_better_and_neither_worse():
+    from train import compare
+
+    sets = {"hard": [{"id": "h_n1", "label": 0, "text": "가"}, {"id": "h_n2", "label": 0, "text": "나"},
+                     {"id": "h_s1", "label": 1, "text": "다"}, {"id": "h_s2", "label": 1, "text": "라"}],
+            "test": [{"id": "s", "label": 1, "text": "다"}], "t2": [{"id": "s", "label": 1, "text": "다"}],
+            "normal50": [], "t1": []}
+    old = compare.measure({"가": 0.95, "나": 0.2, "다": 0.99, "라": 0.5}.get, 0.9, sets)
+    more_recall = compare.measure({"가": 0.95, "나": 0.2, "다": 0.99, "라": 0.95}.get, 0.9, sets)
+    assert compare.decide(old, more_recall, "either") == (True, [])
+    assert not compare.decide(old, more_recall, "fa")[0]  # 12/6 규칙은 오경보가 줄어야 함
+    ok, why = compare.decide(old, old, "either")
+    assert not ok and "나아지지 않음" in why[0]
+    trade = compare.measure({"가": 0.95, "나": 0.95, "다": 0.99, "라": 0.95}.get, 0.9, sets)  # 재현율↑ 오경보↑
+    ok, why = compare.decide(old, trade, "either")
+    assert not ok and any("오경보가 늘어남" in w for w in why)
+
+
+def test_laworder_extra_picks_job_and_account_texts_not_loans_or_bank_alerts():
+    from train import laworder_extra as lx
+
+    assert lx.pick("쇼핑몰 상품평 작성 부업 알바 모집 수당 당일 지급 카톡")
+    assert lx.pick("정상사용가능한 계좌 구해요 기본 150만 (수당 많아요) 간단 폰뱅킹 이체")
+    assert lx.pick("계좌매입 최고가 매입 카톡 문의")
+    assert not lx.pick("[NH농협은행] 통장 발급되었습니다 본인 아닐 경우 즉시 신고")  # 은행 알림
+    assert not lx.pick("폰 수리 때문에 아빠 명의로 보험 접수해도 돼?")  # 가족 명의 사칭
+    assert not lx.pick("직장인 알바생 누구나 대출 한도 조회 카톡")  # 대출 광고
+
+    job = "재택 부업 알바 모집 수당 당일 지급 카톡 문의 주세요"
+    rows = [{"id": "laworder:1", "cat": "불법대출", "raw": job},  # 구인구직 분류와 같은 글
+            {"id": "laworder:2", "cat": "불법대출", "raw": "통장 발급되었습니다 문의 [전화1]"},
+            {"id": "laworder:3", "cat": "지인사칭", "raw": "쇼핑몰 리뷰 알바 모집합니다 건당 만원 오픈채팅 문의"},
+            {"id": "laworder:4", "cat": "해외배송", "raw": "계좌 대여 구함 매월 130만 우선 드림 안전 카톡"}]
+    rows += [{"id": f"laworder:{10 + i}", "cat": "불법대출", "raw": "직원 모집중입니다 많은 지원 부탁드립니다 바로가기"}
+             for i in range(4)]  # 같은 글은 하나만
+    kept, counts = lx.select(rows, {lx.re.sub(r"\s", "", job)}, ["계좌 대여 구함 매월 130만 우선 드림 안전 카톡 상담"])
+    ids = {r["id"] for r in kept}
+    assert len(kept) == 2 and "laworder:3" in ids and len(ids & {f"laworder:{10 + i}" for i in range(4)}) == 1
+    assert counts["same_text"] == 4 and counts["near_tune_test"] == 1  # 구인구직과 같은 글 1 + 같은 글 3, 시험 쪽과 비슷 1
+    assert all(r["label"] == 1 and r["source"] == "laworder_extra" for r in kept)
+    assert "laworder:4" not in {r["id"] for r in kept} and "laworder:2" not in {r["id"] for r in kept}
+
+
+def test_laworder_extra_check_keeps_marks_and_gather_takes_it_only_when_asked(tmp_path):
+    from train import laworder_extra as lx
+
+    write_jsonl(tmp_path / "processed" / "train.jsonl", [
+        {"id": "laworder:1", "source": "laworder", "label": 1, "text": "재택 부업 수당 당일 지급 카톡 문의"},
+        {"id": "jobalio:1", "source": "jobalio", "label": 0, "text": "공공기관 신입 채용 공고 서류 접수"}])
+    for side in ("tune", "test"):
+        write_jsonl(tmp_path / "processed" / f"{side}.jsonl", [])
+    with pytest.raises(SystemExit, match="laworder_extra.jsonl이 없습니다"):
+        kcelectra.gather(final=False, data=tmp_path, extra_laworder=True)
+    rows = [{"id": f"laworder:{i}", "source": "laworder_extra", "label": 1, "cat": "불법대출",
+             "text": f"리뷰 알바 모집 건당 {i}천원 당일 지급 카톡"} for i in range(3)]
+    out, check = tmp_path / "processed" / "laworder_extra.jsonl", tmp_path / "processed" / "check_laworder.csv"
+    lx.write(rows, out, check)
+    with pytest.raises(SystemExit, match="표시하지 않은 줄 3건"):
+        kcelectra.gather(final=False, data=tmp_path, extra_laworder=True)
+    text = check.read_text(encoding="utf-8-sig").replace(",문자,리뷰 알바 모집 건당 0천원 당일 지급 카톡,,",
+                                                         ",문자,리뷰 알바 모집 건당 0천원 당일 지급 카톡,o,대출 광고")
+    check.write_text(text.replace("카톡,,", "카톡,x,"), encoding="utf-8-sig")
+    lx.write(rows, out, check)  # 다시 뽑아도 표시는 지킴
+    sets, removed = kcelectra.gather(final=False, data=tmp_path, extra_laworder=True)
+    assert removed["laworder_extra"] == 2 and removed["laworder_extra_wrong"] == 1
+    assert kcelectra.by_source(sets)["train"] == {"jobalio:0": 1, "laworder:1": 1, "laworder_extra:1": 2}
+    sets, removed = kcelectra.gather(final=False, data=tmp_path)  # 기본은 넣지 않음 (12/6 모델의 --check가 그대로)
+    assert "laworder_extra" not in removed and len(sets["train"]) == 2

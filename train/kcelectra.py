@@ -4,6 +4,8 @@
   data/processed/{train,tune,test}.jsonl   train/split.py가 만든 공개 데이터
   data/synthetic/synth.jsonl               train/synth.py가 만든 합성 글 (있으면 학습 쪽에만)
   data/synthetic/extra.jsonl               추가 학습용 헷갈리는 정상 글 (--extra, 있으면 학습 쪽에만. check_extra.csv를 사람이 모두 표시)
+  data/processed/laworder_extra.jsonl      Law&Order 다른 분류의 구인·계좌 매입 글 (--laworder-extra, 학습 쪽에만 사기로.
+                                           check_laworder.csv를 모두 표시, train/laworder_extra.py)
   data/upload/normal50.jsonl               팀이 쓴 정상 50건을 가린 것 (기준값에만, 학습에 넣지 않음)
   data/upload/refs.json                    시나리오·조정 글과 새 시험 글(hard_eval)을 가린 것, T1 정상 글의 기관 이름 (--final에서 빼는 데만)
   data/upload/은 노트북에서 `--prepare`로 만듭니다 (data/eval/의 원래 글을 서비스와 같은 mask로 가림).
@@ -17,6 +19,7 @@
 python -m train.kcelectra --prepare  # 노트북: 팀이 쓴 글을 가려 data/upload/에 (RunPod에 올림)
 python -m train.kcelectra            # 1차 (시나리오 전)
 python -m train.kcelectra --final    # 최종: 시나리오·조정 글과 85% 이상 비슷한 학습 글, T1에 쓴 잡알리오 기관의 공고를 뺌
+python -m train.kcelectra --final --laworder-extra --out models/candidate-2026-12-07-laworder   # 추가 학습 2 (6.1)
 """
 
 from __future__ import annotations
@@ -113,8 +116,23 @@ def prepare(data: Path = DATA) -> dict:
     return {"normal50": len(normal), "refs": len(texts), "t1_insts": len(insts), "hard_eval": len(hard)}
 
 
-def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
-    """쪽마다 글 목록과 뺀 건수."""
+def laworder_extra(data: Path = DATA) -> tuple[list[dict], int]:
+    """Law&Order 다른 분류에서 뽑은 구인·계좌 매입 글 중 '틀림(o)'이 아닌 것 (학습 쪽에만, 사기). 모두 표시해야 함."""
+    rows = read_jsonl(data / "processed" / "laworder_extra.jsonl")
+    if not rows:
+        raise SystemExit("--laworder-extra인데 data/processed/laworder_extra.jsonl이 없습니다 (python -m train.laworder_extra)")
+    check = data / "processed" / "check_laworder.csv"
+    wrong, _, unmarked = check_marks(check)
+    if unmarked:
+        raise SystemExit(f"{check.relative_to(data.parent)}에 표시하지 않은 줄 {len(unmarked)}건 (틀리면 o, 맞으면 x)")
+    if unseen := sorted({r["id"] for r in rows} - checked_ids(check)):
+        raise SystemExit(f"표시하지 않은 Law&Order 추가 글 {len(unseen)}건: {unseen[:5]} (check_laworder.csv에 없음)")
+    kept = [{**r, "label": 1, "source": "laworder_extra"} for r in rows if r["id"] not in wrong]
+    return kept, len(rows) - len(kept)
+
+
+def gather(final: bool, data: Path = DATA, extra_laworder: bool = False) -> tuple[dict, dict]:
+    """쪽마다 글 목록과 뺀 건수. extra_laworder면 Law&Order 다른 분류의 글도 학습 쪽에 (추가 학습 2)."""
     sets = {side: read_jsonl(data / "processed" / f"{side}.jsonl") for side in ("train", "tune", "test")}
     synth = read_jsonl(data / "synthetic" / "synth.jsonl")
     if synth and not (data / "synthetic" / "check.csv").exists():  # 없으면 '틀림' 표시가 조용히 사라짐
@@ -142,6 +160,10 @@ def gather(final: bool, data: Path = DATA) -> tuple[dict, dict]:
         x_kept = [r for r in extra if r["id"] not in x_wrong]
         sets["train"] = sets["train"] + [{**r, "source": "extra"} for r in x_kept]
         removed.update({"extra": len(x_kept), "extra_wrong": len(extra) - len(x_kept)})
+    if extra_laworder:
+        lo_kept, lo_wrong = laworder_extra(data)
+        sets["train"] = sets["train"] + lo_kept
+        removed.update({"laworder_extra": len(lo_kept), "laworder_extra_wrong": lo_wrong})
     refs = [r["text"] for side in ("tune", "test") for r in sets[side]]
     if final:
         ref_file = data / "upload" / "refs.json"
@@ -208,7 +230,7 @@ def check_retrain(models: Path = MODELS, data: Path = DATA, prob=None) -> dict:
     from agent.models import load_threshold
 
     report = json.loads((models / "report.json").read_text(encoding="utf-8"))
-    sets, removed = gather(True, data)
+    sets, removed = gather(True, data, report.get("laworder_extra", False))
     if "train_ids" in report:
         same_train, by = report["train_ids"] == train_ids(sets), "학습 글 ID"
     else:
@@ -350,6 +372,8 @@ def main() -> None:
     parser.add_argument("--check", action="store_true",
                         help="노트북: --prepare 뒤 최종 학습을 다시 해야 하는지 (학습 글과 기준값을 학습 때와 비교)")
     parser.add_argument("--final", action="store_true")
+    parser.add_argument("--laworder-extra", action="store_true",
+                        help="Law&Order 다른 분류의 구인·계좌 매입 글을 학습 쪽에 (추가 학습 2, train/laworder_extra.py)")
     parser.add_argument("--base", default=BASE_MODEL)
     parser.add_argument("--out", type=Path, default=MODELS)
     args = parser.parse_args()
@@ -372,7 +396,7 @@ def main() -> None:
                          "학습 글은 같고 기준값만 다릅니다 (정상 50건이 바뀜). RunPod에서 final을 다시 하거나, "
                          "팀이 정해 models/threshold.json의 kcelectra를 위 값으로 바꿉니다")
 
-    sets, removed = gather(args.final)
+    sets, removed = gather(args.final, extra_laworder=args.laworder_extra)
     tune_normal = [r for r in sets["tune"] if r["label"] == 0]
     if not tune_normal and not sets["normal50"]:  # 학습 전에 멈춤 (GPU 시간을 쓰지 않게)
         raise SystemExit("조정 쪽 정상 글과 normal50이 모두 없어 기준값을 정할 수 없습니다 (잡알리오 공고 먼저)")
@@ -384,7 +408,8 @@ def main() -> None:
         print("주의: 합성 글 없이 학습합니다 (정상 쪽이 공문 말투뿐이라 모델이 약할 수 있음. 6.1)")
     args.out.mkdir(parents=True, exist_ok=True)
     t2 = t2_ids()
-    report = {"base": args.base, "config": CONFIG, "final": args.final, "removed": removed,
+    report = {"base": args.base, "config": CONFIG, "final": args.final, "laworder_extra": args.laworder_extra,
+              "removed": removed,
               "counts": {k: len(v) for k, v in sets.items()}, "by_source": by_source(sets), "train_ids": train_ids(sets),
               "models": {}}
     print(json.dumps({"removed": removed, "by_source": report["by_source"]}, ensure_ascii=False))

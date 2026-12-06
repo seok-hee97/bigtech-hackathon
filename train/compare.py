@@ -2,6 +2,7 @@
 
 python -m train.compare                                    # 이전: models/backup-2026-12-06, 새: models
 python -m train.compare --old models/backup-2026-12-06 --new models
+python -m train.compare --old models --new models/candidate-2026-12-07-laworder --rule either   # 추가 학습 2
 
 모델마다 자기 기준값(threshold.json)으로 셉니다. 모든 글은 서비스와 같은 mask로 가립니다.
   새 시험 글  data/eval/hard_eval.jsonl   추가 학습의 종류를 정한 뒤 따로 쓴 글 (학습·기준값에 쓰지 않음, --final이
@@ -9,8 +10,9 @@ python -m train.compare --old models/backup-2026-12-06 --new models
   시험 쪽     data/processed/test.jsonl   재현율, 오경보 (그중 data/split/t2.csv의 글이 T2)
   참고        정상 50건(기준값을 정한 글), T1 시나리오(종류를 정할 때 본 글)라 판단에 쓰지 않음
 
-채택 기준 (제안, 팀이 정함): 새 시험 글의 정상 오경보가 줄고, 새 시험 글·시험 쪽·T2의 재현율이 줄지 않고,
-시험 쪽·T2의 오경보가 늘지 않음. 맞지 않으면 백업을 되돌립니다 (README '학습').
+채택 기준 (제안, 팀이 정함): 새 시험 글·시험 쪽·T2의 재현율이 줄지 않고 시험 쪽·T2의 오경보가 늘지 않으며,
+--rule fa(12/6)는 새 시험 글의 정상 오경보가 줄어야, --rule either(12/7 추가 학습 2)는 새 시험 글의 재현율이 늘거나
+정상 오경보가 줄고 둘 다 나빠지지 않아야 합니다. 맞지 않으면 쓰지 않습니다 (README '학습').
 결과는 {새 모델 폴더}/compare.json에도 적습니다.
 """
 
@@ -61,14 +63,25 @@ def measure(prob, threshold: float, sets: dict[str, list[dict]]) -> dict:
     return out
 
 
-def decide(old: dict, new: dict) -> tuple[bool, list[str]]:
-    """채택 기준 (제안). 맞지 않는 조건을 이유로 돌려줌."""
+RULES = {"fa": "새 시험 글의 정상 오경보가 줄어듦 (12/6 추가 학습)",
+         "either": "새 시험 글의 재현율이 늘거나 정상 오경보가 줄고, 둘 다 나빠지지 않음 (12/7 추가 학습 2)"}
+
+
+def decide(old: dict, new: dict, rule: str = "fa") -> tuple[bool, list[str]]:
+    """채택 기준 (제안, 기획서 6.1). 맞지 않는 조건을 이유로 돌려줌. 두 규칙 모두 재현율이 줄지 않고 시험 쪽·T2의
+    오경보가 늘지 않아야 하고, rule이 새 시험 글에서 무엇이 나아져야 하는지 정함 (RULES)."""
     why = []
     o, n = old["hard"]["false_alarm"], new["hard"]["false_alarm"]
     if o is None or n is None:
         why.append("새 시험 글에 정상이 없음")
-    elif not n < o:
+    elif rule == "fa" and not n < o:
         why.append(f"새 시험 글의 정상 오경보가 줄지 않음 ({o:.1%} → {n:.1%})")
+    elif rule == "either":
+        if n > o:
+            why.append(f"새 시험 글의 정상 오경보가 늘어남 ({o:.1%} → {n:.1%})")
+        ro, rn = old["hard"]["recall"], new["hard"]["recall"]
+        if not (n < o or (ro is not None and rn is not None and rn > ro)):
+            why.append("새 시험 글에서 재현율도 정상 오경보도 나아지지 않음")
     for name in ("hard", "test", "t2"):
         o, n = old[name]["recall"], new[name]["recall"]
         if o is not None and (n is None or n < o):
@@ -105,6 +118,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--old", type=Path, default=BACKUP)
     parser.add_argument("--new", type=Path, default=MODELS)
+    parser.add_argument("--rule", choices=sorted(RULES), default="fa",
+                        help="새 시험 글에서 나아져야 하는 것: " + ", ".join(f"{k}={v}" for k, v in RULES.items()))
     args = parser.parse_args()
     if args.old.resolve() == args.new.resolve():
         raise SystemExit("--old와 --new가 같은 폴더입니다")
@@ -113,14 +128,14 @@ def main() -> None:
             raise SystemExit(f"{d}에 kcelectra/와 threshold.json이 없습니다")
     sets = texts()
     old, new = (measure(*load(d), sets) for d in (args.old, args.new))
-    ok, why = decide(old, new)
+    ok, why = decide(old, new, args.rule)
     print(table(old, new))
     for name in ("hard", "t1"):
         print(f"{NAMES[name]}에서 기준값 이상: 이전 {old[name]['flagged']}, 새 {new[name]['flagged']}")
-    print("채택 기준에 맞음" if ok else "채택 기준에 맞지 않음:\n- " + "\n- ".join(why))
+    print(f"채택 기준 ({RULES[args.rule]}): " + ("맞음" if ok else "맞지 않음\n- " + "\n- ".join(why)))
     (args.new / "compare.json").write_text(
         json.dumps({"old": str(args.old), "new": str(args.new), "old_result": old, "new_result": new,
-                    "meets_criteria": ok, "why_not": why}, ensure_ascii=False, indent=1), encoding="utf-8")
+                    "rule": args.rule, "meets_criteria": ok, "why_not": why}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
