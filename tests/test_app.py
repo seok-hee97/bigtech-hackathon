@@ -11,7 +11,7 @@ APP = str(Path(__file__).resolve().parents[1] / "app.py")
 
 @pytest.fixture
 def app(monkeypatch):
-    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
     monkeypatch.setenv("TOOL_MODE", "fixed")
     monkeypatch.setenv("SYSTEM_MODE", "B")
     monkeypatch.setenv("CHOOSE_MODE", "claude")
@@ -169,6 +169,20 @@ def test_capture_needs_image_and_its_own_consent(app):
     assert app.button(key="transcribe").disabled  # 이미지가 없음
 
 
+def test_capture_is_local_first(app):
+    # 노트북 안에서 옮기는 단추는 이미지만 있으면 되고 (동의 없음), Claude로 옮기기는 따로 동의 (2026-12-06 검토)
+    from agent import ocr
+
+    labels = [b.label for b in app.button]
+    if ocr.available():
+        assert app.button(key="transcribe_local").disabled  # 이미지가 없음
+        assert labels.index("노트북에서 글로 옮기기") < labels.index("Claude로 글로 옮기기")
+    else:
+        assert "노트북에서 글로 옮기기" not in labels
+    captions = " ".join(c.value for c in app.caption)
+    assert "노트북 안의 이름 인식" in captions and "이름 가리기: bespin-global/klue-roberta-base-ner" in captions
+
+
 def test_official_guides_shown_when_fetched(monkeypatch, tmp_path):
     # 받은 공식 안내가 있으면 결과 아래에 참고로 보임 (agent/rag.py). 위험도는 그대로
     docs = tmp_path / "docs.jsonl"
@@ -177,7 +191,7 @@ def test_official_guides_shown_when_fetched(monkeypatch, tmp_path):
         "license": "4유형", "date": "2026-10-01",
         "text": "고액 일당 아르바이트라며 현금을 받아 다른 사람에게 전달하게 하는 것은 보이스피싱 현금 수거책 모집입니다."},
         ensure_ascii=False) + "\n", encoding="utf-8")
-    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
     monkeypatch.setenv("TOOL_MODE", "fixed")
     monkeypatch.setenv("SYSTEM_MODE", "B")
     monkeypatch.setenv("CHOOSE_MODE", "claude")
@@ -229,7 +243,7 @@ def test_previous_text_is_not_put_back_after_other_errors(app):
 
 def test_c_mode_shows_readable_answer(monkeypatch):
     # C (Claude만)의 답이 JSON 그대로 보였음 (2026-12-06 실제 화면 점검): 위험도 띠, 요소와 근거, 할 일로
-    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
     monkeypatch.setenv("TOOL_MODE", "fixed")
     monkeypatch.setenv("SYSTEM_MODE", "C")
     at = AppTest.from_file(APP, default_timeout=30)
@@ -263,7 +277,7 @@ def test_c_mode_failure_shows_reason(monkeypatch):
         return claude
 
     monkeypatch.setattr(agent.baseline, "load_claude", failing)
-    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
     monkeypatch.setenv("TOOL_MODE", "fixed")
     monkeypatch.setenv("SYSTEM_MODE", "C")
     at = AppTest.from_file(APP, default_timeout=30)
@@ -276,7 +290,7 @@ def test_c_mode_failure_shows_reason(monkeypatch):
 
 def test_a_mode_names_local_model_data(monkeypatch):
     # A (에이전트 + 로컬 모델)일 때만 화면 아래에 KcELECTRA 학습 데이터를 적음
-    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
     monkeypatch.setenv("TOOL_MODE", "fixed")
     monkeypatch.setenv("SYSTEM_MODE", "A")
     monkeypatch.setenv("CHOOSE_MODE", "claude")

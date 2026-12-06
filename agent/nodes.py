@@ -12,7 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from agent import privacy, rules, score
-from agent.models import ClaudeFailed
+from agent.models import ClaudeFailed, name_finder
 from agent.tools import time_left, wait_for
 from agent.state import (
     CELL_EMERGENCY,
@@ -42,10 +42,11 @@ def opt(config: RunnableConfig | None, key: str, default=None):
 
 
 class Nodes:
-    def __init__(self, claude, kcelectra=None, tools=None):
+    def __init__(self, claude, kcelectra=None, tools=None, ner=None):
         self.claude = claude
         self.kcelectra = kcelectra
         self.tools = tools
+        self.ner = ner  # 로컬 이름 인식 (화면만. 시험은 None으로 규칙만, 2026-12-06)
 
     # ── 판단 단계 (4단계) ──
 
@@ -71,7 +72,9 @@ class Nodes:
         }
 
     def mask(self, state: dict, config: RunnableConfig) -> dict:
-        return privacy.mask(state["raw_text"], state["inputs"])
+        notes: list[str] = []
+        out = privacy.mask(state["raw_text"], state["inputs"], names=name_finder(self.ner, notes))
+        return {**out, "notes": notes} if notes else out
 
     def analyze(self, state: dict, config: RunnableConfig) -> dict:
         user = privacy.analysis_input(state["masked_text"], state["masked_inputs"], state["situations"])

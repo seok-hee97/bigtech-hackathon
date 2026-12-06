@@ -230,3 +230,46 @@ def test_live_analysis_example_1():
     user = f"[지금 상황]\n연락만 받음\n[받은 글]\n<받은글>{EX1['masked']}</받은글>"
     reply = M.Claude().analyze(user, timeout=30)
     assert reply.value["유형"] in {t for t in Analysis.model_fields["유형"].annotation.__args__}
+
+
+def test_load_ner(monkeypatch):
+    # 로컬 이름 인식: LOCAL_NER=off이면 없음, FAKE_MODELS에 ner가 있으면 가짜 (2026-12-06)
+    monkeypatch.setenv("FAKE_MODELS", "ner")
+    monkeypatch.setenv("LOCAL_NER", "on")
+    assert isinstance(M.load_ner(), M.FakeNer)
+    monkeypatch.setenv("LOCAL_NER", "off")
+    assert M.load_ner() is None
+    monkeypatch.setenv("FAKE_MODELS", "")
+    monkeypatch.setenv("LOCAL_NER", "on")
+    ner = M.load_ner()
+    assert isinstance(ner, M.LocalNer) and ner._nlp is None  # 처음 부를 때 올림
+    assert ner.names("  ") == []
+
+
+def test_local_ner_load_failure_is_ner_failed():
+    def boom(*a, **k):
+        raise OSError("인터넷 없음")
+
+    with pytest.raises(M.NerFailed, match="모델을 불러오지 못함: OSError"):
+        M.LocalNer(loader=boom).names("받는분 윤서연")
+
+
+def _ner_cached() -> bool:
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return False
+    return isinstance(try_to_load_from_cache(M.NER_MODEL, "config.json", revision=M.NER_REVISION), str)
+
+
+@pytest.mark.skipif(not _ner_cached(), reason="이름 인식 모델을 받아 두지 않음 (처음 화면을 띄우면 받음)")
+def test_local_ner_on_names_and_shop_names():
+    # 실제 모델 (2026-12-06 고를 때와 같은 몇 문장): 이름은 가리고 회사·가게 이름은 그대로
+    from agent.privacy import mask
+
+    ner = M.LocalNer()
+    find = M.name_finder(ner, [])
+    assert mask("담당 박서준에게 연락주세요. 받는분 윤서연", names=find)["masked_text"] == "담당 [이름1]에게 연락주세요. 받는분 [이름2]"
+    for text in ("누리테크 인사팀입니다", "이삭토스트 아르바이트", "정관장 판매 사원", "고수익 보장 재택", "배민 라이더 모집"):
+        assert mask(text, names=find)["masked_text"] == text, text
+

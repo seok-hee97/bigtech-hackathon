@@ -14,9 +14,12 @@ langgraph==1.2.25
 # Claude API (claude-haiku-5-5, 웹 검색 도구)
 langchain-anthropic==1.7.13
 
-# 로컬 분류 모델: KcELECTRA (A 구성만)
+# 로컬 분류 모델: KcELECTRA (A 구성만). 이름 가리기 모델(bespin-global/klue-roberta-base-ner, LOCAL_NER)도 같은 transformers로 돎
 transformers==5.17.0
 torch==2.14.1
+
+# 캡처 글 옮기기 (노트북 안, macOS만). 다른 컴퓨터에서는 깔리지 않고 화면은 Claude로 옮기기만 보임
+pyobjc-framework-Vision==13.1 ; sys_platform == "darwin"
 
 # TF-IDF: 공식 안내 찾기(RAG, 선택). 학습 때 TF-IDF + 로지스틱 회귀를 참고 값으로만 적음 (비교 기준 아님, 기획서 6.1)
 scikit-learn==1.9.1

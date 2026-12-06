@@ -1,4 +1,4 @@
-"""모델 부르기: Claude (분석·고르기·웹 검색·C), KcELECTRA, 가짜 모델.
+"""모델 부르기: Claude (분석·고르기·웹 검색·C), KcELECTRA, 로컬 이름 인식, 가짜 모델.
 
 .env의 FAKE_MODELS에 든 모델은 정해진 답을 돌려주는 가짜를 씁니다 (구현 상세 명세 11장).
 Claude 호출의 모양은 명세 7장, 실패 처리는 기획서 부록 A.7을 따릅니다.
@@ -20,7 +20,7 @@ from agent.state import FIXED_ORDER, Analysis, CAnswer, Transcript, WebSummary, 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / ".env"  # 어디서 실행해도 프로젝트의 .env를 읽음
 MODELS_DIR = ROOT / "models"
-MODEL_NAMES = ("kcelectra", "claude")
+MODEL_NAMES = ("kcelectra", "claude", "ner")
 
 CLAUDE_MODEL = "claude-haiku-5-5"
 WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 2}
@@ -228,6 +228,104 @@ class KcElectra:
         with self._torch.no_grad():
             logits = self.model(**enc).logits
         return float(self._torch.softmax(logits, dim=-1)[0, 1])
+
+
+# ── 로컬 이름 인식 (가리기에 더함, 2026-12-06 검토) ──────────────
+
+# KLUE 개체명 인식으로 학습한 공개 모델 (CC BY-NC 4.0, 비영리라 씀). 받은 모양을 고정하려고 커밋을 적음.
+# 고른 까닭 (2026-12-06, 이름 20문장·이름이 아닌 회사·가게·지명 30문장, 명세 4.2): 이 모델 + 낱말 단위 거르기
+# (privacy.ner_name_ok)로 이름 18/20, 이름이 아닌 것 0/30. 다른 후보는 회사 이름 조각('누리테크'의 '누리',
+# '고수익'의 '고수')을 더 많이 이름으로 봤거나 라이선스가 적혀 있지 않았음
+NER_MODEL = "bespin-global/klue-roberta-base-ner"
+NER_REVISION = "daa637dd049e84c4de093f195736cd96738d0c27"
+NER_LABEL = "PS"  # 사람 이름
+NER_STRIDE = 64  # 512토큰보다 긴 글은 겹쳐 나눠 봄
+
+
+def _ner_pipeline(model: str, revision: str):
+    from transformers import pipeline
+
+    return pipeline("token-classification", model=model, revision=revision, aggregation_strategy="simple",
+                    stride=NER_STRIDE, device="cpu")
+
+
+class NerFailed(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class LocalNer:
+    """노트북 안에서 사람 이름의 위치를 찾음 (글을 밖으로 보내지 않음). 처음 부를 때 모델을 올림 (처음 한 번은 내려받음)."""
+
+    def __init__(self, model: str = NER_MODEL, revision: str = NER_REVISION, loader=None):
+        self.model, self.revision = model, revision
+        self.loader = loader or _ner_pipeline  # 시험에서 실패를 흉내낼 때만 바꿈
+        self._nlp = None
+
+    def _load(self):
+        if self._nlp is None:
+            try:
+                self._nlp = self.loader(self.model, self.revision)
+            except Exception as e:  # 내려받기 실패(인터넷 없음) 등
+                raise NerFailed(f"모델을 불러오지 못함: {type(e).__name__}") from e
+        return self._nlp
+
+    def names(self, text: str) -> list[tuple[int, int]]:
+        """(시작, 끝) 목록. 거르기는 privacy.ner_name_ok가 함."""
+        if not text.strip():
+            return []
+        try:
+            found = self._load()(text)
+        except NerFailed:
+            raise
+        except Exception as e:
+            raise NerFailed(f"{type(e).__name__}") from e
+        return [(int(e["start"]), int(e["end"])) for e in found
+                if (e.get("entity_group") or e.get("entity", "")).split("-")[-1] == NER_LABEL]
+
+
+# 가짜 이름 인식: 이 이름들만 찾음 (시험에서 모델을 내려받지 않게)
+FAKE_NER_NAMES = ("류진하", "오주현", "윤서연", "보람")
+
+
+class FakeNer:
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+
+    def names(self, text: str) -> list[tuple[int, int]]:
+        if self.fail:
+            raise NerFailed("가짜 실패")
+        out = []
+        for name in FAKE_NER_NAMES:
+            start = text.find(name)
+            while start >= 0:
+                out.append((start, start + len(name)))
+                start = text.find(name, start + 1)
+        return out
+
+
+def load_ner():
+    """LOCAL_NER=off이면 None (규칙으로만 가림). FAKE_MODELS에 ner가 있으면 가짜."""
+    fake = "ner" in fake_names()  # .env를 먼저 읽음
+    if os.getenv("LOCAL_NER", "on").strip().lower() in ("off", "0", "false", "no"):
+        return None
+    return FakeNer() if fake else LocalNer()
+
+
+def name_finder(ner, notes: list[str]):
+    """privacy.mask에 넘길 함수. 실패하면 규칙으로만 가리고 notes에 적음 (확인은 멈추지 않음)."""
+    if ner is None:
+        return None
+
+    def find(text: str) -> list[tuple[int, int]]:
+        try:
+            return ner.names(text)
+        except NerFailed as e:
+            notes.append(f"이름 인식 실패 ({e.reason}): 규칙으로만 가림")
+            return []
+
+    return find
 
 
 def load_threshold(path: Path = MODELS_DIR / "threshold.json", key: str = "kcelectra") -> float:

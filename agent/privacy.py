@@ -213,6 +213,16 @@ NOT_NAMES = {
 NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국", "담당",
                     "요", "다", "까", "죠")  # 문장 끝: '연락 주세요 담당자'
 NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
+# 로컬 이름 인식이 찾은 곳은 낱말 하나일 때만 가림 (2026-12-06 검토): 앞은 글 첫머리나 한글·영문·숫자가 아닌 글자,
+# 뒤는 그런 글자이거나 호칭·조사. 모델이 회사·가게 이름의 조각('누리테크'의 '누리', '고수익'의 '고수')을 이름으로
+# 보는 일이 있어, 낱말 중간에서 시작하거나 다른 글자가 바로 이어지면 가리지 않음
+NER_TAILS = tuple(sorted({*TITLES, "담당", "이", "가", "은", "는", "을", "를", "의", "에게", "께", "한테", "랑", "와", "과",
+                          "으로", "로", "도", "만", "야", "아", "입니다", "이고", "이에요", "예요", "이라고", "라고", "하고"},
+                         key=len, reverse=True))
+_WORD_CHAR = re.compile(r"[가-힣A-Za-z0-9]")
+_NER_REST = re.compile(r"[가-힣A-Za-z0-9]*")
+# 이름 뒤의 남은 낱말이 호칭·조사로만 되어 있어야 함 ('서윤님이', '대리가'는 됨, '한결로지스'의 '로지스'는 안 됨)
+_NER_TAIL_RUN = re.compile("(?:" + "|".join(map(re.escape, NER_TAILS)) + ")+")
 
 KW_BIZ = ("사업자",)
 KW_ACCOUNT = ("계좌", "통장", "입금", "은행", "뱅크", "국민", "신한", "우리", "하나", "농협", "기업", "새마을", "우체국",
@@ -254,6 +264,19 @@ def _phone_key(value: str) -> str:
     if re.match(r"\+?82", value.strip()):
         digits = "0" + digits[2:].lstrip("0")
     return digits
+
+
+def ner_name_ok(view: str, start: int, end: int, company: str = "") -> bool:
+    """로컬 이름 인식이 찾은 곳을 가릴지: 한글 2~4자, 낱말 하나 (NER_TAILS), 흔한 말·회사 이름이 아님."""
+    value = view[start:end]
+    if not re.fullmatch(r"[가-힣]{2,4}", value) or value in NOT_NAMES:
+        return False
+    if company and (value in company or company in value):
+        return False
+    if start > 0 and _WORD_CHAR.match(view[start - 1]):
+        return False
+    rest = _NER_REST.match(view, end).group()
+    return not rest or bool(_NER_TAIL_RUN.fullmatch(rest))
 
 
 class _Masker:
@@ -360,6 +383,23 @@ class _Masker:
             text,
         )
         return text
+
+    def ner_names(self, text: str, find, company: str = "") -> str:
+        """규칙 뒤에 남은 이름을 로컬 이름 인식으로 가림. 이미 가린 자리는 빈칸으로 바꿔 모델에 보임 (위치가 같게)."""
+        view = PRIVATE_USE.sub(" ", text)
+        spans: list[tuple[int, int]] = []
+        for start, end in sorted(set(find(view))):
+            while start < end and view[start].isspace():
+                start += 1
+            while end > start and view[end - 1].isspace():
+                end -= 1
+            if ner_name_ok(view, start, end, company) and not (spans and start < spans[-1][1]):
+                spans.append((start, end))
+        out, last = [], 0
+        for start, end in spans:  # 앞에서부터 번호를 붙임 ([이름1]이 먼저 나온 이름)
+            out += [text[last:start], self.put("이름", text[start:end], text[start:end])]
+            last = end
+        return "".join(out) + text[last:]
 
     def words(self, text: str, company: str = "") -> str:
         text = ADDRESS.sub(lambda m: self.put("주소", " ".join(m.group().split()), m.group().strip()), text)
@@ -493,8 +533,10 @@ def check_links(links: list[str]) -> list[str]:
     return links
 
 
-def mask(raw_text: str, inputs: dict | None = None) -> dict:
+def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     """글과 따로 넣은 입력을 함께 가립니다 (명세 4.1).
+
+    names: 로컬 이름 인식 (글 → [(시작, 끝)], models.name_finder). 서비스만 넘기고, 학습 데이터와 시험은 규칙으로만 가림.
 
     돌려주는 것: masked_text, masked_inputs, redaction_map, targets
     """
@@ -508,6 +550,8 @@ def mask(raw_text: str, inputs: dict | None = None) -> dict:
     text = m.links(text)
     text = m.numbers(text)
     text = m.words(text, inputs["company"].strip())
+    if names is not None:
+        text = m.ner_names(text, names, inputs["company"].strip())
     masked_text = m.render(text).strip()
 
     link_slots = [m.put_link(link) for link in inputs["links"] if link.strip()]

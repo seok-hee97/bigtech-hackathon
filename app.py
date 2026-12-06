@@ -15,9 +15,10 @@ import uuid
 import streamlit as st
 from langgraph.types import Command
 
-from agent import rag, rules, score
+from agent import ocr, rag, rules, score
 from agent.graph import build, choose_mode, run_config, system_mode
-from agent.models import EXAMPLES, ClaudeFailed, fake_names, load_claude, load_kcelectra
+from agent.models import (EXAMPLES, NER_MODEL, ClaudeFailed, NerFailed, check_image, fake_names, load_claude,
+                          load_kcelectra, load_ner, name_finder)
 from agent.nodes import answer_problem, first_steps
 from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, mask, md_plain, screen_result_line,
                            screen_text, unmask, unsure_line)
@@ -34,6 +35,7 @@ DATA_SOURCES = (
 KCELECTRA_SOURCES = (
     "KcELECTRA 학습: Law&Order (Heedou, CC BY-NC 4.0, 구인구직 문자만 고르고 개인정보를 가림), 공공기관 채용정보 (잡알리오)"
 )
+NER_SOURCES = f"이름 가리기: {NER_MODEL} (KLUE 개체명 인식으로 학습, CC BY-NC 4.0, 노트북 안에서 돎)."
 
 st.set_page_config(page_title="구직 사기 검증", page_icon="🔎", layout="centered")
 
@@ -44,6 +46,18 @@ def kcelectra():
 
 
 @st.cache_resource
+def name_model():
+    """로컬 이름 인식 (LOCAL_NER=off이면 None). 한 번 올려 두어 첫 확인의 40초에 모델 올리는 시간(7초쯤)이 들지 않게."""
+    model = load_ner()
+    if model is not None:
+        try:
+            model.names("이름 확인")
+        except NerFailed:  # 실패는 확인할 때 다시 시도하고 notes에 적음 (규칙으로만 가림)
+            pass
+    return model
+
+
+@st.cache_resource
 def guide_index(path: str):
     return rag.Index.load(path or None)
 
@@ -51,7 +65,7 @@ def guide_index(path: str):
 def new_graph(tools_mode: str | None = None):
     claude = load_claude()
     model = kcelectra() if system_mode() == "A" else None
-    return build(claude=claude, kcelectra=model, tools=Tools(mode=tools_mode, claude=claude))
+    return build(claude=claude, kcelectra=model, tools=Tools(mode=tools_mode, claude=claude), ner=name_model())
 
 
 def state():
@@ -152,31 +166,57 @@ def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
     with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."):
-        ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations}, timeout=C_TIMEOUT)
-    ss.baseline_map = mask(text, inputs)["redaction_map"]  # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음)
+        ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations}, timeout=C_TIMEOUT,
+                                   ner=name_model())
+    # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C와 같은 이름 인식으로 가려 표시 번호가 같게
+    ss.baseline_map = mask(text, inputs, names=name_finder(name_model(), []))["redaction_map"]
     ss.phase = "baseline"
 
 
 def capture_view(ss) -> None:
-    """캡처 이미지 → 글 (12단계 선택 기능). 원래 이미지가 Claude에 가므로 따로 동의받고, 옮긴 글은 사용자가 고친 뒤 확인."""
+    """캡처 이미지 → 글 (12단계 선택 기능). 노트북 안에서 옮기고 (macOS Vision, agent/ocr.py), 글이 이상할 때만 원래
+    이미지를 Claude에 보내 다시 옮김 (따로 동의). 옮긴 글은 사용자가 고친 뒤 확인 (2026-12-06 검토: 전에는 원래 이미지를
+    Claude에 보내는 것이 가리기의 유일한 예외였음)."""
     with st.expander("캡처 이미지로 넣기 (선택)"):
         image = st.file_uploader("문자·메신저 대화 캡처 (PNG, JPG, WEBP, GIF, 5MB 이하)", type=["png", "jpg", "jpeg", "webp", "gif"],
                                  key="capture")
+        if ocr.available():
+            st.caption("캡처는 이 노트북 안에서 글로 옮깁니다 (이미지를 밖으로 보내지 않음). 옮긴 글은 아래 칸에 들어가니 "
+                       "틀린 곳을 고치고, 이름을 지운 뒤 확인하세요.")
+            if st.button("노트북에서 글로 옮기기", disabled=not image, key="transcribe_local"):
+                try:
+                    check_image(image.getvalue(), media_type(image))
+                    text = ocr.transcribe(image.getvalue())
+                except (ValueError, ocr.OcrFailed) as e:
+                    ss.error = f"캡처를 글로 옮기지 못했습니다: {e}"
+                else:
+                    put_transcript(ss, text)
+                st.rerun()
+            st.caption("글이 많이 틀리면 Claude로 다시 옮길 수 있습니다 (아래 동의가 필요하고, 원래 이미지가 밖으로 나감).")
+        else:
+            st.caption("이 컴퓨터에서는 노트북 안 글 옮기기(macOS의 Vision)를 쓸 수 없어 Claude로만 옮길 수 있습니다.")
         agree = st.checkbox(
             "캡처 이미지는 **가리기 전 그대로**(보이는 이름·번호·계좌 포함) Claude(Anthropic)에 보내 글로 옮기는 데 "
             "동의합니다. 이미지는 저장하지 않습니다. 옮긴 글은 아래 칸에 들어가며, 확인하기 전에 이름을 지울 수 있습니다.",
             key="agree_capture",
         )
-        if st.button("글로 옮기기", disabled=not (image and agree), key="transcribe"):
-            media_type = "image/jpeg" if image.type in ("image/jpg", "image/pjpeg") else image.type
+        if st.button("Claude로 글로 옮기기", disabled=not (image and agree), key="transcribe"):
             try:
-                text = load_claude().transcribe(image.getvalue(), media_type).value["글"]
+                text = load_claude().transcribe(image.getvalue(), media_type(image)).value["글"]
             except (ValueError, ClaudeFailed) as e:
                 ss.error = f"캡처를 글로 옮기지 못했습니다: {getattr(e, 'reason', e)}"
             else:
-                st.session_state.text = text
-                ss.error = "" if text.strip() else "캡처에서 글을 찾지 못했습니다."
+                put_transcript(ss, text)
             st.rerun()
+
+
+def media_type(image) -> str:
+    return "image/jpeg" if image.type in ("image/jpg", "image/pjpeg") else image.type
+
+
+def put_transcript(ss, text: str) -> None:
+    st.session_state.text = text
+    ss.error = "" if text.strip() else "캡처에서 글을 찾지 못했습니다."
 
 
 def input_view(ss) -> None:
@@ -197,8 +237,8 @@ def input_view(ss) -> None:
             st.session_state.text = ss.last_text
         ss.restore_text = False
     text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160)
-    st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가립니다. 사람 이름은 모두 가릴 수 없으니 "
-               "**이름은 지우고 넣어 주세요.**")
+    st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가리고, 사람 이름은 규칙과 노트북 안의 이름 인식으로 "
+               "가립니다. 이름은 모두 가려지지 않을 수 있으니 **이름은 지우고 넣어 주세요.**")
     with st.expander("따로 넣을 것 (선택)"):
         links = st.text_input("링크 (여러 개면 쉼표로)", key="links")
         company = st.text_input("회사 이름", key="company")
@@ -461,7 +501,8 @@ def baseline_view(ss) -> None:
 
 def footer() -> None:
     st.divider()
-    st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() == "A" else ""))
+    st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() == "A" else "")
+               + (f" {NER_SOURCES}" if name_model() is not None else ""))
     st.caption("이 결과는 법률 자문이 아닙니다. 법률 상담은 132(대한법률구조공단), 급하면 112, "
                "사기 상담은 1394(피싱안심SOS)로 연락하세요.")
 

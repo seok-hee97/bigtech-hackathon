@@ -245,3 +245,17 @@ def test_fork_a_from_last_choose():
     a = graph.invoke(Command(resume=EX1["answers"][snap.interrupts[0].value["qid"]]), cfg)
     assert a["level"] == "높음" and "finish" not in actions(a)
     assert a["analysis"] == b["analysis"]  # 분석은 B의 것 그대로
+
+
+def test_mask_node_uses_local_ner_and_goes_on_when_it_fails():
+    # 화면의 그래프만 로컬 이름 인식을 씀 (시험은 규칙만). 실패하면 규칙으로만 가리고 notes에 적음 (2026-12-06)
+    from agent.models import FakeNer
+
+    text = EX2["text"] + " 받는분 윤서연"
+    for ner, shown in ((FakeNer(), False), (FakeNer(fail=True), True), (None, True)):
+        claude = Spy()
+        graph = build(claude=claude, kcelectra=FakeKcElectra(), tools=Tools(mode="off", claude=claude), ner=ner)
+        cfg = run_config(f"ner-{shown}-{ner is None}", live=False)
+        out = graph.invoke({"raw_text": text, "inputs": {}, "situations": [{"name": "연락만 받음"}]}, cfg)
+        assert ("윤서연" in out["masked_text"]) is shown
+        assert ("이름 인식 실패 (가짜 실패): 규칙으로만 가림" in out["notes"]) is (ner is not None and shown)

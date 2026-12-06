@@ -251,3 +251,64 @@ def test_new_shorteners():
         assert link_kind(host) == "짧은 주소", host
     assert link_kind("link.inpock.co.kr") == "보통"
 
+
+
+# ── 로컬 이름 인식 (2026-12-06 검토) ──────────────────────
+
+
+def spans_of(*words):
+    """글에서 words의 위치를 돌려주는 가짜 이름 인식 (모델이 찾은 것처럼)."""
+    def find(text):
+        out = []
+        for w in words:
+            i = text.find(w)
+            while i >= 0:
+                out.append((i, i + len(w)))
+                i = text.find(w, i + 1)
+        return out
+    return find
+
+
+def test_ner_masks_bare_names_rules_missed():
+    text = "담당 박서준에게 연락주세요. 받는분 윤서연 010-1234-5678. 박서준 대리가 안내"
+    plain = privacy.mask(text)["masked_text"]
+    assert "윤서연" in plain  # 규칙만으로는 못 가림
+    out = privacy.mask(text, names=spans_of("박서준", "윤서연"))
+    assert "박서준" not in out["masked_text"] and "윤서연" not in out["masked_text"]
+    assert out["masked_text"].startswith("담당 [이름") and out["redaction_map"]["[이름1]"] == "박서준"  # 같은 이름은 같은 표시
+    assert out["masked_text"].count("[이름1]") == 2
+
+
+def test_ner_keeps_word_pieces_companies_and_common_words():
+    # 모델이 회사·가게 이름의 조각이나 흔한 말을 이름으로 봐도 낱말 하나가 아니면 가리지 않음
+    text = "누리테크 인사팀입니다. 고수익 보장, 이삭토스트 근처. 고객님 문의, 한결로지스 박서준상사"
+    out = privacy.mask(text, inputs={"company": "박서준상사"},
+                       names=spans_of("누리", "고수", "토스", "고객", "한결", "박서준"))
+    assert out["masked_text"] == text and out["redaction_map"] == {}
+    assert privacy.ner_name_ok("받는분 윤서연, 국민", 4, 7)
+    assert privacy.ner_name_ok("민수야 알바", 0, 2) and privacy.ner_name_ok("서윤님이", 0, 2)
+    assert not privacy.ner_name_ok("김 확인", 0, 1) and not privacy.ner_name_ok("Kim Su", 0, 3)
+
+
+def test_ner_skips_masked_slots_and_overlaps():
+    # 이미 가린 자리(전화·메신저)는 빈칸으로 보이고, 겹친 것은 앞의 것만
+    text = "류진하 010-1234-5678 카톡 hr_77"
+    seen = []
+
+    def find(view):
+        seen.append(view)
+        return [(0, 3), (1, 3), (0, 2)]
+
+    out = privacy.mask(text, names=find)
+    assert out["masked_text"] == "[이름1] [전화1] 카톡 [메신저1]"
+    assert "" not in seen[0] and "010" not in seen[0]
+
+
+def test_name_finder_failure_goes_on_with_rules():
+    from agent.models import FakeNer, name_finder
+
+    notes = []
+    out = privacy.mask("받는분 윤서연", names=name_finder(FakeNer(fail=True), notes))
+    assert out["masked_text"] == "받는분 윤서연" and notes == ["이름 인식 실패 (가짜 실패): 규칙으로만 가림"]
+    assert name_finder(None, notes) is None
+    assert privacy.mask("받는분 윤서연", names=name_finder(FakeNer(), []))["masked_text"] == "받는분 [이름1]"

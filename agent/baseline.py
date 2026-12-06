@@ -5,16 +5,17 @@
 
 from __future__ import annotations
 
-from agent.models import ClaudeFailed, load_claude
+from agent.models import ClaudeFailed, load_claude, name_finder
 from agent.privacy import baseline_prompt, mask
 from agent.score import evidence_ok
 from agent.state import SituationIn
 
 
-def run(case: dict, claude=None, timeout: float = 30) -> dict:
-    """case: {"text", "inputs", "situations"}. 기록 한 줄의 C 부분 (명세 9.3)."""
+def run(case: dict, claude=None, timeout: float = 30, ner=None) -> dict:
+    """case: {"text", "inputs", "situations"}. 기록 한 줄의 C 부분 (명세 9.3). ner는 화면의 C만 (에이전트와 같게 가림)."""
     claude = claude or load_claude()
-    m = mask(case["text"], case.get("inputs") or {})
+    ner_notes: list[str] = []
+    m = mask(case["text"], case.get("inputs") or {}, names=name_finder(ner, ner_notes))
     situations = [SituationIn.model_validate(s).model_dump(mode="json", exclude_defaults=True)
                   for s in case.get("situations") or [{"name": "연락만 받음"}]]
     prompt = baseline_prompt(m["masked_text"], m["masked_inputs"], situations)
@@ -35,5 +36,5 @@ def run(case: dict, claude=None, timeout: float = 30) -> dict:
         "parse_ok": parse_ok,
         "answer": answer,
         "counts": {"claude": calls},
-        "notes": [note] if note else [],
+        "notes": ner_notes + ([note] if note else []),
     }
