@@ -11,7 +11,15 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태 (2026-12-06):** 부록 D 1~6, 9, 10단계와 12단계의 코드(T3, 캡처, 월드잡플러스, 공식 안내 찾기), 7단계의 코드(합성 글, 학습, RunPod 묶음)를 했습니다. 2단계는 Law&Order 1,027건, 잡알리오 공고 988건, 보도 목록 72건(수법 카드 쪽 36 / T1 쪽 36)을 나눴습니다. 8단계: `rules/` 표의 출처를 열어 확인했고('지원하지 않은 회사의 연락'의 출처만 팀이 정함), 시나리오 60 + 20건의 실제 회사·나라 조회 결과를 저장했습니다 (`python -m eval.fixed`). 팀이 쓰는 데이터(시나리오 60 + 20건, 정상 50건, 수법 카드 30개, 보도 목록, 캡처 5장, RAG 질문 20개)는 모두 Claude 초안이고 팀 확인이 남았습니다 (기획서 부록 B.4의 한계). 7단계: 합성 글 600건(틀림 4건 뺌)을 만들고, Claude 초안 시나리오로 KcELECTRA 최종 학습(`final`)을 해서 노트북 `models/`에 두었습니다 (시험 쪽 재현율 100%, T2 100%, 오경보 0%, 기준값 0.99908). 남은 것: 팀 확인(시나리오나 정상 50건이 바뀌면 `--prepare`부터 최종 학습을 다시), 11단계(시험 실행), 13단계(발표·시연 준비). 실제 모델로 돌리려면 `.env`의 `FAKE_MODELS`를 비웁니다 (`.env.example`은 비어 있음. `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤). 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
+**지금 상태 (2026-12-06):**
+
+- 코드: 기획서 부록 D 1~12단계를 모두 했습니다 (12단계의 T3, 캡처 옮기기, 월드잡플러스, 공식 안내 찾기 포함).
+- 데이터: Law&Order 1,027건과 잡알리오 공고 988건을 나눴고, 보도 목록 72건을 수법 카드 쪽 37 / T1 쪽 35로 나눴습니다. `rules/` 표의 출처를 열어 확인했습니다 ('지원하지 않은 회사의 연락'의 출처만 팀이 정함).
+- 팀이 쓰는 데이터(시나리오 60 + 20건, 정상 50건, 수법 카드 30개, 캡처 5장, RAG 질문 20개)는 모두 Claude 초안입니다. 12/6에 사전 검토해 고쳤습니다: 카드와 같은 사건에서 쓴 T1 3건을 다른 보도로 다시 씀, 정상 50건의 요일과 어색한 문장, 캡처 정답의 말한 사람 표시. 팀 확인(`checker`)은 남았습니다 (기획서 부록 B.4의 한계).
+- KcELECTRA: RunPod RTX 3090에서 최종 학습을 했고 `models/`에 있습니다 (시험 쪽 재현율 100%, T2 100%, 오경보 0%, 기준값 0.99908). 12/6의 데이터 수정 뒤 `--check`로 다시 학습하지 않아도 되는 것을 확인했습니다.
+- 남은 것: 팀 확인과 사람 채점, 발표 (기획서 7.2).
+
+실제 모델로 돌릴 때는 `.env`의 `FAKE_MODELS`를 비우거나, 명령 앞에 빈 값을 줍니다 (`FAKE_MODELS= python -m eval.run …`. `.env`보다 명령의 값이 먼저). `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춥니다. 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
 
 ## 설치 (노트북)
 
@@ -36,7 +44,7 @@ cp .env.example .env
 pytest tests/test_setup.py
 pytest                      # 전체 (실제 API를 부르는 시험은 빠짐)
 pytest -m live              # 실제 API를 부르는 시험만 (키 필요)
-python -c "from dotenv import load_dotenv; load_dotenv(); from langchain_anthropic import ChatAnthropic; print(ChatAnthropic(model='claude-haiku-5-5', max_tokens=20).invoke('한 단어로 답해 주세요: 안녕').content)"
+python -c "from dotenv import load_dotenv; load_dotenv(); from langchain_anthropic import ChatAnthropic; print(ChatAnthropic(model='claude-haiku-5-5', max_tokens=1000).invoke('한 단어로 답해 주세요: 안녕').content)"
 ```
 
 첫 줄은 Python 버전과 패키지 불러오기를 확인합니다. 마지막 줄은 Claude가 답하는지 봅니다.
@@ -59,7 +67,7 @@ FAKE_MODELS=kcelectra python -m eval.fixed      # 채움 (웹 검색은 진짜 C
 python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-limit5-fake)
 python -m eval.run --runs 1 --limit 5           # 실제 API로 건당 시간 어림 (기획서 C.3. eval/out/{날짜}-limit5, T1 폴더와 섞이지 않음)
 python -m eval.run --set tune --runs 1          # 조정용 20건, B만 (위험도 규칙 맞추기, eval/out/{날짜}-tune. KcELECTRA 없이 돎)
-python -m eval.run --runs 3 --out eval/out/2026-12-07   # T1 시험 (.env의 FAKE_MODELS를 비운 뒤). 폴더를 정해 두면 자정을 넘겨 이어 돌려도 같은 폴더
+FAKE_MODELS= python -m eval.run --runs 3 --out eval/out/2026-12-07   # T1 시험 (실제 모델). 폴더를 정해 두면 자정을 넘겨 이어 돌려도 같은 폴더
 python -m eval.run --runs 3 --no-a --out eval/out/2026-12-07-noa   # KcELECTRA가 없을 때: A를 빼고 (최종은 B)
 python -m eval.run --runs 3 --half             # 30건 대안 (팀이 쓰는 데이터가 늦을 때, 기획서 7.3)
 python -m eval.metrics eval/out/2026-12-07      # 비교표: 기획서 표 모양은 tables.md, 자세한 값은 metrics.json (실패한 사례는 errors.jsonl, 회차가 3개가 아니면 경고)
@@ -89,11 +97,14 @@ Claude API 오류(과부하·한도·연결)가 난 사례는 30초, 60초 기�
 
 ```bash
 python -m train.split                   # 나누고 가린 글을 data/processed/에
-python -m train.kcelectra --prepare     # 정상 50건·시나리오를 가려 data/upload/에 (시나리오가 바뀌면 다시)
+python -m train.kcelectra --prepare     # 정상 50건·시나리오를 가려 data/upload/에 (시나리오나 정상 50건이 바뀌면 다시)
+python -m train.kcelectra --check       # 학습한 뒤 데이터를 고쳤을 때: 최종 학습을 다시 해야 하는지 (학습 쪽 글, 기준값)
 python -m train.bundle                  # data/bundle/runpod_upload.tar.gz → RunPod의 /workspace에 올림
 ```
 
-RunPod (4090. 이미지의 torch(CUDA 판)가 있으면 `setup`이 그대로 둠):
+`--check`는 학습 쪽 글(85% 이상 비슷한 글과 T1 정상 기관의 공고를 뺀 뒤)이 학습 때와 같은지, 지금 정상 글로 다시 계산한 기준값이 저장된 값과 같고 저장된 값 이상인 정상 글이 5% 이하인지 봅니다. 둘 다 같으면 "다시 학습하지 않아도 됩니다"로 끝나고, 다르면 멈춥니다. 그때만 RunPod에서 `final`을 다시 합니다.
+
+RunPod (RTX 3090 24GB. 이미지의 torch(CUDA 판)가 있으면 `setup`이 그대로 둠):
 
 ```bash
 mkdir -p /workspace/app && tar xzf /workspace/runpod_upload.tar.gz -C /workspace/app && cd /workspace/app

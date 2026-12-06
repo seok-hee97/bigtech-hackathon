@@ -26,7 +26,7 @@ DEPENDS = {
     "공식과 다른 주소": ["search_web"], "사기 보도": ["search_web"],
     "여행경보 3단계 이상": ["check_overseas"],
 }
-META = "run.json"  # eval.run이 폴더마다 적는 설정 (묶음, 가짜 모델, 기준값). 명세 9.3
+META = "run.json"  # eval.run이 폴더마다 적는 설정 (묶음, 가짜 모델, 기준값). 명세 9.2
 NOTES = {
     "rates": "분모가 0이면 None (예: 정상 글이 없으면 오경보율을 0으로 적지 않음)",
     "branches_reference": "참고 값. A·B는 대응 표의 칸, C는 낱말(CELL_WORDS)로 셈. 본 값은 사람 채점 (부록 C.2)",

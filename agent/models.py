@@ -228,7 +228,7 @@ def load_threshold(path: Path = MODELS_DIR / "threshold.json", key: str = "kcele
 
 
 class Tfidf:
-    """비교 기준 TF-IDF + 로지스틱 회귀 (기획서 6.1 '모델 자체의 기준', 비교표 1의 '로컬 모델만'). 시험에만 씀."""
+    """TF-IDF + 로지스틱 회귀. KcELECTRA와 함께 학습되지만 참고 값으로만 적음 (비교의 기준이 아님, 기획서 3장·명세 9.4). 시험에만 씀."""
 
     def __init__(self, path: Path = MODELS_DIR / "tfidf.joblib"):
         import joblib

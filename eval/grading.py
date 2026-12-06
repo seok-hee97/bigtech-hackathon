@@ -209,7 +209,7 @@ def main() -> None:
         return
     from eval.scenarios import load
 
-    # 개수는 확인하지 않음: 기획서 7.2의 30건 대안(eval.run --limit 30, 폴더는 {날짜}-limit30)으로 돌린 폴더도 채점 파일을 만듦
+    # 개수는 확인하지 않음: 기획서 7.3의 30건 대안(eval.run --half)으로 돌린 폴더도 채점 파일을 만듦
     t1 = {s.id: s for s in load(strict=False) if s.set == "t1"}
     print(*make(args.out_dir, t1))
 

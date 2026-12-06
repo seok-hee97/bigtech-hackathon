@@ -28,7 +28,8 @@ from agent.tools import Tools, mofa_page, tool_mode
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
 DATA_SOURCES = (
     "국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 · 월드잡플러스 해외취업 모집공고 (공공데이터포털), "
-    "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크)"
+    "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크). "
+    "KcELECTRA 학습: Law&Order (Heedou, CC BY-NC 4.0, 구인구직 문자만 고르고 개인정보를 가림), 공공기관 채용정보 (잡알리오)"
 )
 
 st.set_page_config(page_title="구직 사기 검증", page_icon="🔎", layout="centered")
