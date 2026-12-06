@@ -113,6 +113,52 @@ def test_single_choice_skips_claude():
     assert "choose" not in claude.calls
 
 
+FIRST_CONTACT = {**EX1, "id": "first", "text": "재택 부업 하실 분 하루 1시간 카톡 문의 주세요", "inputs": {},
+                 "fixed_results": {}}
+
+
+@pytest.mark.parametrize("mode, threshold, inputs, level", [
+    ("A2", 0.05, {}, "주의"),  # 회사 정보 숨김 + 낮음 + 확률 0.1 ≥ 0.05
+    ("A2", 0.5, {}, "낮음"),  # 확률 0.1 < 0.5
+    ("A2", 0.05, {"company": "대성테크"}, "낮음"),  # 회사 이름이 있으면 '회사 정보 숨김'이 아님
+    ("A", 0.05, {}, "낮음"),  # A는 위험도를 바꾸지 않음
+    ("B", 0.05, {}, "낮음"),
+])
+def test_mode_a2_raises_low_first_contact(mode, threshold, inputs, level):
+    # A2 (기획서 6.2, 2026-12-07): 조사가 끝난 뒤 대응 고르기 직전에만 올림. 대응 표도 올린 위험도로 고름
+    from agent.state import CELL_ASK_BACK, CELL_STOP_COMMON
+
+    graph, cfg, start, claude = make({**FIRST_CONTACT, "inputs": inputs}, mode=mode, tool_mode="off",
+                                     situations=[{"name": "연락만 받음"}], threshold=threshold)
+    out = graph.invoke(start, cfg)
+    assert out["level"] == level and bool(out.get("local_raised")) is (level == "주의")
+    cells = {g["cell"] for g in out["guidance"]}
+    if level == "주의":
+        assert CELL_STOP_COMMON in cells and CELL_ASK_BACK not in cells
+        assert claude.calls == ["analyze"]  # Claude를 더 부르지 않음
+    assert ("prob" in out) is (mode in ("A", "A2"))
+
+
+def test_mode_a2_keeps_a_blocking_and_level_seen_by_claude():
+    # 조사 중에는 A와 같음: 기준값 이상이면 finish를 뺌. Claude가 보는 위험도는 올리기 전 값
+    graph, cfg, start, claude = make(FIRST_CONTACT, mode="A2", situations=[{"name": "연락만 받음"}], threshold=0.05)
+    graph.invoke(start, cfg)
+    assert graph.get_state(cfg).next == ("ask_user",) and "choose" not in claude.calls  # 열린 것이 질문 하나
+    out = graph.invoke(Command(resume=["해당 없음"]), cfg)
+    assert out["level"] == "주의" and out["local_raised"] is True
+
+
+def test_system_mode_accepts_a2(monkeypatch):
+    from agent import graph as G
+
+    monkeypatch.setattr(G, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("SYSTEM_MODE", "A2")
+    assert G.system_mode() == "A2"
+    monkeypatch.setenv("SYSTEM_MODE", "D")
+    with pytest.raises(ValueError, match="A, A2, B, C"):
+        G.system_mode()
+
+
 def test_claude_failure_falls_back_to_fixed_order():
     graph, cfg, start, claude = make(EX2, claude=Spy(fail=("choose",)))
     graph.invoke(start, cfg)

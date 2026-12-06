@@ -381,3 +381,27 @@ def test_travel_alert_whole_country_below_top():
     low = {"check_overseas": {"국가": "○국", "단계": 3, "범위": "일부", "전체단계": 2, "작성일": ""}}
     found, notes = tools(low)
     assert found["여행경보 3단계 이상"]["grade"] == "보통" and notes == [S.TRAVEL_NOTE]
+
+
+# ── A2: 로컬 모델이 '낮음'을 '주의'로 (기획서 6.2 'A2', 2026-12-07) ──
+
+
+@pytest.mark.parametrize("level, names, prob, threshold, want", [
+    ("낮음", {"회사 정보 숨김"}, 0.99, 0.98, "주의"),
+    ("낮음", {"회사 정보 숨김", "메신저로만 연락"}, 0.98, 0.98, "주의"),  # 기준값과 같으면 올림 (eval과 같은 '이상')
+    ("낮음", {"회사 정보 숨김"}, 0.97, 0.98, "낮음"),  # 기준값 아래
+    ("낮음", {"메신저로만 연락"}, 0.99, 0.98, "낮음"),  # 회사 정보가 있음
+    ("확인 부족", {"회사 정보 숨김"}, 0.99, 0.98, "확인 부족"),  # 확인 부족은 그대로
+    ("주의", {"회사 정보 숨김"}, 0.99, 0.98, "주의"),
+    ("높음", {"회사 정보 숨김"}, 0.99, 0.98, "높음"),
+    ("낮음", {"회사 정보 숨김"}, None, 0.98, "낮음"),  # 확률 없음 (B 기록)
+    ("낮음", {"회사 정보 숨김"}, 0.99, None, "낮음"),  # 기준값 없음
+    (None, {"회사 정보 숨김"}, 0.99, 0.98, None),  # C가 답하지 못함
+])
+def test_local_floor(level, names, prob, threshold, want):
+    assert S.local_floor(level, names, prob, threshold) == want
+
+
+def test_local_floor_reads_state_factor_dict():
+    factors = {"회사 정보 숨김": {"grade": "약함"}}
+    assert S.local_floor("낮음", factors, 0.9, 0.5) == "주의"

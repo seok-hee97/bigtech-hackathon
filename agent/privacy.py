@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import tldextract
 
 from agent import rules
+from agent.state import LOCAL_REASON
 
 # ── 도메인 ───────────────────────────────────────────────
 
@@ -761,6 +762,8 @@ def level_line(v: dict) -> str:
         why = f"근거: '{ev}'" if ev and set(f["sources"]) & {"글", "코드"} else "·".join(
             FROM_WORDS.get(s, s) for s in f["sources"])
         parts.append(f"{GRADE_WORDS.get(f['grade'], f['grade'])} '{name}' ({why})")
+    if parts and v.get("local_raised"):  # A2: 로컬 모델이 '낮음'을 '주의'로 올림 (기획서 6.2)
+        parts.append(LOCAL_REASON)
     return ", ".join(parts) + f" → {v['level']}" if parts else ""
 
 

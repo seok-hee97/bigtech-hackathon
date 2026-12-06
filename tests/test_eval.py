@@ -317,7 +317,7 @@ def test_probs_measured_again_when_text_changes(tmp_path):
 
 
 @pytest.mark.parametrize("argv, message", [
-    (["--set", "tune", "--no-a"], "T1·T2·팀 글과 --timing에만"),
+    (["--set", "tune", "--no-a"], "T1·T2·팀 글·새 시험 글과 --timing에만"),
     (["--timing", "2", "--base", "x", "--fake"], "--fake와 같이 쓰지 않습니다"),
 ])
 def test_run_flags_refused(monkeypatch, argv, message):
@@ -1274,3 +1274,100 @@ def test_team_unfinished_file_stops_run(tmp_path, monkeypatch):
     monkeypatch.setattr(team, "other_texts", lambda data=None: [])
     with pytest.raises(SystemExit, match="팀 시험 글을 먼저 고칩니다"):
         team.load_team(path)
+
+
+# ── 새 시험 글과 A2 (기획서 6.2 'A2', 2026-12-07) ─────────
+
+
+HARD_ROWS = [
+    {"id": "h_s01", "label": 1, "kind": "재택 부업", "text": "재택 부업 하실 분 하루 1시간 카톡 문의 주세요", "writer": "claude"},
+    {"id": "h_n01", "label": 0, "kind": "배달 파트너", "text": "[달려배달] 라이더 모집, 앱에서 가입하세요. 정산은 매주 화요일", "writer": "claude"},
+]
+
+
+def write_hard(path):
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in HARD_ROWS), encoding="utf-8")
+    return path
+
+
+def test_hard_set_runs_like_t2_then_a2(tmp_path, monkeypatch):
+    import sys
+
+    from eval import a2
+    from eval import run as R
+
+    path = write_hard(tmp_path / "hard_eval.jsonl")
+    monkeypatch.setattr(R.hard_cases, "__defaults__", (path,))
+    cases, gold = R.hard_cases()
+    assert [c["id"] for c in cases] == ["h_s01", "h_n01"] and gold["h_s01"]["scam"] and not gold["h_n01"]["scam"]
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["eval.run", "--set", "hard", "--fake", "--out", str(out)])
+    R.main()
+    recs = M.load_records(out / "records.jsonl")
+    assert [r["system"] for r in recs] == ["B", "C", "B", "C"] and R.read_meta(out)["set"] == "hard"
+    assert all(r["actions"] == [] and r["level"] == "낮음" for r in recs if r["system"] == "B")
+
+    class Local:  # 사기 글만 기준값 이상
+        threshold = 0.5
+
+        def prob(self, text):
+            return 0.9 if "부업" in text else 0.1
+
+    res = a2.run(out, Local(), cases=cases)
+    r = res["runs"][0]
+    assert res["base"] == "B" and r["changed"] == [["h_s01", True, "낮음"]]
+    assert (r["B"]["TP"], r["A2"]["TP"], r["A2"]["FP"]) == (0, 1, 0)
+    assert res["check"]["ok"] and (out / "a2" / "prob.json").exists() and not (out / "a2" / "prob_tfidf.json").exists()
+    assert json.loads((out / "prob.json").read_text())  # eval.run의 prob.json은 그대로 (a2는 a2/에만 씀)
+    assert "| 새 시험 글 (가짜 모델) | B: 에이전트만 |" in a2.table([res])
+
+
+def a2_result(set_, b_fp, a2_fp, b_tp=1, a2_tp=1, runs=1, fake=False):
+    det = lambda tp, fp: {"TP": tp, "FP": fp, "FN": 0, "TN": 0, "precision": None, "recall": None, "f1": None,
+                          "fpr": None}
+    rows = [{"B": det(b_tp, b_fp), "A2": det(a2_tp, a2_fp)} for _ in range(runs)]
+    from eval import a2
+
+    return {"set": set_, "fake": fake, "check": a2.check(set_, rows)}
+
+
+def test_a2_decision_needs_all_three_conditions():
+    from eval import a2
+
+    good = [a2_result("t2", 0, 0, 56, 88), a2_result("hard", 0, 1, 17, 18), a2_result("t1", 0, 0, 35, 35, runs=3)]
+    assert a2.decide(good).startswith("최종 구성을 A2로")
+    assert "새 시험 글" in a2.decide([good[0], a2_result("hard", 0, 2, 17, 18), good[2]])  # 오경보 2건 늘면 B
+    assert "T2" in a2.decide([a2_result("t2", 0, 0, 56, 56), *good[1:]])  # T2에서 더 찾지 못하면 B
+    assert "T1" in a2.decide([*good[:2], a2_result("t1", 0, 1, 35, 35, runs=3)])
+    assert a2.decide(good[:2]).startswith("판단하지 않음")  # T1이 빠짐
+    assert a2.decide([*good[:2], a2_result("t1", 0, 0, runs=3, fake=True)]).startswith("판단하지 않음")
+
+
+def test_a2_on_t1_uses_a_records(tmp_path):
+    from eval import a2
+
+    out = tmp_path / "t1"
+    out.mkdir()
+    (out / "run.json").write_text(json.dumps({"set": "t1", "fake": False}), encoding="utf-8")
+    gold = {"s1": {"scam": True}, "n1": {"scam": False}, "n2": {"scam": False}}
+    (out / "gold.json").write_text(json.dumps(gold), encoding="utf-8")
+    hidden = [{"name": "회사 정보 숨김"}]
+    rows = []
+    for run in (1, 2, 3):
+        rows += [{"run": run, "system": s, "case": c, "level": "낮음", "factors": hidden if c != "n2" else [],
+                  "counts": {"claude": 3 if s != "C" else 1}, "elapsed_s": 1.0}
+                 for s in ("B", "A", "C") for c in gold]
+    (out / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    class Local:
+        threshold = 0.5
+
+        def prob(self, text):
+            return 0.9
+
+    cases = [{"id": c, "text": f"글 {c} 입니다 재택", "inputs": {}} for c in gold]
+    res = a2.run(out, Local(), cases=cases)
+    assert res["base"] == "A" and len(res["runs"]) == 3
+    assert [r["changed"] for r in res["runs"]] == [[["n1", False, "낮음"], ["s1", True, "낮음"]]] * 3  # n2는 회사 정보 있음
+    assert not res["check"]["ok"] and res["check"]["value"] == "오경보 B 0·0·0, A2 1·1·1"
+    assert res["runs"][0]["calls"] == {"B": 3, "C": 1}

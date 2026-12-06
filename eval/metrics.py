@@ -749,11 +749,11 @@ def main() -> None:
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("scenarios", type=Path, nargs="?")
     parser.add_argument("--public", action="store_true",
-                        help="eval.run --set t2·t3·team의 결과 (폴더의 gold.json). run.json이 t2·t3·team이면 붙이지 않아도 됨")
+                        help="eval.run --set t2·t3·team·hard의 결과 (폴더의 gold.json). run.json이 그 묶음이면 붙이지 않아도 됨")
     args = parser.parse_args()
     out_dir = args.out_dir
     meta = read_meta(out_dir)
-    public = args.public or meta.get("set") in ("t2", "t3", "team")
+    public = args.public or meta.get("set") in ("t2", "t3", "team", "hard")
     records = load_records(out_dir / "records.jsonl")
     threshold = next((r["threshold"] for r in records if r.get("threshold") is not None), 0.5)
     local = read_local(out_dir, threshold)

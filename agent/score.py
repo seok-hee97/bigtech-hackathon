@@ -13,7 +13,17 @@ import unicodedata
 
 from agent import rules
 from agent.privacy import link_kind, registered_domain
-from agent.state import FACTORS, Grade, Handed, Level, Reason, Sent, Situation, Source
+from agent.state import (
+    FACTORS,
+    HIDDEN_COMPANY,
+    Grade,
+    Handed,
+    Level,
+    Reason,
+    Sent,
+    Situation,
+    Source,
+)
 
 GRADE_RANK = {Grade.WEAK: 0, Grade.MEDIUM: 1, Grade.STRONG: 2}
 FAILED = "조회 실패"
@@ -138,7 +148,7 @@ def text_factors(analysis: dict | None, masked_text: str, masked_inputs: dict,
     if pay_check and (f := pay_factor(analysis.get("보수"), masked_text, cfg)):
         found.append(f)
     if hidden_company(analysis, masked_text, masked_inputs):
-        found.append(factor("회사 정보 숨김", Source.CODE, "회사 이름·사업자번호·주소 없음"))
+        found.append(factor(HIDDEN_COMPANY, Source.CODE, "회사 이름·사업자번호·주소 없음"))
     return found, rejected
 
 
@@ -290,6 +300,16 @@ def decide(factors: dict[str, dict], is_failed: bool, cfg: dict | None = None) -
     if level == Level.LOW and is_failed:
         level = Level.UNSURE
     return score, level.value, reason
+
+
+def local_floor(level: str | None, factor_names, prob: float | None, threshold: float | None) -> str | None:
+    """A2 (기획서 6.2, 2026-12-07): 에이전트가 끝난 뒤 '회사 정보 숨김'이고 '낮음'이고 KcELECTRA 확률이 기준값
+    이상이면 '주의'. 그 밖('확인 부족'·'주의'·'높음', 확률이나 기준값 없음)은 그대로이고 '높음'으로는 올리지 않음.
+    factor_names는 위험 요소 이름을 담은 것 (State의 factors dict나 이름 집합). 서비스(respond)와 시험(eval.a2)이 같이 씀."""
+    if (level == Level.LOW and HIDDEN_COMPANY in factor_names and prob is not None and threshold is not None
+            and prob >= threshold):
+        return Level.CAUTION.value
+    return level
 
 
 def all_factors(state: dict, pay_check: bool = True, cfg: dict | None = None) -> tuple[dict, list, list]:

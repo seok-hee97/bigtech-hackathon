@@ -24,6 +24,8 @@ from agent.state import (
     COUNT_KEYS,
     EMERGENCY_ORDER,
     FIXED_ORDER,
+    HIDDEN_COMPANY,
+    LOCAL_MODES,
     NOTE_LOW,
     NOTE_MONEY_UNKNOWN,
     Inputs,
@@ -86,7 +88,7 @@ class Nodes:
             out["analysis"], calls = None, e.calls
             out["notes"] = [f"분석 실패 ({e.reason})"]
         out["counts"] = {"claude": calls}
-        if state.get("mode") == "A" and self.kcelectra is not None:
+        if state.get("mode") in LOCAL_MODES and self.kcelectra is not None:
             out["prob"] = float(self.kcelectra.prob(state["masked_text"]))
         return out
 
@@ -162,7 +164,7 @@ class Nodes:
             return {"next_action": first_in(FIXED_ORDER, opts), "next_reason": "정해진 순서"}
         threshold = opt(config, "threshold", getattr(self.kcelectra, "threshold", None))
         prob = state.get("prob")
-        blocked = state.get("mode") == "A" and prob is not None and threshold is not None and prob >= threshold
+        blocked = state.get("mode") in LOCAL_MODES and prob is not None and threshold is not None and prob >= threshold
         choices = opts if blocked else opts + ["finish"]
         if len(choices) == 1:
             return {"next_action": choices[0], "next_reason": "고를 것이 하나"}
@@ -185,12 +187,18 @@ class Nodes:
         return {"next_action": action, "next_reason": reply.value.get("이유", ""), "counts": {"claude": reply.calls}}
 
     def respond(self, state: dict, config: RunnableConfig) -> dict:
-        """대응 고르기 (명세 8장)."""
+        """대응 고르기 (명세 8장). A2는 먼저 로컬 모델로 '낮음'을 '주의'로 올릴지 정함 (score.local_floor).
+        조사가 끝난 뒤라 Claude가 본 위험도는 A와 같고, 대응 표는 올린 위험도로 고름."""
         type_ = (state.get("analysis") or {}).get("유형") or "모름"
-        out = {"guidance": build_guidance(state["situations"], state["level"], type_,
-                                          unchecked(state, self.tool_mode),
-                                          (state.get("targets") or {}).get("country", ""),
-                                          no_company=HIDDEN_COMPANY in (state.get("factors") or {}))}
+        level, out = state["level"], {}
+        if state.get("mode") == "A2":
+            threshold = opt(config, "threshold", getattr(self.kcelectra, "threshold", None))
+            raised = score.local_floor(level, state.get("factors") or {}, state.get("prob"), threshold)
+            if raised != level:
+                level, out["level"], out["local_raised"] = raised, raised, True
+        out["guidance"] = build_guidance(state["situations"], level, type_, unchecked(state, self.tool_mode),
+                                         (state.get("targets") or {}).get("country", ""),
+                                         no_company=HIDDEN_COMPANY in (state.get("factors") or {}))
         if state.get("next_action") == "finish":
             out["done"] = [{"action": "finish", "reason": state.get("next_reason", ""),
                             "level_before": state["level"], "level_after": state["level"]}]
@@ -224,7 +232,6 @@ def conf(config: RunnableConfig | None) -> dict:
     return (config or {}).get("configurable") or {}
 
 
-HIDDEN_COMPANY = "회사 정보 숨김"  # 되물을 문장 칸을 붙이는 조건 (명세 8장)
 MIN_LEFT = 5.0  # 남은 시간이 이보다 짧으면 다음 조사를 시작하지 않고 대응으로 (고르기·조사·대응이 40초를 넘기지 않게, 2026-12-06 코드 검토)
 
 

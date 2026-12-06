@@ -118,6 +118,11 @@ FACTORS: dict[str, tuple[Grade, str]] = {
     "회사 실체 확인 안 됨": (Grade.WEAK, "check_company|search_web"),
 }
 
+HIDDEN_COMPANY = "회사 정보 숨김"
+# A2 (기획서 6.2, 2026-12-07): KcELECTRA를 쓰는 구성과, 로컬 모델이 '낮음'을 '주의'로 올렸을 때 화면의 이유
+LOCAL_MODES = ("A", "A2")
+LOCAL_REASON = "신고된 구직 스팸 문자와 비슷함 (로컬 모델 참고)"
+
 CLAUDE_FACTORS = tuple(n for n, (_, d) in FACTORS.items() if d == "claude")
 CODE_FACTORS = tuple(n for n, (_, d) in FACTORS.items() if d == "code")
 TEXT_FACTORS = CLAUDE_FACTORS + CODE_FACTORS  # 위험 요소 F1은 이 14개로 잼
@@ -347,7 +352,7 @@ COUNT_KEYS = ("claude", "web_search", "lookups", "fallback")
 
 
 class AgentState(TypedDict, total=False):
-    mode: Literal["A", "B"]
+    mode: Literal["A", "A2", "B"]
     choose_mode: Literal["claude", "fixed"]
     situations: list[dict]
     raw_text: str
@@ -368,6 +373,7 @@ class AgentState(TypedDict, total=False):
     score: float
     level: str
     level_reason: list
+    local_raised: bool  # A2: 로컬 모델이 '낮음'을 '주의'로 올림 (respond)
     guidance: list
     notes: Annotated[list, operator.add]
     counts: Annotated[dict, _add_counts]

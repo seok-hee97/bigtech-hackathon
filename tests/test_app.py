@@ -288,11 +288,12 @@ def test_c_mode_failure_shows_reason(monkeypatch):
     assert seen["timeout"] == 30
 
 
-def test_a_mode_names_local_model_data(monkeypatch):
-    # A (에이전트 + 로컬 모델)일 때만 화면 아래에 KcELECTRA 학습 데이터를 적음
+@pytest.mark.parametrize("mode", ["A", "A2"])
+def test_a_mode_names_local_model_data(monkeypatch, mode):
+    # A·A2 (에이전트 + 로컬 모델)일 때만 화면 아래에 KcELECTRA 학습 데이터를 적음
     monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
     monkeypatch.setenv("TOOL_MODE", "fixed")
-    monkeypatch.setenv("SYSTEM_MODE", "A")
+    monkeypatch.setenv("SYSTEM_MODE", mode)
     monkeypatch.setenv("CHOOSE_MODE", "claude")
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()

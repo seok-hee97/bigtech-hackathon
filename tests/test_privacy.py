@@ -134,6 +134,17 @@ def test_level_line_has_grade_and_evidence():
     assert level_line({"level": "낮음", "level_reason": [], "factors": {}, "redaction_map": {}}) == ""
 
 
+def test_level_line_names_local_model_when_a2_raised():
+    # A2: 로컬 모델이 '낮음'을 '주의'로 올리면 요소 뒤에 따로 적음 (공식 출처가 아님을 보이게, 기획서 6.2)
+    from agent.privacy import level_line
+
+    v = {"level": "주의", "level_reason": ["회사 정보 숨김"], "redaction_map": {}, "local_raised": True,
+         "factors": {"회사 정보 숨김": {"grade": "약함", "sources": ["코드"], "evidence": ["회사 이름·사업자번호·주소 없음"]}}}
+    assert level_line(v) == ("약한 요소 '회사 정보 숨김' (근거: '회사 이름·사업자번호·주소 없음'), "
+                             "신고된 구직 스팸 문자와 비슷함 (로컬 모델 참고) → 주의")
+    assert "로컬 모델" not in level_line({**v, "level": "낮음", "local_raised": False})
+
+
 def test_unsure_line_names_what_was_not_checked():
     from agent.privacy import unsure_line
 

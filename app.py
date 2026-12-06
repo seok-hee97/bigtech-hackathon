@@ -23,7 +23,8 @@ from agent.nodes import answer_problem, first_steps
 from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, mask, md_plain, screen_result_line,
                            screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
-from agent.state import CELL_ASK_BACK, Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
+from agent.state import (CELL_ASK_BACK, LOCAL_MODES, Handed, Reason, Sent, Situation, SituationIn, check_situations,
+                         check_text)
 from agent.tools import Tools, mofa_page, tool_mode
 
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
@@ -31,7 +32,7 @@ DATA_SOURCES = (
     "국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 · 월드잡플러스 해외취업 모집공고 (공공데이터포털), "
     "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크)."
 )
-# KcELECTRA는 A 구성에서만 씀. 최종 구성 B의 화면에 학습 데이터를 적으면 결과에 쓴 것처럼 보임 (2026-12-06 화면 검토)
+# KcELECTRA는 A·A2 구성에서만 씀. 최종 구성 B의 화면에 학습 데이터를 적으면 결과에 쓴 것처럼 보임 (2026-12-06 화면 검토)
 KCELECTRA_SOURCES = (
     "KcELECTRA 학습: Law&Order (Heedou, CC BY-NC 4.0, 구인구직 문자만 고르고 개인정보를 가림), 공공기관 채용정보 (잡알리오)"
 )
@@ -64,7 +65,7 @@ def guide_index(path: str):
 
 def new_graph(tools_mode: str | None = None):
     claude = load_claude()
-    model = kcelectra() if system_mode() == "A" else None
+    model = kcelectra() if system_mode() in LOCAL_MODES else None
     return build(claude=claude, kcelectra=model, tools=Tools(mode=tools_mode, claude=claude), ner=name_model())
 
 
@@ -501,7 +502,7 @@ def baseline_view(ss) -> None:
 
 def footer() -> None:
     st.divider()
-    st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() == "A" else "")
+    st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() in LOCAL_MODES else "")
                + (f" {NER_SOURCES}" if name_model() is not None else ""))
     st.caption("이 결과는 법률 자문이 아닙니다. 법률 상담은 132(대한법률구조공단), 급하면 112, "
                "사기 상담은 1394(피싱안심SOS)로 연락하세요.")
