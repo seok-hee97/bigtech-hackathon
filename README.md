@@ -161,7 +161,7 @@ bash train/runpod.sh clean    # 받은 것을 확인한 뒤 RunPod의 데이터,
 
 기준값은 0.99908 → 0.98451. 새 시험 글에서 고친 정상은 7건, 새로 걸린 정상은 4건(정산 안내 1, 고용24 알림 2, 가구 방문 면접원 1)이고, 놓친 사기는 이전 3건(차액 반환, 주민번호·인증번호, 라이선스비)에서 새 3건(라이선스비, 봉투 전달, 충전금 등급)으로 바뀌었습니다. 새 시험 글은 Claude 초안(팀 확인 전)이고 정상 40건이라 1건이 2.5%p입니다. 12/6 시험의 A와 로컬 모델 값(`eval/out/2026-12-06`)은 1차 모델로 잰 것이고, A2의 값(각 폴더의 `a2/`)은 추가 학습 모델로 잰 것입니다.
 
-1차 모델은 `models/backup-2026-12-06/`에 있고, Hugging Face `cycloevan/youth-job-scam-kcelectra`의 모델도 1차 모델입니다 (A2가 쓰는 추가 학습 모델은 올리지 않음).
+1차 모델은 `models/backup-2026-12-06/`에 있습니다. Hugging Face `cycloevan/youth-job-scam-kcelectra`의 `main`은 12/7부터 A2가 쓰는 추가 학습 모델이고, 1차 모델은 태그 `v1-2026-12-06`입니다.
 
 ```bash
 # 노트북
@@ -254,28 +254,34 @@ models/           학습한 KcELECTRA와 기준값 (git에 올리지 않음)
 
 ## Hugging Face
 
-git에 넣지 않는 데이터, 학습한 모델, 평가 결과를 Hugging Face에 올렸습니다 (2026-12-06). 지금은 비공개입니다. 라이선스는 모두 CC BY-NC 4.0이고, 저장소마다 소개 문서에 출처 표시가 있습니다.
+git에 넣지 않는 데이터, 학습한 모델, 시험 글과 평가 결과를 Hugging Face에 올렸습니다 (2026-12-06, 12/7에 더함). 지금은 비공개입니다. 라이선스는 모두 CC BY-NC 4.0이고, 저장소마다 소개 문서에 출처 표시가 있습니다.
 
 | 저장소 | 프로젝트의 폴더 | 내용 |
 |---|---|---|
-| [cycloevan/youth-job-scam-kcelectra](https://huggingface.co/cycloevan/youth-job-scam-kcelectra) | `models/` | 학습한 KcELECTRA, 기준값(`threshold.json`), 학습 기록(`report.json`), 참고용 TF-IDF(`tfidf.joblib`) |
-| [cycloevan/youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | `data/processed/`, `data/synthetic/`, `data/split/` | 가린 Law&Order·잡알리오 글(학습 1,611 / 조정 202 / 시험 202), 합성 글 600건과 사람이 본 `check.csv`, 나눈 글 ID |
-| [cycloevan/youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | `eval/out/2026-12-06`, `-t2`, `-t3-scambench` | T1·T2·T3의 결과 표, 지표, 사례별 기록, 사후 계산 '최소 주의' |
+| [cycloevan/youth-job-scam-kcelectra](https://huggingface.co/cycloevan/youth-job-scam-kcelectra) | `models/` | 최종 구성 A2가 쓰는 추가 학습 KcELECTRA (기준값 0.98451. 1차 모델은 태그 `v1-2026-12-06`), 기준값(`threshold.json`), 학습 기록(`report.json`), 참고용 TF-IDF(`tfidf.joblib`) |
+| [cycloevan/youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | `data/processed/`, `data/synthetic/`, `data/split/`, `data/cards.jsonl` | 가린 Law&Order·잡알리오 글(학습 1,611 / 조정 202 / 시험 202), 합성 글 600건과 사람이 본 `check.csv`, 추가 학습의 헷갈리는 정상 100건과 표시, 수법 카드 30개, 추가 학습 2의 Law&Order 글(쓰지 않음), 나눈 글 ID |
+| [cycloevan/youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | `data/eval/`, `eval/out/2026-12-06`, `-t2`, `-t3-scambench`, `2026-12-07-hard`, `claude-score` | 시험 글(`inputs/`: 시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건, 캡처 5장, 공식 안내 찾기 질문 20개), T1·T2·T3·새 시험 글의 결과 표, 지표, 사례별 기록, A2와 '같은 자리에 Claude' 비교, 사후 계산 '최소 주의', T2 사례 글 |
+
+올리면서 바꾼 것 (12/7, 프로젝트 파일은 그대로):
+
+- 노트북 안의 이름 인식 모델로 다시 봐서, Law&Order 글에서 규칙이 놓친 사람 이름 43개(74줄)를 `[이름N]`으로 더 가렸습니다 (`processed/`, T2 사례와 기록). 이 줄은 모델이 학습한 글과 이름 자리만 다릅니다.
+- Claude가 쓴 시험 글의 전화번호·계좌번호·이메일 중 실제처럼 보이는 15건을 0으로 바꿨습니다. 시험에서는 가린 글만 쓰였고, 가린 글이 같은 것을 확인했습니다.
 
 올리지 않은 것:
 
 - 원래 글 (Law&Order, 잡알리오).
-- 팀 확인 전인 글: 시나리오, 정상 50건, 수법 카드.
 - SCAMBENCH: 글과 T3 사례별 기록. 이용 조건에 동의해야 받는 데이터라 다시 올리지 않고, T3 기록의 근거 문장이 그 원문을 인용합니다.
+- 공식 안내 문서 본문 (RAG): 공공누리 4유형 등 문서마다 조건이 달라 목록만 둡니다.
 - 사람 채점 파일 (`grading.csv`, `grading_key.csv`): 채점 전입니다.
+- 후보 모델 (추가 학습 2, `models/candidate-2026-12-07-laworder/`): 쓰지 않습니다.
 
 받기 (비공개인 동안은 `hf auth login`이나 `HF_TOKEN`이 있어야 함):
 
 ```bash
-hf download cycloevan/youth-job-scam-kcelectra --local-dir models/kcelectra
+hf download cycloevan/youth-job-scam-kcelectra --local-dir models/kcelectra   # A2가 쓰는 모델. 1차 모델은 --revision v1-2026-12-06
 mv models/kcelectra/threshold.json models/kcelectra/report.json models/kcelectra/tfidf.joblib models/
 hf download cycloevan/youth-job-scam-ko --repo-type dataset --local-dir data --include "processed/*" --include "synthetic/*"
-hf download cycloevan/youth-job-scam-eval --repo-type dataset --local-dir eval/out/hf   # t1/, t2/, t3/
+hf download cycloevan/youth-job-scam-eval --repo-type dataset --local-dir eval/out/hf   # inputs/, t1/, t2/, t3/, hard/
 ```
 
 ## 지키는 것
