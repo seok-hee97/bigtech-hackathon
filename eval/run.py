@@ -41,7 +41,7 @@ from agent.graph import LIVE_CONFIG, build, run_config
 from agent.models import FakeClaude, FakeKcElectra, fake_names, load_claude, load_kcelectra, load_tfidf
 from agent.privacy import mask
 from agent.score import evidence_ok
-from agent.tools import FixedResultMissing, Tools
+from agent.tools import FixedResultMissing, Tools, now_kst
 from eval.metrics import META, read_meta
 
 OUT_DIR = Path(__file__).resolve().parent / "out"
@@ -441,11 +441,19 @@ def over_limit(rows: list[dict], limit: float = LIVE_CONFIG["time_limit"]) -> di
             if any(r["system"] == s for r in rows)}
 
 
-def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
+def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra, force: bool = False) -> Path:
     """실제 API (TOOL_MODE=live, 40초, Claude 대기 8초)로 A, B, B-정해진 순서를 처음부터. 답 기다린 시간은 뺌.
-    kcelectra가 None이면 (--no-a) B와 B-정해진 순서만."""
+    kcelectra가 None이면 (--no-a) B와 B-정해진 순서만. 있던 timing.json이 다른 모델(지문)로 잰 것이면 멈춤 (force면 덮어씀).
+    2026-12-07 세 번째 검토: 모델을 바꾼 뒤 다시 재면 옛 결과를 말없이 덮어쓰고, timing.jsonl에는 두 모델의 줄이 섞였음."""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "timing.jsonl"
+    mark = getattr(kcelectra, "fingerprint", None) if kcelectra is not None else None
+    old = out_dir / "timing.json"
+    if old.exists() and not force:
+        before = json.loads(old.read_text(encoding="utf-8")).get("fingerprint", "모름")
+        if before != mark:
+            raise SystemExit(f"{old}는 다른 모델로 잰 시간입니다 (지문 {before} → 지금 {mark}). "
+                             "덮어쓰려면 --force, 남기려면 --out으로 다른 폴더")
     tools = Tools(mode="live", claude=claude)
     rows = []
     plan = (("A", "A", "claude"), ("B", "B", "claude"), ("B-fixed", "B", "fixed"))
@@ -463,6 +471,7 @@ def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
             values = finish_graph(graph, start, cfg, case["answers"])
             elapsed = time.monotonic() - t0 - values.get("waited", 0.0)
             row = {"case": case["id"], "system": system, "elapsed_s": round(elapsed, 2), "level": values.get("level"),
+                   "fingerprint": mark, "at": now_kst(),
                    "actions": [d["action"] for d in values.get("done", []) if d["action"] != "analyze"],
                    "counts": values.get("counts", {}), "notes": values.get("notes", [])}
             rows.append(row)
@@ -473,7 +482,8 @@ def run_timing(cases: list[dict], out_dir: Path, claude, kcelectra) -> Path:
     print("40초를 넘은 건수: " + ", ".join(f"{s} {n} / {len(cases)}" for s, n in over.items()))
     # eval.metrics가 metrics.json에 함께 적음 (기획서 6.2: A의 건수를 결정과 함께)
     (out_dir / "timing.json").write_text(json.dumps({"over_40s": over, "cases": len(cases),
-                                                     "limit_s": LIVE_CONFIG["time_limit"]}, indent=1), encoding="utf-8")
+                                                     "limit_s": LIVE_CONFIG["time_limit"], "fingerprint": mark,
+                                                     "at": now_kst()}, indent=1), encoding="utf-8")
     return path
 
 
@@ -491,6 +501,7 @@ def main() -> None:
     parser.add_argument("--fake", action="store_true", help="가짜 Claude와 가짜 로컬 모델")
     parser.add_argument("--timing", type=int, default=0, help="실제 API로 시간을 잴 사례 수 (명세 9.7)")
     parser.add_argument("--base", type=Path, help="--timing: A가 B와 갈라진 사례를 고를 T1 결과 폴더")
+    parser.add_argument("--force", action="store_true", help="--timing: 다른 모델로 잰 timing.json도 덮어씀")
     parser.add_argument("--no-a", action="store_true",
                         help="KcELECTRA 없이 (기획서 7.2의 12/6 12:00 마감선): T1은 B, B-정해진 순서, C, "
                              "T2는 B·C만, --timing은 B·B-정해진 순서만")
@@ -552,7 +563,8 @@ def main() -> None:
             raise SystemExit(f"--base는 실제 모델로 돌린 T1 폴더여야 합니다 ({args.base}: {base or 'run.json 없음'})")
         if "A" not in base.get("systems", ["A"]) and not args.no_a:  # A 기록이 없어 갈라진 사례를 고를 수 없음
             raise SystemExit(f"--base는 A 없이 돌린 폴더입니다 ({args.base}). 시간도 --no-a로 잽니다")
-        print(run_timing(timing_cases(cases, args.base, args.timing), args.out or args.base, claude, kcelectra))
+        print(run_timing(timing_cases(cases, args.base, args.timing), args.out or args.base, claude, kcelectra,
+                         force=args.force))
         return
     if args.limit:
         cases = cases[: args.limit]

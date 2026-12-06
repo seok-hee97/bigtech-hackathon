@@ -1386,8 +1386,11 @@ def test_a2_on_t1_uses_a_records(tmp_path):
     (out / "gold.json").write_text(json.dumps(gold), encoding="utf-8")
     hidden = [{"name": "회사 정보 숨김"}]
     rows = []
+    # A와 B의 기록을 다르게 (2026-12-07 세 번째 검토: 같으면 A2가 A의 기록을 쓰는지 B의 기록을 쓰는지 시험이 가리지 못했음).
+    # A는 n1을 이미 '주의'로 봤고 (멈춤을 막아 더 조사함), B는 모두 '낮음'
     for run in (1, 2, 3):
-        rows += [{"run": run, "system": s, "case": c, "level": "낮음", "factors": hidden if c != "n2" else [],
+        rows += [{"run": run, "system": s, "case": c, "level": "주의" if (s, c) == ("A", "n1") else "낮음",
+                  "factors": hidden if c != "n2" else [],
                   "counts": {"claude": 3 if s != "C" else 1}, "elapsed_s": 1.0}
                  for s in ("B", "A", "C") for c in gold]
     (out / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
@@ -1401,7 +1404,9 @@ def test_a2_on_t1_uses_a_records(tmp_path):
     cases = [{"id": c, "text": f"글 {c} 입니다 재택", "inputs": {}} for c in gold]
     res = a2.run(out, Local(), cases=cases)
     assert res["base"] == "A" and len(res["runs"]) == 3
-    assert [r["changed"] for r in res["runs"]] == [[["n1", False, "낮음"], ["s1", True, "낮음"]]] * 3  # n2는 회사 정보 있음
+    # A의 기록에서 올림: n1은 A가 이미 '주의' (B의 기록이었다면 n1도 올린 사례), n2는 회사 정보 있음
+    assert [r["changed"] for r in res["runs"]] == [[["s1", True, "낮음"]]] * 3
+    assert [r["A"]["FP"] for r in res["runs"]] == [1, 1, 1] and [r["B"]["FP"] for r in res["runs"]] == [0, 0, 0]
     assert not res["check"]["ok"] and res["check"]["value"] == "오경보 B 0·0·0, A2 1·1·1"
     assert res["runs"][0]["calls"] == {"B": 3, "C": 1, "A": 3}  # A2의 호출은 A와 같음 (B보다 늘 수 있음)
     assert "A와 같음 (3.00 · 1.0초)" in a2.table([res]) and res["warnings"] == []
@@ -1547,7 +1552,7 @@ def test_a2_warns_on_changed_texts_and_counts_unscored_cases(tmp_path, monkeypat
     rows = [json.loads(x) for x in (out / "records.jsonl").read_text(encoding="utf-8").splitlines()]
     rows = [r for r in rows if not (r["run"] == 2 and r["system"] == "C" and r["case"] == "n2")]
     (out / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    monkeypatch.setattr(a2, "changed_texts", lambda d, s: ["n1"])
+    monkeypatch.setattr(a2, "changed_texts", lambda d, s, warnings=None: ["n1"])
     score = {"prob": {"s1": 0.9}, "threshold": 0.5, "seconds": [0.5], "calls": [1]}  # n1·n2는 점수 없음
     res = a2.run(out, NoLocal(), cases=cases, claude_score=score)
     assert any("바뀐 사례 1건 (n1)" in w for w in res["warnings"])
@@ -1618,3 +1623,81 @@ def test_claude_score_threshold_from_other_prompt_is_refused(tmp_path, monkeypat
                                                                     "calls": 1}}), encoding="utf-8")
     with pytest.raises(SystemExit, match="다른 질문 문장"):
         CS.load(out, score_dir)
+
+
+# ── 2026-12-07 세 번째 검토 ──
+
+
+def test_a2_score_threshold_just_above_an_integer_score(tmp_path):
+    # (나)의 기준값 0.720000001을 표에 '0.72'로만 적어, 0.72를 받은 글이 올라가지 않는 것이 보이지 않았음
+    from eval import a2
+
+    assert a2.tie_point(0.720000001) == 0.72 and a2.tie_point(0.72) is None and a2.tie_point(0.7351) is None
+    assert a2.threshold_label(0.720000001) == "0.72 초과 (정수 점수라 73 이상)"
+    out = tmp_path / "t1"
+    cases = write_t1_folder(out, {})
+    score = {"prob": {"s1": 0.9, "n1": 0.72, "n2": None}, "threshold": 0.720000001, "seconds": [0.5], "calls": [1]}
+    res = a2.run(out, NoLocal(), cases=cases, claude_score=score)
+    assert res["runs"][0]["changed_score"] == [["s1", True, "낮음"]]
+    assert res["runs"][0]["changed_score_tie"] == [["n1", False, "낮음"], ["s1", True, "낮음"]]
+    text = a2.table([res])
+    assert "기준값 0.72 초과 (정수 점수라 73 이상)" in text
+    assert "참고: (나)를 0.72 이상으로 보면 (0.72를 받은 글도 올림, 저장된 점수로 다시 셈): 올린 사기 1건, 새 오경보 1건 (n1)" in text
+
+
+def test_a2_decision_skips_limited_and_warned_folders():
+    from eval import a2
+
+    good = [a2_result("t2", 0, 0, 56, 88), a2_result("hard", 0, 1, 17, 18), a2_result("t1", 0, 0, 35, 35, runs=3)]
+    assert a2.decide(good).startswith("최종 구성을 A2로")
+    limited = [*good[:2], {**good[2], "limit": 5}]
+    assert a2.decide(limited) == ("판단하지 않음: 빠진 시험 T1 시나리오 (참고) (채택 규칙의 세 조건이 모두 있어야 함. "
+                                  "앞 몇 건만 돈 폴더는 쓰지 않음: T1 시나리오 (참고))")
+    warned = [{**good[0], "warnings": ["1회차: 구성마다 사례 묶음이 다름"]}, *good[1:]]
+    assert a2.decide(warned).startswith("판단하지 않음: 경고가 있는 시험 T2")
+
+
+def test_changed_texts_warns_when_texts_cannot_be_read(tmp_path, monkeypatch):
+    from eval import a2
+
+    (tmp_path / "case_text.json").write_text(json.dumps({"x1": "m"}), encoding="utf-8")
+
+    def broken(set_):
+        raise SystemExit("hard_eval.jsonl 없음")
+
+    monkeypatch.setattr(a2, "cases_for", broken)
+    warnings = []
+    assert M.changed_texts(tmp_path, "hard", warnings) == [] and "확인하지 못함 (hard_eval.jsonl 없음)" in warnings[0]
+    with pytest.raises(SystemExit):  # 경고를 받을 곳이 없으면 멈춤 (말없이 '바뀐 글 없음'으로 보지 않음)
+        M.changed_texts(tmp_path, "hard")
+    assert M.changed_texts(tmp_path, "t3") == []  # A2가 다루지 않는 묶음은 견주지 않음
+
+
+def test_decision_with_different_case_sets_uses_common_cases():
+    # 구성마다 사례가 다르면 KeyError로 멈췄음
+    records = []
+    for run in (1, 2, 3):
+        records += [rec("B", c, "낮음", run) for c in GOLD]
+        records += [rec("B-fixed", c, "낮음", run) for c in GOLD if c != "n2"]  # n2가 빠짐
+        records += [rec("A", c, "주의" if c == "s1" else "낮음", run) for c in GOLD]
+    runs = M.by_run(records)
+    out = M.decision(runs, GOLD, {c: 0.9 for c in GOLD}, 0.5)
+    assert out["runs"][1]["extra_scam"] == 1 and out["runs"][1]["total"] == 3
+    assert "모두에 있는 사례로만" in M.case_sets_warning(runs)
+
+
+def test_timing_refuses_to_overwrite_another_model(tmp_path):
+    from eval import run as R
+
+    (tmp_path / "timing.json").write_text(json.dumps({"over_40s": {"A": 0}, "cases": 5}), encoding="utf-8")
+
+    class Model:
+        fingerprint = "abc"
+        threshold = 0.5
+
+    with pytest.raises(SystemExit, match="다른 모델로 잰 시간"):
+        R.run_timing([], tmp_path, FakeClaude(), Model())
+    R.run_timing([], tmp_path, FakeClaude(), Model(), force=True)
+    saved = json.loads((tmp_path / "timing.json").read_text(encoding="utf-8"))
+    assert saved["fingerprint"] == "abc" and saved["at"]
+    R.run_timing([], tmp_path, FakeClaude(), Model())  # 같은 모델이면 다시 잼

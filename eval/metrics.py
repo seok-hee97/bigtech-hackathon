@@ -63,11 +63,12 @@ def case_sets_warning(runs) -> str | None:
     for r in sorted(runs):
         sizes = {system: frozenset(recs) for system, recs in runs[r].items() if recs}
         if len(set(sizes.values())) > 1:
-            return f"{r}회차: 구성마다 사례 묶음이 다름 (" + ", ".join(f"{s} {len(v)}건" for s, v in sizes.items()) + ")"
+            return (f"{r}회차: 구성마다 사례 묶음이 다름 (" + ", ".join(f"{s} {len(v)}건" for s, v in sizes.items())
+                    + "). 구성끼리 비교(결정 규칙 등)는 모두에 있는 사례로만 셈")
     return None
 
 
-def changed_texts(out_dir: Path, set_: str) -> list[str]:
+def changed_texts(out_dir: Path, set_: str, warnings: list[str] | None = None) -> list[str]:
     """기록할 때의 글·입력·답·고정 결과 지문(case_text.json)과 지금 파일이 다른 사례 (2026-12-07 검토: 팀 확인 뒤
     글을 고치고 지표만 다시 돌리면 옛 기록에 새 정답이 붙었음)."""
     path = out_dir / "case_text.json"
@@ -77,9 +78,15 @@ def changed_texts(out_dir: Path, set_: str) -> list[str]:
     from eval.run import text_mark
 
     marks = json.loads(path.read_text(encoding="utf-8"))
+    if set_ not in ("t1", "t2", "hard", "team"):  # T3 등 A2가 다루지 않는 묶음: 글 지문을 견주지 않음
+        return []
     try:
         cases = cases_for(set_)
-    except SystemExit:  # T3 등 A2가 다루지 않는 묶음
+    except SystemExit as e:  # 글 파일을 읽지 못함 (2026-12-07 세 번째 검토: 전에는 말없이 '바뀐 글 없음'으로 봤음)
+        message = f"기록 뒤 바뀐 글을 확인하지 못함 ({e})"
+        if warnings is None:
+            raise
+        warnings.append(message)
         return []
     return sorted(c["id"] for c in cases if c["id"] in marks and marks[c["id"]] != text_mark(c))
 
@@ -234,7 +241,7 @@ def random_block(levels_b, levels_bf, gold, prob, threshold, only: set[str] | No
                  nt: tuple[int, int] | None = None, high_only: bool = False) -> dict:
     """무작위 막기 기대값 (명세 9.5). p = n / total, total은 기록된 사례 수.
     only는 사례 묶음('연락만 받음' 40건), nt는 전체에서 구한 (n, total)을 그대로 씀."""
-    every = [c for c in gold if c in levels_b]
+    every = [c for c in gold if c in levels_b and c in levels_bf]  # 두 구성 모두에 있는 사례 (2026-12-07 세 번째 검토)
     n, total = nt or (sum((prob.get(c) or 0) >= threshold for c in every), len(every))
     p = n / total if total else 0.0
     cases = [c for c in every if only is None or c in only]
@@ -252,6 +259,9 @@ def decision(runs: dict[int, dict], gold, prob, threshold) -> dict:
     """회차마다 ①과 ②, 2번 이상이면 A (기획서 6.2). ②는 p = n / total을 곱해 정수로 비교."""
     per_run = {}
     for run, systems in runs.items():
+        # 모든 구성에 있는 사례로만 (2026-12-07 세 번째 검토: 구성마다 사례가 다르면 KeyError로 멈췄음. 다르면 case_sets_warning이 알림)
+        common = set.intersection(*(set(systems.get(s, {})) for s in AGENTS))
+        systems = {s: {c: r for c, r in systems.get(s, {}).items() if c in common} for s in AGENTS}
         la, lb, lbf = ({c: r["level"] for c, r in systems[s].items()} for s in AGENTS)
         extra_scam = sum(det(la[c]) and not det(lb[c]) for c in la if gold[c]["scam"])
         extra_fp = sum(det(la[c]) and not det(lb[c]) for c in la if not gold[c]["scam"])
@@ -798,7 +808,7 @@ def main() -> None:
         prob = local.get("kcelectra", ({}, threshold))[0]
         result = report(records, gold, prob, threshold, sources, contact_only, local)
     result["meta"], result["errors"] = meta, errors_by_run(out_dir, records)
-    if changed := changed_texts(out_dir, meta.get("set", "t1")):
+    if changed := changed_texts(out_dir, meta.get("set", "t1"), result.setdefault("warnings", [])):
         result.setdefault("warnings", []).append(
             f"기록한 뒤 글·입력·답·고정 결과가 바뀐 사례 {len(changed)}건: {changed[:5]} (이 지표는 지금 파일의 정답으로 셈)")
     if warning := runs_warning(records, meta, public):

@@ -123,6 +123,18 @@ def check(set_: str, runs: list[dict]) -> dict | None:
     return None
 
 
+def tie_point(threshold: float) -> float | None:
+    """(나)의 기준값이 정수 % 점수 바로 위(0.720000001)이면 그 점수(0.72). 아니면 None.
+    2026-12-07 세 번째 검토: 표에 '0.72'로만 적어, 0.72를 받은 글이 올라가지 않는 것이 보이지 않았음."""
+    base = round(threshold * 100)
+    return base / 100 if 0 < threshold * 100 - base < 1e-6 else None
+
+
+def threshold_label(threshold: float) -> str:
+    tie = tie_point(threshold)
+    return f"{tie:.2f} 초과 (정수 점수라 {round(tie * 100) + 1} 이상)" if tie is not None else f"{threshold:.2f}"
+
+
 def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, claude_slot: bool = False,
         claude_score: dict | None = None) -> dict:
     """claude_score: (나)의 {"prob": {사례: 0~1 또는 None}, "threshold": float, "seconds": [초], "calls": [번]}."""
@@ -139,7 +151,7 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, c
     runs_by = by_run(load_records(out_dir / "records.jsonl"))
     # 2026-12-07 검토: 지표(eval.metrics)에 있는 확인을 여기에도. 기록한 뒤 글이 바뀌었거나 구성마다 사례 묶음이 다르면 알림
     warnings = []
-    if moved := changed_texts(out_dir, set_):
+    if moved := changed_texts(out_dir, set_, warnings):
         warnings.append(f"기록한 뒤 글·입력이 바뀐 사례 {len(moved)}건 ({', '.join(moved[:5])}): 확률은 지금 글, "
                         "B·A·C 기록은 옛 글이라 섞임. 그 사례를 다시 돌린 뒤 계산")
     if mixed := case_sets_warning(runs_by):
@@ -173,6 +185,9 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, c
         if claude_score is not None:
             after_s = a2_levels(a, claude_score["prob"], claude_score["threshold"])
             row["A2-score"], row["changed_score"] = detection(after_s, gold), changed(before, after_s, gold)
+            if (tie := tie_point(claude_score["threshold"])) is not None:  # 참고: 같은 점수까지 올리면 (저장된 점수로)
+                after_t = a2_levels(a, {k: v for k, v in claude_score["prob"].items() if v is not None}, tie)
+                row["A2-score-tie"], row["changed_score_tie"] = detection(after_t, gold), changed(before, after_t, gold)
         runs.append(row)
     if not runs:
         raise SystemExit(f"{out_dir}에 B·{base}·C의 기록이 없습니다")
@@ -180,6 +195,7 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, c
     out = {"folder": str(out_dir), "set": set_, "base": base, "threshold": thr,
            "tfidf_threshold": getattr(tfidf, "threshold", None), "fake": bool(meta.get("fake")),
            "runs": runs, "local": local, "check": check(set_, runs), "warnings": warnings,
+           "limit": meta.get("limit", 0),  # --limit으로 앞 n건만 돈 폴더 (판단에 쓰지 않음)
            # 에이전트가 본 글과 학습 모양의 글에서 기준값을 넘는지가 다른 사례 (T2 잡알리오)
            "service_text_differs": sorted(k for k in gold if prob_rule is not prob
                                           and ((prob_rule.get(k) or 0) >= thr) != ((prob.get(k) or 0) >= thr))}
@@ -238,10 +254,17 @@ def _cost(runs: list[dict], system: str) -> str:
 
 
 def decide(results: list[dict]) -> str:
-    by_set = {r["set"]: r for r in results if not r["fake"]}
+    """채택 규칙 (기획서 6.2). 가짜 모델·--limit 폴더는 쓰지 않고, 경고가 있는 시험이 있으면 판단하지 않음 (2026-12-07 세 번째 검토:
+    앞 5건만 돈 폴더나 기록 뒤 글이 바뀐 폴더로도 'A2로 바꿈'이 나올 수 있었음)."""
+    by_set = {r["set"]: r for r in results if not r["fake"] and not r.get("limit")}
     missing = [NAMES[s] for s in NEEDED if s not in by_set]
     if missing:
-        return f"판단하지 않음: 빠진 시험 {', '.join(missing)} (채택 규칙의 세 조건이 모두 있어야 함)"
+        limited = sorted({NAMES.get(r["set"], r["set"]) for r in results if r.get("limit")})
+        return (f"판단하지 않음: 빠진 시험 {', '.join(missing)} (채택 규칙의 세 조건이 모두 있어야 함"
+                + (f". 앞 몇 건만 돈 폴더는 쓰지 않음: {', '.join(limited)}" if limited else "") + ")")
+    warned = [NAMES[s] for s in NEEDED if by_set[s].get("warnings")]
+    if warned:
+        return f"판단하지 않음: 경고가 있는 시험 {', '.join(warned)} (아래 경고를 고친 뒤 다시 계산)"
     failed = [NAMES[s] for s in NEEDED if not by_set[s]["check"]["ok"]]
     return ("최종 구성을 A2로 바꿈 (세 조건 모두 만족)" if not failed
             else f"B 그대로 (맞지 않은 조건: {', '.join(failed)})")
@@ -268,7 +291,7 @@ def table(results: list[dict]) -> str:
                               "B + Claude 1번 · " + _num(mean([r["median_s"]["C"] for r in runs]), ".1f") + "초 (C)"))
         if "A2-score" in runs[0]:
             sc = res["claude_score"]
-            lines.append(_row("", f"참고 (나): A2의 자리에 Claude (사기 확률 질문, 기준값 {sc['threshold']:.2f})",
+            lines.append(_row("", f"참고 (나): A2의 자리에 Claude (사기 확률 질문, 기준값 {threshold_label(sc['threshold'])})",
                               [r["A2-score"] for r in runs],
                               f"B + Claude {_num(sc['calls'], '.2f')}번 · {_num(sc['median_s'], '.1f')}초"))
         lines.append(_row("", "C: Claude만", [r["C"] for r in runs], _cost(runs, "C")))
@@ -293,6 +316,13 @@ def table(results: list[dict]) -> str:
                 alarms = sorted(c for c, scam in ups.items() if not scam)
                 lines.append(f"  - {label}: 올린 사기 {sum(ups.values())}건, 새 오경보 {len(alarms)}건"
                              + (f" ({', '.join(alarms)})" if alarms else ""))
+        if "changed_score_tie" in res["runs"][0]:
+            ups = {c: scam for r in res["runs"] for c, scam, _ in r["changed_score_tie"]}
+            alarms = sorted(c for c, scam in ups.items() if not scam)
+            tie = tie_point(res["claude_score"]["threshold"])
+            lines.append(f"  - 참고: (나)를 {tie:.2f} 이상으로 보면 ({tie:.2f}를 받은 글도 올림, 저장된 점수로 다시 셈): "
+                         f"올린 사기 {sum(ups.values())}건, 새 오경보 {len(alarms)}건"
+                         + (f" ({', '.join(alarms)})" if alarms else ""))
         if res.get("claude_score", {}).get("failed"):
             lines.append(f"  - (나) Claude가 답하지 못한 글 {len(res['claude_score']['failed'])}건 (신호 없음으로 셈)")
         if res.get("service_text_differs"):
