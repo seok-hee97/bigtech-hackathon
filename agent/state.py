@@ -123,9 +123,12 @@ CODE_FACTORS = tuple(n for n, (_, d) in FACTORS.items() if d == "code")
 TEXT_FACTORS = CLAUDE_FACTORS + CODE_FACTORS  # 위험 요소 F1은 이 14개로 잼
 TOOL_FACTORS = tuple(n for n in FACTORS if n not in TEXT_FACTORS)
 
-# ── 대응 칸 14개 (명세 1.4) ──────────────────────────────
+# ── 대응 칸 15개 (명세 1.4) ──────────────────────────────
 
 CELL_EXTRA = "추가 확인 사항"
+# 낮음·확인 부족이고 '회사 정보 숨김'일 때: 조사할 회사가 없으니 보낸 사람에게 되물어 받은 답으로 다시 확인
+# (2026-12-06 검토: T2에서 B가 놓친 사기 44건은 대부분 회사 이름도 링크도 없는 첫 연락이라 조사할 것이 없었음)
+CELL_ASK_BACK = "추가 확인 사항: 회사 정보 없음"
 CELL_STOP_COMMON = "거래 중단 및 검증: 공통"
 CELL_STOP_TYPE = {t: f"거래 중단 및 검증: {t}" for t in ScamType if t != ScamType.UNKNOWN}
 CELL_MONEY = {
@@ -139,7 +142,7 @@ CELL_EMERGENCY = {
     Situation.ABROAD: "긴급: 해외에 있음",
 }
 CELLS = (
-    (CELL_EXTRA, CELL_STOP_COMMON)
+    (CELL_EXTRA, CELL_ASK_BACK, CELL_STOP_COMMON)
     + tuple(CELL_STOP_TYPE.values())
     + (CELL_EMERGENCY[Situation.SENT_INFO], *CELL_MONEY.values())
     + tuple(v for k, v in CELL_EMERGENCY.items() if k != Situation.SENT_INFO)

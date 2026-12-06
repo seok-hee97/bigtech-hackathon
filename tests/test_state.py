@@ -20,7 +20,7 @@ def test_name_counts():
     assert len(S.CODE_FACTORS) == 2
     assert len(S.TEXT_FACTORS) == 14
     assert len(S.TOOL_FACTORS) == 7
-    assert len(S.CELLS) == 14 and len(set(S.CELLS)) == 14
+    assert len(S.CELLS) == 15 and len(set(S.CELLS)) == 15  # 2026-12-06: '추가 확인 사항: 회사 정보 없음'을 더함
     assert len(S.NOTES) == 2
 
 

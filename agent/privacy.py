@@ -36,6 +36,22 @@ def link_kind(host: str) -> str:
     return "보통"
 
 
+def link_label(url: str) -> dict | None:
+    """화면에서 링크에 붙이는 이름 (rules/link_labels.csv: 메신저 대화방, 온라인 신청서).
+    점수와 Claude 입력에는 쓰지 않음 (2026-12-06 검토: 사기 글의 링크는 대부분 카카오톡 대화방이라 '보통' 링크로만 보였음)."""
+    value = url.strip()
+    if not re.match(r"(?i)^[a-z][a-z0-9+.-]*://", value):
+        value = "http://" + value
+    try:
+        host, path = url_host(value), urlsplit(value).path
+    except ValueError:  # 'http://[abc'처럼 깨진 주소
+        return None
+    for row in rules.link_labels():
+        if (host == row["host"] or host.endswith("." + row["host"])) and path.startswith(row["path"]):
+            return row
+    return None
+
+
 def url_host(url: str) -> str:
     """주소의 호스트 (소문자, 앞의 www.만 뺌)."""
     value = url.strip()
@@ -130,7 +146,8 @@ ADDRESS = re.compile(
 )
 
 _MESSENGER_KW = (
-    r"(?:카카오\s?톡|카\s?톡|(?<![A-Za-z])(?:[Kk]aka(?:o(?:[Tt]alk)?)?(?![A-Za-z])|[Kk]atok)|텔레그램|텔레|(?<![가-힣])라인"
+    # 영문 카카오는 대소문자를 가리지 않음 (2026-12-06 코드 검토: 'KAkao:q512'가 가려지지 않았음)
+    r"(?:카카오\s?톡|카\s?톡|(?<![A-Za-z])(?i:kaka(?:o(?:talk)?)?(?![A-Za-z])|katok)|텔레그램|텔레|(?<![가-힣])라인"
     r"|오픈채팅|위챗|왓츠앱|(?<![A-Za-z])(?:ID|id|Id)|아이디"
     # 영어로 쓴 메신저 이름 'Telegram: hr_job77', 'LINE: abc_123' (2026-12-06 검토)
     r"|(?<![A-Za-z])(?:[Tt]elegram|TELEGRAM|LINE|Line|[Ww]hats[Aa]pp|WHATSAPP|[Ww]e[Cc]hat|WECHAT)(?![A-Za-z])"
@@ -422,14 +439,16 @@ def unmask(text: str, redaction_map: dict) -> str:
     return LABEL.sub(lambda m: redaction_map.get(f"[{m.group(1)}]", m.group()), text)
 
 
-SCREEN_URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+")  # 한글 조사('의', '이')는 주소에 넣지 않음
+# 한글 조사('의', '이')는 주소에 넣지 않음. 'www.'로 시작하는 것도 (마크다운이 링크로 만들므로)
+SCREEN_URL = re.compile(r"(?:https?://|www\.)[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+")
 SCREEN_QID = re.compile(r"\bq_[a-z]+\b")
 
 
 def screen_text(text: str, redaction_map: dict) -> str:
     """화면에 보일 문장 (2026-12-06 화면 검토). Claude 입력과 기록은 그대로 두고 화면에서만 바꿈:
     가린 표시를 되살리고 (Claude가 '[링크1: …]' 대신 '링크1(도메인)'처럼 쓴 것도),
-    질문 이름(q_courier)은 질문 문장으로, 주소는 마크다운 링크로 (뒤에 붙은 조사가 주소에 섞이지 않게)."""
+    질문 이름(q_courier)은 질문 문장으로, 주소는 누를 수 없는 코드 글자로 (뒤에 붙은 조사가 주소에 섞이지 않게).
+    받은 글과 Claude 문장의 주소는 사기 주소일 수 있어 누르지 않게 함 (2026-12-06 코드 검토). 공식 출처 링크는 따로 보임."""
     shown = unmask(text, redaction_map)
     for key, original in redaction_map.items():
         shown = re.sub(rf"(?<![\[\w]){re.escape(key[1:-1])}(?!\d)(?:\s*\(([^)]*)\))?",
@@ -441,7 +460,7 @@ def screen_text(text: str, redaction_map: dict) -> str:
     out, end = [], 0
     for m in SCREEN_URL.finditer(shown):
         url = m.group().rstrip(".,;:!?")  # 문장 끝의 마침표는 주소가 아님
-        out += [md_plain(shown[end:m.start()]), f"[{md_plain(url)}]({url})"]
+        out += [md_plain(shown[end:m.start()]), f"`{url}`"]  # SCREEN_URL에 '`'가 없어 코드가 깨지지 않음
         end = m.start() + len(url)
     return "".join(out) + md_plain(shown[end:])
 
@@ -607,6 +626,14 @@ def screen_result_line(action: str, state: dict) -> str:
     """화면과 채점 파일의 조사 결과 한 줄. '국세청 사업자번호 없음'은 국세청에 없다는 뜻으로 읽힐 수 있어 조회하지
     않았다고 적음 (2026-12-06 실제 화면 점검). Claude에 가는 요약(result_line)은 시험 때의 문장 그대로 둠."""
     line = result_line(action, state)
+    if action == "check_url":  # 메신저 대화방·온라인 신청서 링크는 무엇인지 화면에만 적음 (rules/link_labels.csv)
+        r = (state.get("results", {}).get(action) or {}).get("result")
+        for link, item in (r.items() if isinstance(r, dict) else ()):
+            found = isinstance(item, dict) and link_label(
+                state.get("redaction_map", {}).get(link) or item.get("도메인", ""))
+            if found:
+                shown = f"{link[:-1]}: {item.get('도메인', '')}]"
+                line = line.replace(f"{shown} ", f"{shown} — {found['label']}. {found['note']}. ", 1)
     if action == "check_company":
         line = line.replace("국세청 사업자번호 없음,", "국세청 조회 안 함 (글과 입력에 사업자번호 없음),", 1)
         if line.endswith("국민연금 회사 이름 없음"):

@@ -59,7 +59,8 @@ def test_example_2_reaches_question_after_tools(app):
     assert app.session_state.phase == "done" and "위험도: 주의" in page  # 답으로 요소가 생기지 않음 → 2점
     # 화면에서만 원래 값을 되살림 (기획서 4.2 ⑦)
     url = "https://oo-recruit-hr.com/apply?id=7"
-    assert f"링크 확인: [{url}]({url}) KISA 없음, 등록 9일 전" in page  # 주소는 링크로 (조사가 붙어도 안 깨지게)
+    # 주소는 누를 수 없는 코드 글자로 (사기 주소일 수 있음, 2026-12-06 코드 검토). 조사가 붙어도 안 깨지게
+    assert f"링크 확인: `{url}` KISA 없음, 등록 9일 전" in page and f"]({url})" not in page
     assert "[링크1" not in page and "q_fake" not in page
     assert "질문: “이 채용 연락에서 있었던 일을 모두 고르세요” → 해당 없음" in page  # 질문 이름 대신 문장
     captions = " ".join(c.value for c in app.caption)
@@ -101,6 +102,28 @@ def test_other_text_in_fixed_mode_is_checked_live(app, monkeypatch):
     captions = " ".join(c.value for c in app.caption)
     assert "정해진 결과 (시연용)" not in captions
     assert "유형 (추정)" not in captions  # 가짜 분석의 유형 '모름'은 적지 않음
+
+
+def test_ask_back_sentence_for_first_contact_without_company(app, monkeypatch):
+    # 회사 이름·사업자번호·주소가 없는 첫 연락이 낮음·확인 부족이면 되물을 문장을 복사할 수 있게 (2026-12-06 검토)
+    import requests
+
+    from agent import rules
+
+    def offline(*args, **kwargs):
+        raise requests.ConnectionError("시험: 네트워크 없음")
+
+    monkeypatch.setattr(requests.Session, "request", offline)
+    app.text_area(key="text").input("안녕하세요. 재택 부업 관심 있으시면 연락 주세요").run()
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    while app.session_state.phase == "question":
+        app.button(key="skip").click().run()
+    page = " ".join(m.value for m in app.markdown)
+    assert app.session_state.phase == "done" and not app.error
+    assert "위험도: 낮음" in page or "위험도: 확인 부족" in page
+    assert "추가 확인 사항: 회사 정보 없음" in page
+    assert rules.ask_back() in [c.value for c in app.code]
 
 
 def test_text_is_kept_after_error(app, monkeypatch):

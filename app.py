@@ -22,7 +22,7 @@ from agent.nodes import answer_problem, first_steps
 from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, mask, md_plain, screen_result_line,
                            screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
-from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
+from agent.state import CELL_ASK_BACK, Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
 from agent.tools import Tools, mofa_page, tool_mode
 
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
@@ -324,6 +324,7 @@ def result_view(ss) -> None:
                 st.caption(note)
             for row in steps:
                 st.markdown(f"- {step_text(row)}")
+                ask_back_box(row)
 
     st.subheader("위험 요소와 근거")
     table = rules.factors()
@@ -377,10 +378,17 @@ def result_view(ss) -> None:
         if row["sources"]:
             line += f"  \n  근거: {source_links(row['sources'])}"
         st.markdown(line)
+        ask_back_box(row)
     guides_view(v)
     if st.button("다른 글 확인하기", key="again"):
         ss.phase = "input"
         st.rerun()
+
+
+def ask_back_box(row: dict) -> None:
+    """되물을 문장 (rules/ask_back.txt): 회사 정보 없는 첫 연락에 보낼 답장. 오른쪽 위 단추로 복사 (2026-12-06 검토)"""
+    if row["cell"] == CELL_ASK_BACK:
+        st.code(rules.ask_back(), language=None, wrap_lines=True)
 
 
 def step_text(row: dict) -> str:

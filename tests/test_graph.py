@@ -171,6 +171,21 @@ def test_few_seconds_left_goes_to_respond():
     assert not over_time({"started_at": time.monotonic() - 100}, {"configurable": {"time_limit": None}})
 
 
+def test_after_choose_rechecks_time():
+    # 고르는 동안 시간이 거의 다 가면 고른 조사를 시작하지 않고 대응으로 (2026-12-06 코드 검토). 질문은 그대로
+    import time
+
+    from agent.nodes import MIN_LEFT, after_choose
+
+    cfg = {"configurable": {"time_limit": 40}}
+    late = {"started_at": time.monotonic() - (40 - MIN_LEFT + 1)}
+    assert after_choose({**late, "next_action": "check_url"}, cfg) == "respond"
+    assert after_choose({**late, "next_action": "ask_user"}, cfg) == "ask_user"
+    assert after_choose({**late, "next_action": "finish"}, cfg) == "respond"
+    assert after_choose({"started_at": time.monotonic(), "next_action": "check_url"}, cfg) == "check_url"
+    assert after_choose({**late, "next_action": "check_url"}, {"configurable": {"time_limit": None}}) == "check_url"
+
+
 def test_fixed_result_missing_stops():
     example = {**EX2, "fixed_results": {}}
     graph, cfg, start, _ = make(example)

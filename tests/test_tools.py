@@ -535,3 +535,71 @@ def test_check_overseas_whole_country_below_top_level(tmp_path):
     from agent.privacy import result_line
     assert result_line("check_overseas", {"results": {"check_overseas": {"result": result}}}).endswith(
         "여행경보 4단계 (일부: 국경 지역), 나라 전체 3단계")
+
+
+# ── 40초 한도와 깨진 답 (2026-12-06 코드 검토) ────────────────
+
+
+def few_seconds_left(state, left):
+    state["started_at"] = __import__("time").monotonic() - (40 - left)
+    return state
+
+
+def test_lookups_wait_only_the_time_left(tmp_path):
+    # 국세청·RDAP도 남은 시간까지만 기다림 (전에는 남은 시간과 관계없이 5초씩)
+    waited = []
+
+    def answer(out):
+        def go(kw):
+            waited.append(kw["timeout"])
+            return out
+        return go
+
+    kisa_file(tmp_path)
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.verisign.com": answer(rdap("2010-01-01"))})
+    t.check_url(few_seconds_left(make_state(EX2["text"]), 3), {})
+    t = tools(tmp_path, {"nts-businessman": answer(Resp({"data": [{"b_stt_cd": "01"}]})), **nps_routes([], {})})
+    t.check_company(few_seconds_left(make_state(BIZ_TEXT, {"company": "○○상사"}), 3), {})
+    assert len(waited) == 2 and all(1.0 <= w <= 3.1 for w in waited)
+    t = tools(tmp_path, {"rdap.verisign.com": answer(rdap("2010-01-01"))})
+    t.check_url(make_state(EX2["text"]), {"time_limit": None})  # 시험은 한도 없음
+    assert waited[-1] == T.TIMEOUT
+
+
+def test_nps_file_skipped_when_time_is_short(tmp_path):
+    # 이름 검색이 실패한 뒤 월별 파일(2.6초)을 읽으면 40초를 넘을 수 있어, 남은 시간이 모자라면 읽지 않고 적음
+    (tmp_path / "nps").mkdir()
+    (tmp_path / "nps" / "nps_202611.csv").write_text(
+        "사업장명,사업자등록번호,가입자수,적용일자,사업장가입상태코드 1 등록 2 탈퇴\n○○상사,123456,5,2020-03-01,1\n",
+        encoding="utf-8")
+    t = tools(tmp_path, {"NpsBplcInfo": requests.Timeout("t")})
+    state = make_state("○○상사 채용", {"company": "○○상사"})
+    result, _, _, notes = t.check_company(few_seconds_left(state, T.NPS_FILE_SECONDS - 1), {})
+    assert result["국민연금"] == "조회 실패" and any("월별 파일은 읽지 않음" in n for n in notes)
+    result, _, _, notes = t.check_company(make_state("○○상사 채용", {"company": "○○상사"}), {})
+    assert result["국민연금"]["조회"] == "file" and notes == []
+
+
+def test_broken_replies_are_failures_not_crashes(tmp_path):
+    # 모양이 다른 답이나 깨진 파일에 전체 확인이 멈추지 않고 '조회 실패'·'모름'으로
+    rdap_file(tmp_path)
+    for events in ("x", ["x", 1], [{"eventAction": "registration", "eventDate": 20200101}]):
+        t = tools(tmp_path, {"rdap.verisign.com": Resp({"events": events})})
+        assert t.registered_on("oo-job.com")[0] == "모름", events
+    t = tools(tmp_path, {"nts-businessman": Resp({"data": ["x"]})})
+    assert t.nts_status("1234567890") == "조회 실패"
+    import csv
+
+    huge = '"' + "a" * 2_000 + '"'  # csv 한 칸의 한도를 넘음 → csv.Error (eval.t3가 한도를 올리므로 시험에서 정함)
+    d = tmp_path / "kisa_phishing_url"
+    d.mkdir()
+    (d / "kisa.csv").write_text(f"날짜,홈페이지주소\n2024-01-01,{huge}\n", encoding="utf-8")
+    (tmp_path / "nps").mkdir()
+    (tmp_path / "nps" / "nps_202611.csv").write_text(f"사업장명,가입자수\n{huge},1\n", encoding="utf-8")
+    limit = csv.field_size_limit(1_000)
+    try:
+        assert tools(tmp_path).kisa_hit("http://bad-job.com/a") == "조회 실패"
+        assert tools(tmp_path).nps_file("○○상사", "") == "조회 실패"
+    finally:
+        csv.field_size_limit(limit)

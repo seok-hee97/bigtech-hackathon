@@ -1,4 +1,4 @@
-"""rules/ 표 7개와 나라 표 읽기 (구현 상세 명세 2장).
+"""rules/ 표 9개와 나라 표 읽기 (구현 상세 명세 2장).
 
 점수, 위험 요소의 공식 근거, 질문, 대응, 연락처는 코드가 아니라 이 표에 둡니다.
 읽을 때 가운뎃점을 U+00B7로 맞춥니다 (인용문 quote는 원문 그대로).
@@ -133,3 +133,18 @@ def domains(name: str) -> frozenset[str]:
         if value:
             out.add(value)
     return frozenset(out)
+
+
+@cache
+def ask_back() -> str:
+    """되물을 문장 (rules/ask_back.txt). '#' 줄은 설명이라 뺌."""
+    lines = (RULES_DIR / "ask_back.txt").read_text(encoding="utf-8").splitlines()
+    return "\n".join(line for line in lines if line.strip() and not line.startswith("#"))
+
+
+@cache
+def link_labels() -> list[dict]:
+    """화면에서 링크에 붙이는 이름 (rules/link_labels.csv). 점수에는 쓰지 않음.
+    host는 그 호스트와 하위 호스트에 맞고, path가 있으면 주소의 경로가 그것으로 시작할 때만 맞음."""
+    return [{**row, "host": row["host"].strip().lower(), "path": row["path"].strip()}
+            for row in _read_csv("link_labels.csv")]

@@ -17,6 +17,7 @@ from agent.tools import time_left, wait_for
 from agent.state import (
     CELL_EMERGENCY,
     CELL_EXTRA,
+    CELL_ASK_BACK,
     CELL_MONEY,
     CELL_STOP_COMMON,
     CELL_STOP_TYPE,
@@ -185,7 +186,8 @@ class Nodes:
         type_ = (state.get("analysis") or {}).get("유형") or "모름"
         out = {"guidance": build_guidance(state["situations"], state["level"], type_,
                                           unchecked(state, self.tool_mode),
-                                          (state.get("targets") or {}).get("country", ""))}
+                                          (state.get("targets") or {}).get("country", ""),
+                                          no_company=HIDDEN_COMPANY in (state.get("factors") or {}))}
         if state.get("next_action") == "finish":
             out["done"] = [{"action": "finish", "reason": state.get("next_reason", ""),
                             "level_before": state["level"], "level_after": state["level"]}]
@@ -219,6 +221,7 @@ def conf(config: RunnableConfig | None) -> dict:
     return (config or {}).get("configurable") or {}
 
 
+HIDDEN_COMPANY = "회사 정보 숨김"  # 되물을 문장 칸을 붙이는 조건 (명세 8장)
 MIN_LEFT = 5.0  # 남은 시간이 이보다 짧으면 다음 조사를 시작하지 않고 대응으로 (고르기·조사·대응이 40초를 넘기지 않게, 2026-12-06 코드 검토)
 
 
@@ -234,9 +237,14 @@ def after_score(state: dict, config: RunnableConfig) -> str:
     return "choose"
 
 
-def after_choose(state: dict) -> str:
+def after_choose(state: dict, config: RunnableConfig) -> str:
+    """고른 뒤에도 시간을 다시 봄: 고르기(Claude)가 남은 시간을 거의 다 쓰면 조사를 시작하지 않고 대응으로
+    (2026-12-06 코드 검토: 고르기만 5초 여유를 보고, 고른 조사는 남은 시간이 거의 없어도 시작했음).
+    질문은 사용자가 답하는 시간을 세지 않고 곧바로 멈추므로 그대로 물음. 시작하지 못한 조사는 '확인하지 못한 것'에 나옴."""
     action = state.get("next_action")
-    return "respond" if action in (None, "finish") else action
+    if action in (None, "finish") or (action != "ask_user" and over_time(state, config)):
+        return "respond"
+    return action
 
 
 # ── 대응 (명세 8장) ──────────────────────────────────────
@@ -262,11 +270,13 @@ PREVENTABLE = (Situation.SENT_INFO, Situation.ABROAD)
 
 
 def build_guidance(situations: list[dict], level: str, type_: str, missing: list[str],
-                   country: str = "") -> list[dict]:
-    """country는 근무 국가 이름. country 열이 있는 줄(그 나라의 대사관 번호 등)은 그 나라일 때만 보임."""
+                   country: str = "", no_company: bool = False) -> list[dict]:
+    """country는 근무 국가 이름. country 열이 있는 줄(그 나라의 대사관 번호 등)은 그 나라일 때만 보임.
+    no_company는 '회사 정보 숨김'(회사 이름·사업자번호·주소가 모두 없음): 낮음·확인 부족이면 되물을 문장 칸을 붙임."""
     found = rules.country(country)
     iso = found["iso2"] if found else ""
-    return [r for r in _guidance(situations, level, type_, missing) if not r.get("country") or r["country"] == iso]
+    return [r for r in _guidance(situations, level, type_, missing, no_company)
+            if not r.get("country") or r["country"] == iso]
 
 
 def first_steps(guidance: list[dict], limit: int = 3) -> tuple[list[dict], str]:
@@ -289,7 +299,8 @@ def first_steps(guidance: list[dict], limit: int = 3) -> tuple[list[dict], str]:
     return out, note
 
 
-def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]) -> list[dict]:
+def _guidance(situations: list[dict], level: str, type_: str, missing: list[str],
+              no_company: bool = False) -> list[dict]:
     order = {str(s): i for i, s in enumerate(EMERGENCY_ORDER)}
     damage = sorted((s for s in situations if s["name"] != Situation.CONTACT_ONLY), key=lambda s: order[s["name"]])
     low = level in (Level.LOW, Level.UNSURE)
@@ -315,6 +326,9 @@ def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]
         if type_ in CELL_STOP_TYPE:
             out += guide_rows(CELL_STOP_TYPE[type_])
     else:
+        # 되묻기는 낮음·확인 부족에서만: 주의 이상은 '더 답하거나 보내지 않기'가 먼저라 답장을 권하지 않음
+        if no_company:
+            out += guide_rows(CELL_ASK_BACK)
         out += guide_rows(CELL_EXTRA)
         step = "확인하지 못한 것: " + ", ".join(missing) if missing else "확인하지 못한 것: 없음"
         out.append({"cell": CELL_EXTRA, "step": step, "sent": "", "contacts": [], "sources": []})

@@ -29,6 +29,9 @@ TIMEOUT = 5  # 조회마다 초, 다시 시도 없음
 SEARCH_TIMEOUT = 20  # 웹 검색 호출 (A.7). 10단계에서 잰 값 12.0초
 NPS_TIMEOUT = 15  # 국민연금 이름 검색 (부분 일치라 느림). 2026-12-05에 잰 값 5.5~10.8초, 상세 조회는 0.1초
 NPS_ROWS = 100  # 한 번에 받는 줄 (줄 수와 걸리는 시간은 거의 관계없음)
+# 국민연금 월별 파일을 다 읽는 데 걸리는 초 (2026-12-06 노트북에서 잰 값 2.6초 + 여유). 40초 한도에서 이보다 적게 남았으면
+# 파일을 읽지 않고 '조회 실패'로 둠 (2026-12-06 코드 검토: 이름 검색이 시간 초과로 끝난 뒤 파일을 읽어 40초를 넘을 수 있었음)
+NPS_FILE_SECONDS = 4.0
 FAILED = "조회 실패"
 KST = timezone(timedelta(hours=9))
 
@@ -89,6 +92,22 @@ def wait_for(state: dict, conf: dict, longest: float, attempts: int = 1) -> floa
     """기다릴 초: 정한 값과 남은 시간 중 작은 값 (다시 묻는 호출은 두 번이 남은 시간 안에 들도록 나눔). 최소 1초."""
     left = time_left(state, conf)
     return longest if left is None else max(1.0, min(longest, left / attempts))
+
+
+def time_enough(state: dict, conf: dict, seconds: float) -> bool:
+    """40초 한도에서 seconds초 이상 남았는지 (한도가 없으면 언제나 참)."""
+    left = time_left(state, conf)
+    return left is None or left >= seconds
+
+
+def no_limit(longest: float) -> float:
+    return longest
+
+
+def budget_of(state: dict, conf: dict):
+    """조회마다 부르는 '기다릴 초' 함수: 부르는 때의 남은 시간으로 정함. 전에는 국세청·RDAP·여행경보·월드잡 조회가
+    남은 시간과 관계없이 5초씩 기다려 40초를 넘을 수 있었음 (2026-12-06 코드 검토)."""
+    return lambda longest: wait_for(state, conf, longest)
 
 
 def mofa_page(country: str) -> str:
@@ -195,22 +214,30 @@ class Tools:
         biz = re.sub(r"\D", "", state["redaction_map"].get(biz_label, "")) if biz_label else ""
         company = company_name(state)
         sources = []
-        nts = self.nts_status(biz) if biz else "사업자번호 없음"
+        budget = budget_of(state, conf)
+        nts = self.nts_status(biz, budget) if biz else "사업자번호 없음"
         if biz:
             sources.append(SOURCES["nts"])
-        nps = self.nps(company, biz, wait_for(state, conf, NPS_TIMEOUT)) if company else "회사 이름 없음"
+        notes: list[str] = []
         if company:
+            nps = self.nps(company, biz, budget(NPS_TIMEOUT), budget,
+                           file_ok=lambda: time_enough(state, conf, NPS_FILE_SECONDS), notes=notes)
             sources.append(SOURCES["nps"])
-        return {"국세청": nts, "국민연금": nps}, sources, {}, []
+        else:
+            nps = "회사 이름 없음"
+        return {"국세청": nts, "국민연금": nps}, sources, {}, notes
 
-    def nts_status(self, biz: str) -> str:
+    def nts_status(self, biz: str, budget=no_limit) -> str:
         if not self.key or len(biz) != 10:
             return FAILED
         try:
-            r = self.http.post(NTS_URL, params={"serviceKey": self.key}, json={"b_no": [biz]}, timeout=TIMEOUT)
+            r = self.http.post(NTS_URL, params={"serviceKey": self.key}, json={"b_no": [biz]},
+                               timeout=budget(TIMEOUT))
             r.raise_for_status()
             row = r.json()["data"][0]
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+            return FAILED
+        if not isinstance(row, dict):  # 모양이 다른 답 (2026-12-06 코드 검토: 전체 확인이 멈췄음)
             return FAILED
         code = row.get("b_stt_cd") or ""
         if code in ("01", "02", "03"):
@@ -219,9 +246,14 @@ class Tools:
             return "국세청에 없음"
         return FAILED
 
-    def nps(self, company: str, biz: str = "", timeout: float = NPS_TIMEOUT):
-        found = self.nps_api(company, biz, timeout)
+    def nps(self, company: str, biz: str = "", timeout: float = NPS_TIMEOUT, budget=no_limit,
+            file_ok=lambda: True, notes: list[str] | None = None):
+        found = self.nps_api(company, biz, timeout, budget)
         if found == FAILED:
+            if not file_ok():
+                if notes is not None:
+                    notes.append("국민연금: 이름 검색이 실패했고 남은 시간이 모자라 월별 파일은 읽지 않음")
+                return FAILED
             found = self.nps_file(company, biz)
         return found
 
@@ -244,7 +276,7 @@ class Tools:
         item = item if isinstance(item, list) else [item]
         return item, int(body.get("totalCount") or len(item))
 
-    def nps_api(self, company: str, biz: str, timeout: float = NPS_TIMEOUT):
+    def nps_api(self, company: str, biz: str, timeout: float = NPS_TIMEOUT, budget=no_limit):
         if not self.key:
             return FAILED
         # 사업자번호는 국세청에만 보냄 (기획서 4.1). 국민연금에는 회사 이름만
@@ -257,7 +289,8 @@ class Tools:
                 return FAILED if total > len(got) else "없음"
             places = []
             for row in rows[:3]:
-                detail = (self._nps_items("getDetailInfoSearchV2", {"seq": row.get("seq")})[0] or [{}])[0]
+                detail = (self._nps_items("getDetailInfoSearchV2", {"seq": row.get("seq")}, budget(TIMEOUT))[0]
+                          or [{}])[0]
                 places.append(self._place(detail.get("jnngpCnt"), detail.get("adptDt"),
                                           withdrawn(detail.get("wkplJnngStcd") or row.get("wkplJnngStcd"),
                                                     detail.get("scsnDt"))))
@@ -297,7 +330,7 @@ class Tools:
                         break
                     except UnicodeDecodeError:
                         rows = []
-        except OSError:
+        except (OSError, csv.Error):  # csv.Error: 깨진 파일 (2026-12-06 코드 검토: 전체 확인이 멈췄음)
             return FAILED
         if not read:  # 어느 인코딩으로도 읽지 못함
             return FAILED
@@ -315,6 +348,13 @@ class Tools:
         files = sorted((self.data_dir / "kisa_phishing_url").glob("*.csv"))
         if not files:
             return None
+        try:
+            return self._read_kisa(files)
+        except (OSError, csv.Error):  # 읽지 못하는 파일 (2026-12-06 코드 검토: 전체 확인이 멈췄음)
+            return None
+
+    @staticmethod
+    def _read_kisa(files: list[Path]) -> tuple[set[str], list[str]] | None:
         full, cut = set(), []
         for path in files:
             for enc in ("utf-8-sig", "cp949"):  # 2024 파일은 BOM 있는 utf-8 (2026-12-06 확인). 다른 해의 파일은 cp949일 수 있음
@@ -340,13 +380,13 @@ class Tools:
         key = url_key(url)
         return "적중" if key in full or any(key.startswith(c) for c in cut) else "없음"
 
-    def rdap_servers(self) -> dict[str, str] | None:
+    def rdap_servers(self, budget=no_limit) -> dict[str, str] | None:
         """IANA RDAP 목록 (TLD → 서버). data/rdap/dns.json에 저장하고 하루 한 번 갱신."""
         path = self.data_dir / "rdap" / "dns.json"
         fresh = path.exists() and time.time() - path.stat().st_mtime < 86400
         if not fresh:
             try:
-                r = self.http.get(IANA_RDAP, timeout=TIMEOUT)
+                r = self.http.get(IANA_RDAP, timeout=budget(TIMEOUT))
                 r.raise_for_status()
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(r.text, encoding="utf-8")
@@ -360,9 +400,9 @@ class Tools:
             return None
         return {tld.lower(): urls[0] for tlds, urls in services for tld in tlds if urls}
 
-    def registered_on(self, domain: str) -> tuple[str, dict | None]:
+    def registered_on(self, domain: str, budget=no_limit) -> tuple[str, dict | None]:
         """(YYYY-MM-DD / 모름 / 조회 실패, 출처)."""
-        servers = self.rdap_servers()
+        servers = self.rdap_servers(budget)
         if servers is None:
             return FAILED, None
         server = servers.get(domain.rsplit(".", 1)[-1].lower())
@@ -370,28 +410,30 @@ class Tools:
             return "모름", None
         url = f"{server.rstrip('/')}/domain/{domain}"
         try:
-            r = self.http.get(url, timeout=TIMEOUT, headers={"Accept": "application/rdap+json"})
+            r = self.http.get(url, timeout=budget(TIMEOUT), headers={"Accept": "application/rdap+json"})
             if r.status_code == 404:
                 return "모름", {"name": "RDAP", "url": url}
             r.raise_for_status()
             events = r.json().get("events", [])
         except (requests.RequestException, ValueError, AttributeError):
             return FAILED, {"name": "RDAP", "url": url}
-        for e in events:
-            if e.get("eventAction") == "registration" and e.get("eventDate"):
+        # 줄마다 dict가 아닌 답은 건너뜀 (2026-12-06 코드 검토: 전체 확인이 멈췄음)
+        for e in events if isinstance(events, list) else []:
+            if isinstance(e, dict) and e.get("eventAction") == "registration" and isinstance(e.get("eventDate"), str):
                 return e["eventDate"][:10], {"name": "RDAP", "url": url}
         return "모름", {"name": "RDAP", "url": url}
 
     def check_url(self, state: dict, conf: dict):
         hosts = state["targets"].get("hosts", {})
         result, sources = {}, [SOURCES["kisa"]]
+        budget = budget_of(state, conf)
         for label in state["targets"].get("links", []):
             host = hosts.get(label, "")
             kind = privacy.link_kind(host)
             item = {"도메인": host, "종류": kind, "KISA": self.kisa_hit(state["redaction_map"].get(label, host)),
                     "등록일": "따지지 않음", "등록일수": None}
             if kind == "보통":
-                day, source = self.registered_on(privacy.registered_domain(host) or host)
+                day, source = self.registered_on(privacy.registered_domain(host) or host, budget)
                 item["등록일"] = day
                 if source:
                     sources.append(source)
@@ -421,19 +463,19 @@ class Tools:
         if row is not None and row["iso2"] == "KR":
             result["단계"] = 0
         elif row is not None and self.key:
-            result.update(self.travel_alarm(row["iso2"]))
+            result.update(self.travel_alarm(row["iso2"], budget_of(state, conf)))
         company = company_name(state)
         if company and not (row is not None and row["iso2"] == "KR"):  # 국내 근무면 해외 공고를 찾지 않음 (동의 문구)
-            result["월드잡공고"], worldjob_notes = self.worldjob(company)
+            result["월드잡공고"], worldjob_notes = self.worldjob(company, budget_of(state, conf))
             sources.append(SOURCES["worldjob"])
             notes += worldjob_notes
         return result, sources, {}, notes
 
-    def travel_alarm(self, iso2: str) -> dict:
+    def travel_alarm(self, iso2: str, budget=no_limit) -> dict:
         params = {"serviceKey": self.key, "returnType": "JSON", "numOfRows": 50, "pageNo": 1,
                   "cond[country_iso_alp2::EQ]": iso2}
         try:
-            r = self.http.get(MOFA_URL, params=params, timeout=TIMEOUT)
+            r = self.http.get(MOFA_URL, params=params, timeout=budget(TIMEOUT))
             r.raise_for_status()
             body = r.json()
             if "data" in body:  # 예전 모양
@@ -466,14 +508,14 @@ class Tools:
             out["전체단계"] = max(whole_levels)
         return out
 
-    def worldjob(self, company: str) -> tuple[str, list[str]]:
+    def worldjob(self, company: str, budget=no_limit) -> tuple[str, list[str]]:
         """같은 이름의 회사 공고가 있는지: 있음 / 없음 / 모름. 선택 기능이라 실패해도 '확인 부족'으로 만들지 않음."""
         if not self.key:
             return UNKNOWN, ["월드잡플러스: 키가 없어 조회하지 않음"]
         params = {"serviceKey": self.key, "pageNo": 1, "numOfRows": 100, "searchEntNm": company}
         for url in WORLDJOB_URLS:
             try:
-                r = self.http.get(url, params=params, timeout=TIMEOUT)
+                r = self.http.get(url, params=params, timeout=budget(TIMEOUT))
                 r.raise_for_status()
                 names = worldjob_companies(r.text)
             except (requests.RequestException, ValueError) as e:
@@ -500,11 +542,11 @@ class Tools:
         except ClaudeFailed as e:
             counts["claude"] += e.calls
             return fail, [], counts, [f"웹 검색 실패 ({e.reason})"]
-        result, notes = self.check_summary(reply.value, found)
+        result, notes = self.check_summary(reply.value, found, budget_of(state, conf))
         sources = [{"name": s.get("title") or "웹 검색", "url": s["url"]} for s in found if s["url"] in result["출처"]]
         return result, sources, counts, notes
 
-    def check_summary(self, summary: dict, found: list[dict]) -> tuple[dict, list[str]]:
+    def check_summary(self, summary: dict, found: list[dict], budget=no_limit) -> tuple[dict, list[str]]:
         """검색 결과에 없던 URL은 버리고, 공식 도메인은 등록 1년이 넘은 것만 남깁니다."""
         allowed = {s["url"] for s in found}
         allowed_domains = {privacy.registered_domain(privacy.url_host(u)) for u in allowed}
@@ -522,7 +564,7 @@ class Tools:
             if not reg or reg not in allowed_domains:
                 notes.append(f"웹 검색: 검색 결과에 없던 공식 도메인을 버림 ({domain})")
                 continue
-            day, _ = self.registered_on(reg)
+            day, _ = self.registered_on(reg, budget)
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and (self._day() - date.fromisoformat(day)).days > min_days:
                 official.append(reg)
             else:

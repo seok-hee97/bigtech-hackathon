@@ -43,7 +43,7 @@ def all_inputs(example_id, mode):
     ex = EXAMPLES[example_id]
     claude = Recorder()
     tools = Tools(mode="live", claude=claude)
-    tools.registered_on = lambda domain: ("2000-01-01", None)  # 네트워크 없이 (공식 도메인 확인)
+    tools.registered_on = lambda domain, budget=None: ("2000-01-01", None)  # 네트워크 없이 (공식 도메인 확인)
     graph = build(claude=claude, kcelectra=FakeKcElectra(), tools=tools)
     cfg = run_config(f"privacy-{example_id}-{mode}", live=False)
     state = {"raw_text": ex["text"], "inputs": {**ex["inputs"], "biz_no": "123-45-67890"},
@@ -193,21 +193,61 @@ def test_screen_text_for_result_screen():
 
     url = "https://oo-recruit-hr.com/apply?id=7"
     rmap = {"[링크1]": url, "[메신저1]": "oo_hr77"}
-    assert screen_text("[링크1: oo-recruit-hr.com]의 도메인 ≠ 공식 도메인", rmap) == f"[{url}]({url})의 도메인 ≠ 공식 도메인"
+    assert screen_text("[링크1: oo-recruit-hr.com]의 도메인 ≠ 공식 도메인", rmap) == f"`{url}`의 도메인 ≠ 공식 도메인"
     reason = screen_text("링크1(oo-recruit-hr.com)이 회사 것인지 확인. 카톡 메신저1로 연락.", rmap)
-    assert reason == f"[{url}]({url})이 회사 것인지 확인. 카톡 oo\\_hr77로 연락."  # '_'는 기울임이 되지 않게
+    assert reason == f"`{url}`이 회사 것인지 확인. 카톡 oo\\_hr77로 연락."  # '_'는 기울임이 되지 않게
     assert screen_text("링크10은 다른 것", rmap) == "링크10은 다른 것"  # 없는 표시는 그대로
     answer = screen_text("질문 q_courier: 현금·물건 전달", rmap)
     assert "q_courier" not in answer and answer.startswith("질문 “모르는 사람에게서") and answer.endswith(": 현금·물건 전달")
-    assert screen_text("자세히는 https://www.fss.or.kr/a.", {}) == "자세히는 [https://www.fss.or.kr/a](https://www.fss.or.kr/a)."
+    # 주소는 누를 수 없게 (받은 글·Claude 문장의 주소는 사기 주소일 수 있음, 2026-12-06 코드 검토). www.도 마크다운이 링크로 만들므로
+    assert screen_text("자세히는 https://www.fss.or.kr/a.", {}) == "자세히는 `https://www.fss.or.kr/a`."
+    assert screen_text("www.oo-job.co.kr/a_b로 오세요", {}) == "`www.oo-job.co.kr/a_b`로 오세요"
 
 
 def test_screen_text_shows_markdown_signs_as_letters():
-    # 2026-12-06 검토: '10~18시, 월 250~300만원'이 취소선으로 보임. 주소의 '_'·'~'는 링크 글에서만 막고 주소는 그대로
+    # 2026-12-06 검토: '10~18시, 월 250~300만원'이 취소선으로 보임. 주소는 코드 글자라 그대로
     from agent.privacy import md_plain, screen_text
 
     assert screen_text("근무 10~18시, 월 250~300만원", {}) == "근무 10\\~18시, 월 250\\~300만원"
     assert screen_text("수당 $50 * 2, [필독] <급구>", {}) == "수당 \\$50 \\* 2, \\[필독\\] \\<급구\\>"
     assert md_plain("- 첫 줄\n1. 둘째\n# 셋째") == "\\- 첫 줄\n1\\. 둘째\n\\# 셋째"
     url = "https://a.example.com/x_y~z"
-    assert screen_text(f"주소 {url}의 글", {}) == f"주소 [https://a.example.com/x\\_y\\~z]({url})의 글"
+    assert screen_text(f"주소 {url}의 글", {}) == f"주소 `{url}`의 글"  # 코드 글자 안은 기호를 그대로 보임
+
+
+def test_kakao_keyword_any_case():
+    # 2026-12-06 코드 검토: 'KAkao:q512'의 아이디가 가려지지 않았음
+    for raw in ("KAkao:q512", "KAKAO: q512", "kakaoTALK q512", "KATOK:q512"):
+        out = privacy.mask(f"문의 {raw}")
+        assert "q512" not in out["masked_text"] and "[메신저1]" in out["masked_text"], raw
+
+
+def test_link_labels_on_screen_only():
+    # 메신저 대화방·온라인 신청서 링크는 화면에만 무엇인지 적음. Claude에 가는 요약과 점수는 그대로 (2026-12-06 검토)
+    from agent.privacy import link_label, result_line, screen_result_line
+
+    assert link_label("https://pf.kakao.com/_xYz")["label"].startswith("메신저로 연결되는 링크")
+    assert link_label("open.kakao.com/o/abc")["label"].startswith("메신저로 연결되는 링크")
+    assert link_label("https://forms.gle/abc")["label"].startswith("온라인 신청서")
+    assert link_label("https://docs.google.com/forms/d/e/1/viewform")["label"].startswith("온라인 신청서")
+    assert link_label("https://docs.google.com/document/d/1") is None  # 경로가 다르면 아님
+    assert link_label("https://acme.typeform.com/to/x") is not None  # 하위 호스트도
+    assert link_label("https://kakao.com") is None and link_label("http://[abc") is None
+    state = {"results": {"check_url": {"result": {
+        "[링크1]": {"도메인": "pf.kakao.com", "종류": "보통", "KISA": "없음", "등록일": "1999-01-01", "등록일수": 9000},
+        "[링크2]": {"도메인": "bit.ly", "종류": "짧은 주소", "KISA": "없음"}}}},
+        "redaction_map": {"[링크1]": "https://pf.kakao.com/_xYz", "[링크2]": "https://bit.ly/a"}}
+    shown = screen_result_line("check_url", state)
+    assert "[링크1: pf.kakao.com] — 메신저로 연결되는 링크 (카카오톡 채널). " in shown
+    assert "[링크2: bit.ly] 짧은 주소" in shown
+    assert "메신저" not in result_line("check_url", state)
+
+
+def test_new_shorteners():
+    # 2026-12-06: 서비스 페이지로 짧은 주소 서비스임을 확인하고 더함. 여러 링크 모음 페이지는 넣지 않음
+    from agent.privacy import link_kind
+
+    for host in ("xzx.kr", "muz.so", "twr.kr", "iii.im"):
+        assert link_kind(host) == "짧은 주소", host
+    assert link_kind("link.inpock.co.kr") == "보통"
+

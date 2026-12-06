@@ -120,3 +120,20 @@ def test_first_steps_take_the_first_row_of_each_cell():
     assert note.startswith("아래 긴급 대응은 정상 채용으로 확인되면")
     assert all(not r["cell"].startswith("안내:") and not r["step"].startswith("확인하지 못한 것") for r in steps)
     assert first_steps([]) == ([], "")
+
+
+def test_ask_back_only_when_low_and_no_company():
+    # 회사 정보가 없는 첫 연락 (2026-12-06 검토: T2에서 B가 놓친 사기 글 대부분): 조사할 회사가 없으니 되물을 문장을 보임.
+    # 주의 이상이면 '더 답하지 않기'가 먼저라 답장을 권하지 않음
+    ask = "추가 확인 사항: 회사 정보 없음"
+    rows = build_guidance([{"name": "연락만 받음"}], "낮음", "모름", [], no_company=True)
+    assert cells(rows) == [ask, "추가 확인 사항"]
+    assert any("근로기준법 제17조" == s["name"] for s in rows[0]["sources"])
+    assert cells(build_guidance([{"name": "연락만 받음"}], "확인 부족", "모름", ["웹 검색"], no_company=True))[0] == ask
+    assert ask not in cells(build_guidance([{"name": "연락만 받음"}], "주의", "모름", [], no_company=True))
+    assert ask not in cells(build_guidance([{"name": "연락만 받음"}], "낮음", "모름", []))
+    # 낮음 + 개인정보를 보냄: 긴급 칸이 먼저, 되묻기는 그 뒤
+    sent = build_guidance([{"name": "개인정보를 보냄", "sent": ["계좌번호"]}], "낮음", "모름", [], no_company=True)
+    assert cells(sent) == ["안내: 낮음의 예방 조치", "긴급: 개인정보를 보냄", ask, "추가 확인 사항"]
+    assert rules.ask_back().startswith("안녕하세요") and "#" not in rules.ask_back()
+

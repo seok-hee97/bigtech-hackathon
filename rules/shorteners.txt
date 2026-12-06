@@ -31,3 +31,8 @@ ow.ly
 # 2026-12-06: 서비스 페이지로 짧은 주소 서비스임을 확인하고 더함
 swyg.link     # 218건, SWYG 'URL단축' (url.swygbro.com)
 abit.ly       # 75건, Abit.ly URL Shortener
+xzx.kr        # 서비스 페이지 'xzx.kr 무료단축URL서비스' (MU-star.net). Law&Order 학습·시험 글 11건
+muz.so        # 서비스 페이지 'muz.so 무료단축URL서비스' (MU-star.net, xzx.kr과 같은 곳). Law&Order 16건
+twr.kr        # 서비스 페이지 'TWR.KR - 무료 URL 단축'. Law&Order 5건
+iii.im        # 서비스 페이지 'iii.im URL Shortener'. Law&Order 2건 (T2에서 B가 놓친 사기 글 2건)
+# link.inpock.co.kr는 여러 링크를 모은 페이지(인포크링크)라 짧은 주소에 넣지 않음
