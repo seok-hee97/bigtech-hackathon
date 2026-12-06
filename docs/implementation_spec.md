@@ -171,8 +171,8 @@ min_level = 3             # 여행경보 3단계(출국권고) 이상
 ### 2.6 `shorteners.txt`, `platforms.txt`
 
 - 한 줄에 등록 도메인(tldextract의 `registered_domain`) 하나, `#` 뒤는 설명입니다.
-- 시작 예: `shorteners.txt`는 `bit.ly`, `han.gl`, `me2.do`, `naver.me`, 그리고 KISA 피싱 주소 2023 파일에 많이 나온 짧은 주소 서비스(`t.ly` 1,629건, `buly.kr` 752건 등 16개)와 널리 쓰는 서비스 7개 (2026-12-05 더함. 서비스인지 확인하지 못한 `swyg.link`, `abit.ly`는 넣지 않음). `platforms.txt`는 `saramin.co.kr`, `jobkorea.co.kr`, `albamon.com`, `alba.co.kr`, `incruit.com`, `work24.go.kr`, `worldjob.or.kr`, `greetinghr.com`. 8단계에서 확인하고 더합니다.
-- 구글 폼처럼 사기에도 흔히 쓰는 범용 도구는 넣을지 8단계에서 정합니다 (**확인 필요**).
+- 시작 예: `shorteners.txt`는 `bit.ly`, `han.gl`, `me2.do`, `naver.me`, 그리고 KISA 피싱 주소 2023 파일에 많이 나온 짧은 주소 서비스(`t.ly` 1,629건, `buly.kr` 752건 등 16개)와 널리 쓰는 서비스 7개 (2026-12-05 더함). 2026-12-06에 서비스 페이지로 확인하고 `swyg.link`, `abit.ly`를 더해 지금 29개입니다. `platforms.txt`는 `saramin.co.kr`, `jobkorea.co.kr`, `albamon.com`, `alba.co.kr`, `incruit.com`, `work24.go.kr`, `worldjob.or.kr`, `greetinghr.com` (지금 8개).
+- 구글 폼처럼 사기에도 흔히 쓰는 범용 도구는 넣지 않았습니다 (2026-12-06). 그런 주소는 `보통` 도메인으로 다룹니다.
 
 ### 2.7 `countries.csv` (나라 표, 230줄)
 
@@ -372,7 +372,7 @@ def mask(raw_text: str, inputs: dict) -> Masked:
 - **올리기 전 (노트북, `python -m train.kcelectra --prepare`):** 팀이 쓴 정상 50건(`data/eval/normal50.jsonl`)과 시나리오·조정 글(`data/eval/scenarios.jsonl`)을 서비스의 `mask`로 가려 `data/upload/normal50.jsonl`과 `data/upload/refs.json`(`{"texts": [가린 글], "t1_insts": [T1 정상 글의 기관 이름]}`)에 적습니다. 정상 50건 중 T1 시나리오 글과 85% 이상 비슷한 것이 있으면 적기 전에 멈춥니다 (기준값이 시험 글에 맞춰지지 않게).
 - **RunPod에 오가는 파일 (부록 D.1):** 올림: `data/processed/`, `data/upload/`, `data/cards.jsonl`(합성 글을 만들 때), 사람이 표시한 `data/synthetic/check.csv`(600건과 학습 전). `data/split/`은 git으로. `data/` 전체는 올리지 않습니다 (원래 글과 RunPod에 올릴 수 없는 데이터가 있음). 받음: `data/synthetic/`(합성 글과 `check.csv`, `--final`에 다시 씀)과 `models/`.
 - **묶음 (`train/bundle.py`):** 저장소가 비공개라 RunPod에서 git clone 대신 묶음 하나를 올립니다. `python -m train.bundle`(노트북)은 git이 관리하는 파일(`data/split/` 포함)과 위의 올리는 데이터만 `data/bundle/runpod_upload.tar.gz`에 넣고, `.env`·`data/laworder`·`data/jobalio`·`data/eval`·`data/t3`·`data/nps`·`data/rag`가 들어가면 멈춥니다. 단계에 필요한 것(`data/processed`, `data/cards.jsonl`, `data/upload`)이 없으면 알립니다. `python -m train.bundle --back`(RunPod)은 `data/synthetic/`과 `models/`를 `data/bundle/runpod_back.tar.gz`에 넣습니다.
-- **RunPod 순서 (`train/runpod.sh`):** `setup`(패키지. 이미지에 torch가 있으면 requirements의 torch 줄은 빼고 깖, GPU 확인, Ollama와 `gemma4:31b`, `GEMMA=`로 바꿈) → `first`(합성 100건) → 노트북에서 `check.csv` 표시 → `synth`(600건) → `train`(1차) → `final`(`data/upload/refs.json`이 없으면 멈춤) → `back` → `clean`(RunPod의 데이터·모델 지움).
+- **RunPod 순서 (`train/runpod.sh`):** `setup`(패키지. 이미지에 torch가 있으면 requirements의 torch 줄은 빼고 깖, GPU 확인, Ollama와 `gemma4:31b`, `GEMMA=`로 바꿈) → `first`(합성 100건) → 노트북에서 `check.csv` 표시 → `synth`(600건) → `train`(1차) → `final`(`data/upload/refs.json`이 없으면 멈춤) → `back` → `clean`(RunPod의 데이터·모델과 `/workspace`에 올린 묶음 지움, 2026-12-06).
 - **학습 (`python -m train.kcelectra`, 최종은 `--final`):**
   - 학습 쪽 = `processed/train.jsonl` + 합성 글. 조정·시험 쪽 글과 85% 이상 비슷한 학습 글은 뺌. `--final`은 시나리오·조정 80건과 비슷한 글, T1 정상 글의 회사(`inputs.company`)와 같은 기관의 잡알리오 공고도 뺌. 사기·정상이 모두 없으면 멈춤.
   - TF-IDF (`char_wb` 2~4글자, `min_df` 2, `sublinear_tf`) + 로지스틱 회귀 (`class_weight="balanced"`). 코드가 함께 학습하고 `report.json`·`metrics.json`에 적지만, 기준이나 비교표에는 쓰지 않습니다 (기획서 6.1, 2026-12-06). KcELECTRA는 `beomi/KcELECTRA-base-v2022`, 6.1의 설정 (반복 3, 16개씩, 학습률 3e-5, 512토큰, 앞 10% 워밍업, bf16), 시드 20261206. 학습 반복은 torch로 직접 씀 (accelerate·datasets 없음). GPU가 없으면 멈춤.
@@ -512,7 +512,7 @@ def decide(factors, failed):
 ```
 
 - `종류`: `보통` / `짧은 주소` / `채용 도구`. `짧은 주소`와 `채용 도구`는 RDAP를 부르지 않고 `등록일`을 `"따지지 않음"`으로 둡니다 ('새로 만든 도메인'은 `보통`만 세므로).
-- `KISA`: `적중` / `없음`. 원래 주소(번호표)에서 스킴, 앞의 `www.`, 끝의 `/`를 빼고 소문자 호스트 + 경로로 KISA 파일(`data/kisa_phishing_url/`, 열 `날짜`, `홈페이지주소`)과 비교합니다. KISA 주소는 최대 50자로 저장되므로 50자인 항목은 앞부분이 같으면 적중으로 봅니다. 폴더의 CSV를 모두 읽고 파일마다 UTF-8(BOM 포함), 안 되면 CP949로 엽니다 (2023 파일은 UTF-8, 받을 2024 파일은 확인 전). 파일이 없거나, 어느 쪽으로도 열리지 않거나, `홈페이지주소` 열이 없는 파일이 하나라도 있으면 `KISA`는 `조회 실패`입니다 (다른 파일을 잘못 두었을 때 모든 주소가 조용히 `없음`이 되지 않게).
+- `KISA`: `적중` / `없음`. 원래 주소(번호표)에서 스킴, 앞의 `www.`, 끝의 `/`를 빼고 소문자 호스트 + 경로로 KISA 파일(`data/kisa_phishing_url/`, 열 `날짜`, `홈페이지주소`)과 비교합니다. 2023 파일은 주소를 50자로 잘라 저장했으므로 50자인 항목은 앞부분이 같으면 적중으로 봅니다 (2024 파일은 최대 106자이고 50자인 항목은 1개라 거의 영향이 없음, 2026-12-06 확인). 폴더의 CSV를 모두 읽고 파일마다 UTF-8(BOM 포함), 안 되면 CP949로 엽니다 (2024 파일은 BOM 있는 UTF-8로 확인함, 2026-12-06. 2023 파일은 조회에 쓰지 않으므로 폴더에 두지 않음). 파일이 없거나, 어느 쪽으로도 열리지 않거나, `홈페이지주소` 열이 없는 파일이 하나라도 있으면 `KISA`는 `조회 실패`입니다 (다른 파일을 잘못 두었을 때 모든 주소가 조용히 `없음`이 되지 않게).
 - `등록일`: `YYYY-MM-DD` / `모름` (RDAP 서버가 없는 TLD, RDAP에 없는 도메인(404), 등록일 이벤트가 없음) / `조회 실패`
 - RDAP: IANA `https://data.iana.org/rdap/dns.json`(노트북에 저장, 하루 한 번 갱신)의 `services`에서 TLD의 서버를 찾아 `GET {서버}domain/{등록 도메인}`. 응답 `events`에서 `eventAction`이 `registration`인 `eventDate`를 씁니다.
 
@@ -828,7 +828,7 @@ DEPENDS = {"피싱 주소": ["check_url"], "새로 만든 도메인": ["check_ur
 | 잡알리오 응답에 공고 본문 필드가 있는지 | 확인함 (2026-12-05, `--peek`): 있음. 제목 `recrutPbancTtl`, 지원 자격 `aplyQlfcCn`, 우대 `prefCn`·`prefCondCn`, 전형 방법 `scrnprcdrMthdExpln`, 결격사유 `disqlfcRsn`(법정 문구), 모집 조건 `recrutSeNm`·`hireTypeNmLst`·`workRgnNmLst`·`ncsCdNmLst`·`acbgCondNmLst` | 정함: 제목, 모집 조건, 지원 자격, 우대, 전형 방법 (4.4의 1). 원래 글(모든 한글 칸, 중간 1,520자, 결격사유가 약 40%) → 중간 680자 → 기관 이름과 본문의 결격사유 마디를 뺀 뒤 650자 |
 | 국민연금 `wkplNm`이 부분 일치인지 | 확인함 (2026-12-05): 부분 일치, 같은 사업장이 달마다 한 줄, 탈퇴하지 않은 곳의 탈퇴일은 `00010101`, 검색 5.5~10.8초 | 이름이 같은 것만, 사업장마다 가장 새 달 하나만 셈. 전체가 받은 줄보다 많고 같은 이름이 없으면 월별 파일로. 시간 제한 15초 (6.2) |
 | 웹 검색 2번 호출이 8초 안에 끝나는지 | 10단계에서 잼: 검색 12.0초 + 요약 3.3초 | 검색 대기를 20초로 늘림 (6.5). 40초 안에 드는지는 9.7에서 잼 |
-| `shorteners.txt`, `platforms.txt`의 목록, 구글 폼 같은 범용 도구 | 8단계 | 2.6의 시작 목록만 씀 (짧은 주소는 KISA 2023 파일의 건수로 더함, 서비스 페이지는 8단계에서 확인) |
+| `shorteners.txt`, `platforms.txt`의 목록, 구글 폼 같은 범용 도구 | 확인함 (2026-12-06): 짧은 주소 29개(서비스 페이지로 확인), 채용 도구 8개 | 2.6의 지금 목록만 씀. 범용 도구(구글 폼)는 넣지 않았으므로 `보통` 도메인으로 다룸 |
 | 외교부 API가 '일부' 지역의 이름을 다른 API로 주는지 (여행경보 조정 15076243은 공지 글만 줌) | 필요하면 12단계 | 5.5의 전체·일부 규칙 |
 | 여행경보 API가 경보 없는 나라에 0줄을 주는지 | 12단계에서 공개된 실제 응답으로 확인 (6.4): 경보가 있는 나라만 줌. 키가 있으므로 8단계에서 호주(경보 없음)로 한 번 불러 0줄인지 다시 봄 | 나라 표(2.7)로 나라를 찾았으면 0줄은 '경보 없음' |
 | 월드잡플러스 응답의 실제 모양 (태그 대소문자, JSON 여부) | 키가 있으므로 8단계에서 한 번 부름 | 태그 대소문자를 따지지 않고 XML로 읽음. 결과 태그가 없거나 실패하면 `모름` |

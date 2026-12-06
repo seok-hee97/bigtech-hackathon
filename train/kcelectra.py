@@ -1,4 +1,4 @@
-"""TF-IDF + 로지스틱 회귀와 KcELECTRA 학습 (기획서 6.1, 부록 D 7단계). **RunPod에서만 돌립니다.**
+"""KcELECTRA 학습 (TF-IDF + 로지스틱 회귀는 참고 값으로만 함께 학습 (기획서 6.1, 부록 D 7단계). **RunPod에서만 돌립니다.**
 
 읽는 것 (모두 가린 글. RunPod에는 가린 글만 올림, 부록 D.1):
   data/processed/{train,tune,test}.jsonl   train/split.py가 만든 공개 데이터
@@ -9,7 +9,7 @@
 
 쓰는 것 (노트북의 models/로 옮김):
   models/kcelectra/       모델과 토크나이저
-  models/tfidf.joblib     비교 기준
+  models/tfidf.joblib     참고 값만 (기획서 6.1: 비교 기준으로 쓰지 않음)
   models/threshold.json   {"kcelectra": 기준값, "tfidf": 기준값}
   models/report.json      설정, 건수(쪽마다 '출처:라벨'), 시험 쪽·T2의 재현율과 오경보율, 정상 글의 확률 분포
 

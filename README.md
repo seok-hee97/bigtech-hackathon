@@ -11,7 +11,7 @@
 
 설계는 기획서 [docs/project_plan.md](docs/project_plan.md)에 있습니다. 구현 순서는 기획서 부록 D를, 데이터 모양과 함수·시험 계산은 [docs/implementation_spec.md](docs/implementation_spec.md)를 따릅니다.
 
-**지금 상태 (2026-12-06):** 부록 D 1~6, 9, 10단계와 12단계의 코드(T3, 캡처, 월드잡플러스, 공식 안내 찾기), 7단계의 코드(합성 글, 학습, RunPod 묶음)를 했습니다. 2단계는 Law&Order 1,027건, 잡알리오 공고 988건, 보도 목록 72건(수법 카드 쪽 36 / T1 쪽 36)을 나눴습니다. 8단계: `rules/` 표의 출처를 열어 확인했고('지원하지 않은 회사의 연락'의 출처만 팀이 정함), 시나리오 60 + 20건의 실제 회사·나라 조회 결과를 저장했습니다 (`python -m eval.fixed`). 팀이 쓰는 데이터(시나리오 60 + 20건, 정상 50건, 수법 카드 30개, 보도 목록, 캡처 5장, RAG 질문 20개)는 모두 Claude 초안이고 팀 확인이 남았습니다 (기획서 부록 B.4의 한계). 7단계: 합성 글 600건(틀림 4건 뺌)을 만들고, Claude 초안 시나리오로 KcELECTRA 최종 학습(`final`)을 해서 노트북 `models/`에 두었습니다 (시험 쪽 재현율 100%, T2 100%, 오경보 0%, 기준값 0.99908). 남은 것: 팀 확인(시나리오나 정상 50건이 바뀌면 `--prepare`부터 최종 학습을 다시), 11단계(시험 실행), 13단계(발표·시연 준비). 실제 모델로 돌리려면 `.env`의 `FAKE_MODELS`에서 kcelectra를 뺍니다 (`eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤). 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
+**지금 상태 (2026-12-06):** 부록 D 1~6, 9, 10단계와 12단계의 코드(T3, 캡처, 월드잡플러스, 공식 안내 찾기), 7단계의 코드(합성 글, 학습, RunPod 묶음)를 했습니다. 2단계는 Law&Order 1,027건, 잡알리오 공고 988건, 보도 목록 72건(수법 카드 쪽 36 / T1 쪽 36)을 나눴습니다. 8단계: `rules/` 표의 출처를 열어 확인했고('지원하지 않은 회사의 연락'의 출처만 팀이 정함), 시나리오 60 + 20건의 실제 회사·나라 조회 결과를 저장했습니다 (`python -m eval.fixed`). 팀이 쓰는 데이터(시나리오 60 + 20건, 정상 50건, 수법 카드 30개, 보도 목록, 캡처 5장, RAG 질문 20개)는 모두 Claude 초안이고 팀 확인이 남았습니다 (기획서 부록 B.4의 한계). 7단계: 합성 글 600건(틀림 4건 뺌)을 만들고, Claude 초안 시나리오로 KcELECTRA 최종 학습(`final`)을 해서 노트북 `models/`에 두었습니다 (시험 쪽 재현율 100%, T2 100%, 오경보 0%, 기준값 0.99908). 남은 것: 팀 확인(시나리오나 정상 50건이 바뀌면 `--prepare`부터 최종 학습을 다시), 11단계(시험 실행), 13단계(발표·시연 준비). 실제 모델로 돌리려면 `.env`의 `FAKE_MODELS`를 비웁니다 (`.env.example`은 비어 있음. `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춤). 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
 
 ## 설치 (노트북)
 
@@ -24,7 +24,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # 2. 키: .env에 ANTHROPIC_API_KEY와 DATA_GO_KR_KEY를 넣습니다
-#    아직 없는 모델은 FAKE_MODELS에 적어 가짜로 씁니다 (.env.example 참고)
+#    FAKE_MODELS는 비워 둡니다 (진짜 모델). 키 없이 흐름만 볼 때만 FAKE_MODELS=kcelectra,claude
 cp .env.example .env
 ```
 
@@ -39,7 +39,7 @@ pytest -m live              # 실제 API를 부르는 시험만 (키 필요)
 python -c "from dotenv import load_dotenv; load_dotenv(); from langchain_anthropic import ChatAnthropic; print(ChatAnthropic(model='claude-haiku-5-5', max_tokens=20).invoke('한 단어로 답해 주세요: 안녕').content)"
 ```
 
-첫 줄은 Python 버전과 패키지 불러오기를 확인합니다. 둘째 줄은 Claude가 답하는지 봅니다.
+첫 줄은 Python 버전과 패키지 불러오기를 확인합니다. 마지막 줄은 Claude가 답하는지 봅니다.
 
 ## 실행
 
@@ -104,7 +104,7 @@ bash train/runpod.sh synth    # 600건까지 (빈칸이 있거나 5% 넘게 틀�
 bash train/runpod.sh train    # 1차 학습 (KcELECTRA. TF-IDF도 함께 학습되지만 참고 값만)
 bash train/runpod.sh final    # 최종 학습 (data/upload/refs.json이 있어야 함)
 bash train/runpod.sh back     # data/bundle/runpod_back.tar.gz (합성 글 + models/) → 노트북에서 tar xzf로 풀기
-bash train/runpod.sh clean    # 받은 것을 확인한 뒤 RunPod의 데이터와 모델 지우기
+bash train/runpod.sh clean    # 받은 것을 확인한 뒤 RunPod의 데이터, 모델, /workspace에 올린 묶음 지우기
 ```
 
 `models/`를 노트북으로 옮긴 뒤 글 1건이 1초 안인지 봅니다:

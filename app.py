@@ -390,7 +390,8 @@ def baseline_view(ss) -> None:
 def footer() -> None:
     st.divider()
     st.caption(f"데이터 출처: {DATA_SOURCES}")
-    st.caption("이 결과는 법률 자문이 아닙니다. 급하면 112, 사기 상담은 1394(피싱안심SOS)로 연락하세요.")
+    st.caption("이 결과는 법률 자문이 아닙니다. 법률 상담은 132(대한법률구조공단), 급하면 112, "
+               "사기 상담은 1394(피싱안심SOS)로 연락하세요.")
 
 
 ss = state()

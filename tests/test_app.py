@@ -40,7 +40,8 @@ def test_example_1_question_then_result(app):
     assert "q_courier" not in page and "근거: 질문 “모르는 사람에게서" in page  # 내부 질문 이름은 보이지 않음
     shown = next(m.value for m in app.markdown if "<mark" in m.value)  # 받은 글: 마크다운 기호는 글자 그대로
     assert shown.startswith("<div>") and not set("_[]~*$") & set(shown.replace("<mark title=", ""))
-    assert "법률 자문이 아닙니다" in " ".join(c.value for c in app.caption)
+    footer = " ".join(c.value for c in app.caption)
+    assert "법률 자문이 아닙니다" in footer and "132(대한법률구조공단)" in footer  # 기획서 7.3
 
 
 def test_example_2_reaches_question_after_tools(app):

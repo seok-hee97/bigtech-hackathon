@@ -317,7 +317,7 @@ class Tools:
             return None
         full, cut = set(), []
         for path in files:
-            for enc in ("utf-8-sig", "cp949"):  # 2023 파일은 utf-8. 받을 2024 파일의 인코딩은 확인 전
+            for enc in ("utf-8-sig", "cp949"):  # 2024 파일은 BOM 있는 utf-8 (2026-12-06 확인). 다른 해의 파일은 cp949일 수 있음
                 try:
                     with open(path, encoding=enc, newline="") as f:
                         reader = csv.DictReader(f)

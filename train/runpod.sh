@@ -10,7 +10,8 @@
 #   bash train/runpod.sh train        # 1차 학습 (TF-IDF + KcELECTRA)
 #   bash train/runpod.sh final        # 최종 학습 (--prepare로 만든 data/upload/의 시나리오가 있어야 함)
 #   bash train/runpod.sh back         # data/bundle/runpod_back.tar.gz (합성 글 + models/)를 노트북으로
-#   bash train/runpod.sh clean        # 끝나면 RunPod의 데이터 지우기 (기획서 5장 개인정보 처리)
+#   bash train/runpod.sh clean        # 끝나면 RunPod의 데이터와 올린 묶음 지우기 (기획서 5장 개인정보 처리)
+#                                     # 묶음을 /workspace가 아닌 곳에 올렸으면 UPLOAD=경로 bash train/runpod.sh clean
 #
 # GEMMA=gemma4:26b bash train/runpod.sh first   # 메모리가 모자라면 26B (ollama list로 이름 확인)
 set -euo pipefail
@@ -74,7 +75,9 @@ case "${1:-}" in
     ;;
   clean)
     rm -rf data/processed data/upload data/cards.jsonl data/synthetic data/bundle models
-    echo "RunPod의 데이터와 모델을 지웠습니다 (노트북에 받아 두었는지 먼저 확인)"
+    # 올린 묶음(가린 학습 데이터, 정상 50건, 시나리오 refs)은 풀어 둔 폴더 밖(/workspace)에 남으므로 따로 지움
+    rm -f "${UPLOAD:-/workspace/runpod_upload.tar.gz}"
+    echo "RunPod의 데이터, 모델, 올린 묶음을 지웠습니다 (노트북에 받아 두었는지 먼저 확인)"
     ;;
   *)
     sed -n '2,17p' "$0"

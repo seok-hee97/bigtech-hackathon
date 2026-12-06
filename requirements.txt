@@ -18,7 +18,7 @@ langchain-anthropic==1.7.13
 transformers==5.17.0
 torch==2.14.1
 
-# 비교 기준: TF-IDF + 로지스틱 회귀
+# TF-IDF: 공식 안내 찾기(RAG, 선택). 학습 때 TF-IDF + 로지스틱 회귀를 참고 값으로만 적음 (비교 기준 아님, 기획서 6.1)
 scikit-learn==1.9.1
 
 # 백엔드: 공공 API·RDAP 조회, 도메인 나누기, 답 형식, 키
