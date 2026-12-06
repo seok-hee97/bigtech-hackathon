@@ -139,6 +139,35 @@ bash train/runpod.sh back     # data/bundle/runpod_back.tar.gz (합성 글 + mod
 bash train/runpod.sh clean    # 받은 것을 확인한 뒤 RunPod의 데이터, 모델, /workspace에 올린 묶음 지우기
 ```
 
+### 추가 학습 (2026-12-06 검토 뒤 준비, 아직 하지 않음)
+
+지금 모델은 건당·편당 지급이나 재택을 말하는 정상 글(배달 파트너, 프리랜서 외주, 재택 데이터 작업, 채용 플랫폼 알림, 설문 조사원)을 사기로 보는 일이 있습니다. 이 종류의 정상 글 100건을 Gemma로 더 만들어 학습하고, 따로 쓴 새 시험 글(`data/eval/hard_eval.jsonl`, 정상 40 / 사기 20, Claude 초안이라 팀 확인 필요)로 이전 모델과 비교합니다. 지금 모델은 새 시험 글의 정상 40건 중 12건(30%)을 사기로 보고, 사기 20건 중 17건(85%)을 찾습니다. 최종 구성 B와 시연은 KcELECTRA를 쓰지 않으므로 화면과 12/6 결과는 바뀌지 않습니다 (바뀌는 것은 A와 사후 계산).
+
+지금 모델은 `models/backup-2026-12-06/`에 복사해 두었고, Hugging Face `cycloevan/youth-job-scam-kcelectra`에도 같은 파일이 있습니다.
+
+```bash
+# 노트북
+python -m train.kcelectra --prepare     # 새 시험 글도 가려 refs.json에 (--final이 비슷한 학습 글을 뺌. T1·정상 50건과 비슷하면 멈춤)
+python -m train.bundle                  # → RunPod의 /workspace에 올림
+
+# RunPod
+bash train/runpod.sh setup
+bash train/runpod.sh extra    # 헷갈리는 정상 100건 → data/synthetic/check_extra.csv를 노트북으로 받아 100건 모두 표시 (틀리면 o, 맞으면 x) → 다시 올림
+bash train/runpod.sh final    # 600건 + 추가 글로 최종 학습 (추가 글에 빈칸이 있거나 5% 넘게 틀리면 멈춤)
+bash train/runpod.sh back     # 노트북에서 tar xzf로 풀면 models/가 새 모델로 바뀜 (백업 폴더는 남음)
+bash train/runpod.sh clean
+
+# 노트북
+python -m train.compare                 # 이전(백업)과 새 모델: 새 시험 글, 시험 쪽, T2, 참고로 정상 50건·T1. models/compare.json
+```
+
+채택 기준(제안, 팀이 정함): 새 시험 글의 정상 오경보가 줄고, 새 시험 글·시험 쪽·T2의 재현율이 줄지 않고, 시험 쪽·T2의 오경보가 늘지 않음. 맞지 않으면 되돌립니다:
+
+```bash
+rm -rf models/kcelectra && cp -Rp models/backup-2026-12-06/{kcelectra,threshold.json,report.json,tfidf.joblib} models/
+mkdir -p data/synthetic/rejected && mv data/synthetic/extra.jsonl data/synthetic/check_extra.csv data/synthetic/rejected/   # --check가 이전 학습 글과 비교하게
+```
+
 `models/`를 노트북으로 옮긴 뒤 글 1건이 1초 안인지 봅니다:
 
 ```bash
@@ -163,7 +192,7 @@ agent/            서비스 코드 (노트북에서 돎)
   rag.py          공식 안내 찾기 (선택, 노트북 안에서만)
   baseline.py     C: Claude만
 rules/            위험 요소, 대응, 연락처, 질문, 점수, 짧은 주소, 채용 플랫폼, 나라, 공식 안내 목록 표
-train/            데이터 나누기, 합성 글, KcELECTRA 학습 (RunPod)
+train/            데이터 나누기, 합성 글, KcELECTRA 학습 (RunPod), 추가 학습한 모델 비교 (compare.py, 노트북)
 eval/             T1~T3 시험, 비교표
 tests/            pytest
 data/             데이터 (git에는 README.md와 split/의 글 ID만 올림)

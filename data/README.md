@@ -22,12 +22,13 @@
 | `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 (`한국인터넷진흥원_피싱사이트_20241231.csv`. 2023년 파일은 `kisa_phishing_url_2023/`으로 옮김, 조회에 쓰지 않음) | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
 | `nps/` | 국민연금 가입 사업장 월별 파일 (`국민연금공단_국민연금 가입 사업장 내역_20261123.csv`) | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
 | `eval/` | 시나리오 시험 글 60, 조정용 20 (`scenarios.jsonl`) | 한국어 | 80건 | Claude 초안 + 팀 확인 (`writer`, `checker`) | T1, 규칙 맞추기 (부록 B.4) |
-| `synthetic/` | 합성 글 (RunPod에서 만듦) | 한국어 | 600건 (틀림 4건을 빼고 596건을 학습에 씀) | 팀이 만든 글 | KcELECTRA 학습만 |
+| `synthetic/` | 합성 글 (RunPod에서 만듦). 추가 학습을 하면 `extra.jsonl`(헷갈리는 정상 100건)과 사람이 모두 본 `check_extra.csv`도 | 한국어 | 600건 (틀림 4건을 빼고 596건을 학습에 씀) | 팀이 만든 글 | KcELECTRA 학습만 |
 | `split/` | 나눈 글 ID, T2 ID, 보도 나눔 (git에 올림) | - | `split.csv` 2,015줄 (Law&Order 1,027 + 잡알리오 988), `t2.csv` 199줄 | - | 2단계 (부록 B.2) |
 | `processed/` | 정리하고 가린 학습·조정·시험 글 | 한국어 | 위와 같음 | 원래 데이터를 따름 | RunPod에 올림 |
 | `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 37 / T1 쪽 35. 12/6에 카드와 같은 사건을 다룬 T1 쪽 1건을 카드 쪽으로 옮김) | Claude 초안 + 팀 확인 | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
 | `cards.jsonl` | 수법 카드 ('카드' 쪽 보도로만) | 한국어 | 30개 | Claude 초안 + 팀 확인 | 합성 글 (부록 B.3) |
 | `eval/normal50.jsonl` | 정상 제안 `{"id", "text"}` (원래 글, 노트북에만) | 한국어 | 50건 | Claude 초안 + 팀 확인 | KcELECTRA 기준값만 (학습에 넣지 않음) |
+| `eval/hard_eval.jsonl` | 추가 학습의 새 시험 글 `{"id", "label", "kind", "text", "writer", "checker"}` (원래 글, 노트북에만) | 한국어 | 60건 (정상 40 / 사기 20) | Claude 초안 (2026-12-06), 팀 확인 전 | `train.compare`에만 (학습·기준값에 넣지 않음. `--prepare`가 가려 비슷한 학습 글을 빼는 데 씀) |
 | `rag/` | 공식 예방 안내 본문 `docs.jsonl` (`python -m agent.rag --fetch`, 목록은 `rules/guides.csv`) | 한국어 | 35개 | 표시 없음 20, 공공누리 4유형 13, 1유형 2. git에 올리지 않음 | 공식 안내 찾기 (선택, 12단계) |
 | `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | Claude 초안 + 팀 확인 | 캡처 확인 (`python -m eval.capture`, 12단계) |
 | `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | Claude 초안 + 팀 확인 | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
