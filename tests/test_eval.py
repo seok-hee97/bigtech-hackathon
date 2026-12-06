@@ -522,6 +522,26 @@ def test_factor_f1_text_only_and_other_sources():
     assert (other["TP"], other["FP"], other["FN"]) == (2, 0, 1)  # 답·상황·조사: '새로 만든 도메인'을 놓침
 
 
+
+def test_factor_f1_other_skips_steps_not_taken_after_high():
+    """'높음'에서 멈춰 묻지 않은 질문·하지 않은 조사에서만 나오는 요소는 놓침으로 세지 않음."""
+    gold = {"c1": {"scam": True, "type": "선입금", "factors": [
+        {"name": "현금 수거·전달", "from": ["답"]}, {"name": "새로 만든 도메인", "from": ["도구"]},
+        {"name": "회사 실체 확인 안 됨", "from": ["도구"]}, {"name": "돈 먼저 요구", "from": ["상황"]}]}}
+    found = [{"name": "새로 만든 도메인", "grade": "보통", "sources": ["도구"], "tools": ["check_url"], "evidence": []}]
+    high = rec("B", "c1", "높음", factors=found, actions=[{"action": "check_url"}])
+    f = M.factor_f1({"c1": high}, gold, text=False)
+    assert (f["TP"], f["FP"], f["FN"]) == (1, 0, 1)  # 상황은 늘 셈. 묻지 않은 답, 하지 않은 check_company·search_web은 뺌
+    asked = rec("B", "c1", "높음", factors=found, actions=["ask_user", "check_url", "check_company"])  # 시간 기록 모양
+    f = M.factor_f1({"c1": asked}, gold, text=False)
+    assert (f["TP"], f["FP"], f["FN"]) == (1, 0, 2)  # 물었으면 답 요소는 놓침. search_web을 안 해 '회사 실체'는 뺌
+    nts = rec("B", "c1", "높음", actions=["check_company"], factors=[
+        {"name": "회사 실체 확인 안 됨", "grade": "보통", "sources": ["도구"], "tools": ["check_company"], "evidence": []}])
+    assert M.factor_f1({"c1": nts}, gold, text=False)["TP"] == 1  # 찾았으면 하지 않은 조사가 있어도 맞힘
+    low = rec("B", "c1", "주의", factors=found, actions=[{"action": "check_url"}])
+    f = M.factor_f1({"c1": low}, gold, text=False)
+    assert (f["TP"], f["FP"], f["FN"]) == (1, 0, 3)  # '높음'이 아니면 모두 셈
+
 def test_branches_reference():
     """대응: 상황의 자동 참고 값. A·B는 대응 표의 칸, C는 낱말."""
     from agent import rules

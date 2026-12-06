@@ -13,7 +13,7 @@ from pathlib import Path
 
 from agent import rules
 from agent.score import decide, failed
-from agent.state import TEXT_FACTORS
+from agent.state import TEXT_FACTORS, TOOLS
 
 SYSTEMS = ("A", "B", "B-fixed", "C")
 AGENTS = ("A", "B", "B-fixed")
@@ -35,6 +35,8 @@ NOTES = {
     "analysis_failed": "Claude 분석이 실패해(시간 초과, 모양 오류 등) 위험 요소 없이 '확인 부족'이 된 사례. 회차마다 건수. "
                        "API 오류는 eval.run이 다시 돌리거나 errors.jsonl로 빼므로 여기에 없음",
     "stability": "모든 회차에 기록된 사례만 셈 (errors.jsonl로 한 회차에만 있는 사례는 뺌)",
+    "factor_f1_other": "'높음'으로 멈춘 기록은 하지 않은 질문·조사에서만 나오는 정답 요소를 놓침으로 세지 않음 "
+                       "(찾았으면 맞힘으로 셈). 상황 요소는 늘 셈",
 }
 T1_RUNS = 3  # 기획서 6.2: T1은 3회차 (평균·가장 나쁜 값·결정 규칙의 '3번 중 2번')
 
@@ -95,16 +97,29 @@ def predicted_factors(rec: dict) -> set[str]:
             if f["name"] in TEXT_FACTORS and ({"글", "코드"} & set(f["sources"]))}
 
 
+def reachable(f: dict, rec: dict) -> bool:
+    """정답 요소가 이 기록이 간 단계에서 나올 수 있는지. '높음'이면 그래프가 멈추므로(명세 3.3) 묻지 않은 질문의
+    답, 하지 않은 조사의 결과에서만 나오는 요소는 놓침이 아님. '높음'이 아니면 멈춘 이유가 위험도가 아니므로 늘 셈."""
+    if rec.get("level") != "높음":
+        return True
+    done = {a["action"] if isinstance(a, dict) else a for a in rec.get("actions", [])}  # 시간 기록은 이름만
+    src = OTHER_FROM & set(f["from"])
+    return ("상황" in src or ("답" in src and "ask_user" in done)
+            or ("도구" in src and set(DEPENDS.get(f["name"], TOOLS)) <= done))
+
+
 def factor_f1(recs: dict[str, dict], gold: dict[str, dict], text: bool = True) -> dict:
-    """text면 글에서 찾는 14개 (세 구성 같은 기준), 아니면 답·상황·조사에서 생긴 요소 (A·B만, 21개 중)."""
+    """text면 글에서 찾는 14개 (세 구성 같은 기준), 아니면 답·상황·조사에서 생긴 요소 (A·B만, 21개 중).
+    답·상황·조사 쪽 정답은 시나리오에 나올 수 있는 요소를 모두 적고, 기록이 가지 않은 단계의 요소는 빼고 셈 (reachable)."""
     tp = fp = fn = 0
     for case, rec in recs.items():
         if text:
             want = {f["name"] for f in gold[case]["factors"] if "글" in f["from"] and f["name"] in TEXT_FACTORS}
             got = predicted_factors(rec)
         else:
-            want = {f["name"] for f in gold[case]["factors"] if OTHER_FROM & set(f["from"])}
             got = {f["name"] for f in rec.get("factors", []) if OTHER_FROM & set(f["sources"])}
+            want = {f["name"] for f in gold[case]["factors"]
+                    if OTHER_FROM & set(f["from"]) and (f["name"] in got or reachable(f, rec))}
         tp, fp, fn = tp + len(got & want), fp + len(got - want), fn + len(want - got)
     r = rates(tp, fp, fn, 0)
     return {"TP": tp, "FP": fp, "FN": fn, "precision": r["precision"], "recall": r["recall"], "f1": r["f1"]}
