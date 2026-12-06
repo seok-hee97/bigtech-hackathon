@@ -603,8 +603,19 @@ def _factor_line(factors: dict, points: float) -> str:
     return ", ".join(items) + f" → {_points(points)}"
 
 
+def screen_result_line(action: str, state: dict) -> str:
+    """화면과 채점 파일의 조사 결과 한 줄. '국세청 사업자번호 없음'은 국세청에 없다는 뜻으로 읽힐 수 있어 조회하지
+    않았다고 적음 (2026-12-06 실제 화면 점검). Claude에 가는 요약(result_line)은 시험 때의 문장 그대로 둠."""
+    line = result_line(action, state)
+    if action == "check_company":
+        line = line.replace("국세청 사업자번호 없음,", "국세청 조회 안 함 (글과 입력에 사업자번호 없음),", 1)
+        if line.endswith("국민연금 회사 이름 없음"):
+            line = line.removesuffix("회사 이름 없음") + "조회 안 함 (회사 이름 없음)"
+    return line
+
+
 def result_line(action: str, state: dict) -> str:
-    """조사 결과 한 줄 (요약과 화면이 같이 씀). 원래 값은 넣지 않음."""
+    """조사 결과 한 줄 (Claude에 가는 요약이 씀. 화면은 screen_result_line). 원래 값은 넣지 않음."""
     if action == "ask_user":
         answers = state.get("answers", {})
         if not answers:

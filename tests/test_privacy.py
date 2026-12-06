@@ -170,6 +170,23 @@ def test_result_lines_use_plan_wording():
     assert web == "웹 검색: 회사 찾음, 공식 도메인 oo.co.kr (검색으로 추정), 공식 채용 페이지에 같은 공고 없음, 사기 보도 없음"
 
 
+def test_screen_result_line_says_lookup_was_not_done():
+    # '국세청 사업자번호 없음'이 국세청에 없다는 뜻으로 읽히지 않게 화면에서만 (2026-12-06 실제 화면 점검)
+    from agent.privacy import result_line, screen_result_line
+
+    def both(r):
+        state = {"results": {"check_company": {"result": r}}}
+        return result_line("check_company", state), screen_result_line("check_company", state)
+
+    to_claude, shown = both({"국세청": "사업자번호 없음", "국민연금": "없음"})
+    assert to_claude == "회사 확인: 국세청 사업자번호 없음, 국민연금 없음"  # Claude에 가는 요약은 시험 때 그대로
+    assert shown == "회사 확인: 국세청 조회 안 함 (글과 입력에 사업자번호 없음), 국민연금 없음"
+    _, shown = both({"국세청": "국세청에 없음", "국민연금": "회사 이름 없음"})
+    assert shown == "회사 확인: 국세청 국세청에 없음, 국민연금 조회 안 함 (회사 이름 없음)"
+    _, shown = both({"국세청": "계속", "국민연금": "없음"})
+    assert shown == "회사 확인: 국세청 계속, 국민연금 없음"
+
+
 def test_screen_text_for_result_screen():
     # 화면에서만 (2026-12-06 화면 검토): 조사가 주소에 섞이지 않고, Claude가 풀어 쓴 표시도 되살리고, 질문 이름은 문장으로
     from agent.privacy import screen_text

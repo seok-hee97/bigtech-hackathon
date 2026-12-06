@@ -24,7 +24,7 @@ import json
 import random
 from pathlib import Path
 
-from agent.privacy import TOOL_LABELS, mask, result_line, situation_text
+from agent.privacy import TOOL_LABELS, mask, screen_result_line, situation_text
 from eval.metrics import answer_lines, check_items, load_records
 
 SYSTEMS = ("A", "B", "C")
@@ -45,7 +45,7 @@ def claim_lines(rec: dict) -> list[str]:
              for f in rec.get("factors", [])]
     results = rec.get("results") or {}
     state = {"results": {k: {"result": v} for k, v in results.items()}}
-    return lines + [result_line(k, state) for k in results if k in TOOL_LABELS]
+    return lines + [screen_result_line(k, state) for k in results if k in TOOL_LABELS]
 
 
 def pick_cases(scenarios: dict, rng: random.Random, n_other: int = 10) -> list[str]:

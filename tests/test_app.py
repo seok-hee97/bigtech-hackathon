@@ -195,3 +195,20 @@ def test_previous_text_is_not_put_back_after_other_errors(app):
     app.checkbox(key="agree").check().run()
     app.button(key="go").click().run()  # 빈 글 → 글 확인 오류
     assert app.error and not app.text_area(key="text").value
+
+
+def test_c_mode_shows_readable_answer(monkeypatch):
+    # C (Claude만)의 답이 JSON 그대로 보였음 (2026-12-06 실제 화면 점검): 위험도 띠, 요소와 근거, 할 일로
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    monkeypatch.setenv("SYSTEM_MODE", "C")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    submit(at, "tune_example_1")
+    assert not at.exception and at.session_state.phase == "baseline"
+    page = " ".join(m.value for m in at.markdown)
+    assert "위험도: 주의" in page and "(Claude가 정함)" in page
+    assert "근거: 카톡 oo\\_hr77로 연락 주세요" in page and "[메신저1]" not in page  # 화면에서만 되살림 (_는 글자 그대로)
+    assert "연락처: 112" in page and not at.json
+    at.button(key="again_c").click().run()
+    assert at.session_state.phase == "input"

@@ -214,6 +214,12 @@ def test_parse_search():
               "content": {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}}]
     with pytest.raises(M.ClaudeFailed, match="max_uses_exceeded"):
         M.parse_search(error, "")
+    # 앞 검색이 끝난 뒤 한도를 넘긴 검색만 실패: 앞 결과로 감 (2026-12-06 실제 화면 점검)
+    assert M.parse_search(content + error, "찾음") == ("찾음", [{"url": "https://oo.co.kr", "title": "○○전자"}])
+    other = [{"type": "web_search_tool_result", "tool_use_id": "s2",
+              "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}}]
+    with pytest.raises(M.ClaudeFailed, match="unavailable"):
+        M.parse_search(content + other, "찾음")
 
 
 @pytest.mark.live

@@ -19,8 +19,8 @@ from agent import rag, rules, score
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, fake_names, load_claude, load_kcelectra
 from agent.nodes import answer_problem
-from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, md_plain, result_line, screen_text,
-                           unmask, unsure_line)
+from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, mask, md_plain, screen_result_line,
+                           screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
 from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
 from agent.tools import Tools, mofa_page, tool_mode
@@ -141,6 +141,7 @@ def run_baseline(ss, text, inputs, situations) -> None:
 
     ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations},
                                timeout=LIVE_CONFIG["claude_timeout"])
+    ss.baseline_map = mask(text, inputs)["redaction_map"]  # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음)
     ss.phase = "baseline"
 
 
@@ -328,7 +329,7 @@ def result_view(ss) -> None:
         st.write("조사를 하지 않았습니다.")
     for d in actions:
         with st.container(border=True):
-            st.write(screen_text(result_line(d["action"], v), v["redaction_map"]))
+            st.write(screen_text(screen_result_line(d["action"], v), v["redaction_map"]))
             reason = screen_text(d["reason"], v["redaction_map"])
             st.caption(f"고른 이유: {reason} · 위험도 {d['level_before']} → {d['level_after']}")
             envelope = v.get("results", {}).get(d["action"])
@@ -389,11 +390,30 @@ def plain(text: str) -> str:
 
 
 def baseline_view(ss) -> None:
+    """C (Claude만, 비교용): 조사·규칙 없이 Claude가 정한 위험도와 답. 전에는 JSON 그대로 보였음 (2026-12-06 실제 화면 점검)."""
     b = ss.baseline
-    st.subheader("C (Claude만)의 답")
-    if not b.get("parse_ok"):
+    answer = b.get("answer") or {}
+    shown = lambda s: screen_text(s, ss.get("baseline_map") or {})  # noqa: E731  가린 표시는 화면에서만 되살림
+    st.caption("비교용 C (Claude만): 조사와 규칙 없이 Claude가 위험도와 할 일을 바로 정한 답입니다. 근거 문장과 연락처는 "
+               "확인하지 않았습니다.")
+    if not b.get("parse_ok") or not answer:
         st.error("Claude가 정해진 모양으로 답하지 못했습니다.")
-    st.json(b.get("answer") or {})
+    else:
+        level = answer["위험도"]
+        st.markdown(
+            f"<div style='padding:12px;border-radius:8px;background:{LEVEL_COLORS[level]};color:white'>"
+            f"<b>위험도: {level}</b> &nbsp; (Claude가 정함)</div>",
+            unsafe_allow_html=True,
+        )
+        st.caption(f"유형 (추정): {answer['유형']}")
+        st.subheader("위험 요소와 근거")
+        if not answer["위험요소"]:
+            st.write("찾은 위험 요소가 없습니다.")
+        for f in answer["위험요소"]:
+            st.markdown(f"**{md_plain(f['이름'])}**  \n근거: {shown(f['근거'])}")
+        st.subheader("할 일")
+        for step in answer["대응"]:
+            st.markdown(f"- {shown(step['할일'])}  \n  연락처: {shown(step['연락처'])}  \n  근거: {shown(step['근거'])}")
     if st.button("다른 글 확인하기", key="again_c"):
         ss.phase = "input"
         st.rerun()

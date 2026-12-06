@@ -182,18 +182,26 @@ class Claude:
 
 
 def parse_search(content, text: str) -> tuple[str, list[dict]]:
-    """검색 호출의 답에서 검색 결과 URL과 제목을 모읍니다."""
+    """검색 호출의 답에서 검색 결과 URL과 제목을 모읍니다.
+
+    한도(max_uses)를 넘긴 검색만 실패하고 앞의 검색이 끝났으면 그 결과로 갑니다. 전에는 이것도 실패로 보아
+    앞 검색의 결과를 버리고 '확인 부족'이 됐음 (2026-12-06 실제 화면 점검). 다른 오류나 끝난 검색이 없으면 실패."""
     sources: list[dict] = []
+    errors: list[str] = []
+    done = 0
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict) or block.get("type") != "web_search_tool_result":
             continue
         results = block.get("content")
         if not isinstance(results, list):  # 오류 객체
-            code = results.get("error_code", "모름") if isinstance(results, dict) else "모름"
-            raise ClaudeFailed(f"웹 검색 오류 ({code})")
+            errors.append(results.get("error_code", "모름") if isinstance(results, dict) else "모름")
+            continue
+        done += 1
         for r in results:
             if r.get("type") == "web_search_result" and r.get("url"):
                 sources.append({"url": r["url"], "title": r.get("title", "")})
+    if errors and (not done or any(code != "max_uses_exceeded" for code in errors)):
+        raise ClaudeFailed(f"웹 검색 오류 ({errors[0]})")
     return text, sources
 
 
