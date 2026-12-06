@@ -33,12 +33,13 @@ FAILED = "조회 실패"
 KST = timezone(timedelta(hours=9))
 
 NTS_URL = "https://api.odcloud.kr/api/nts-businessman/v1/status"
-NPS_URL = "http://apis.data.go.kr/B552015/NpsBplcInfoInqireServiceV2"
+# https (2026-12-06 검토: http면 공공데이터포털 키와 회사 이름이 평문으로 감. 같은 관문 apis.data.go.kr가 https로 답함을 확인)
+NPS_URL = "https://apis.data.go.kr/B552015/NpsBplcInfoInqireServiceV2"
 MOFA_URL = "https://apis.data.go.kr/1262000/TravelAlarmService2/getTravelAlarmList2"
 MOFA_PAGE = "https://www.0404.go.kr/ntnSafetyInfo/{idx}/detail"  # 0404 국가 페이지 (국가 번호는 countries.csv)
-# 월드잡플러스 해외취업 모집공고 (15086630). XML만, 회사명 부분 일치. 안내서는 http (https 먼저 시도)
-WORLDJOB_URLS = ("https://apis.data.go.kr/B490007/worldjob31/openApi31",
-                 "http://apis.data.go.kr/B490007/worldjob31/openApi31")
+# 월드잡플러스 해외취업 모집공고 (15086630). XML만, 회사명 부분 일치. 안내서는 http지만 https로 답함 (2026-12-06 확인).
+# https가 실패해도 http로 다시 보내지 않음 (키 하나로 5개 API를 쓰므로 평문으로 보내지 않음)
+WORLDJOB_URLS = ("https://apis.data.go.kr/B490007/worldjob31/openApi31",)
 UNKNOWN = "모름"
 IANA_RDAP = "https://data.iana.org/rdap/dns.json"
 
@@ -229,7 +230,15 @@ class Tools:
         r = self.http.get(f"{NPS_URL}/{path}", params={"serviceKey": self.key, "dataType": "json", **params},
                           timeout=timeout)
         r.raise_for_status()
-        body = r.json().get("response", {}).get("body", {})
+        data = r.json().get("response") or {}
+        # 오류도 JSON으로 옴 (header만 있고 body 없음). 전에는 0건으로 읽어 '조회 실패' 대신 '없음'이 됐음 (2026-12-06 검토).
+        # 외교부와 같이 resultCode가 0·00이 아니면 실패, NODATA(03)만 0건
+        code = str((data.get("header") or {}).get("resultCode", "00"))
+        if code == "03":
+            return [], 0
+        if code not in ("0", "00") or "body" not in data:
+            raise ValueError(f"국민연금 응답 {code}: {(data.get('header') or {}).get('resultMsg', 'body 없음')}")
+        body = data["body"] or {}
         items = body.get("items") or {}
         item = items.get("item", []) if isinstance(items, dict) else items
         item = item if isinstance(item, list) else [item]
@@ -444,12 +453,18 @@ class Tools:
         top = max(int(x["alarm_lvl"]) for x in rows)
         at_top = [x for x in rows if int(x["alarm_lvl"]) == top]
         whole = any(x.get("region_ty") == "전체" for x in at_top)
-        return {
+        out = {
             "단계": top,
             "범위": "전체" if whole else "일부",
             "지역": "" if whole else " / ".join(str(x.get("remark") or "").strip() for x in at_top)[:300],
             "작성일": str(at_top[0].get("written_dt") or ""),
         }
+        # 나라 전체 3단계 + 일부 지역 4단계처럼 가장 높은 단계가 일부일 때, 나라 전체에 걸린 단계도 적음.
+        # 기획서 A.2: 나라 전체가 3단계 이상이면 강 (전에는 '일부'로만 보고 보통으로 셌음. 2026-12-06 검토)
+        whole_levels = [int(x["alarm_lvl"]) for x in rows if x.get("region_ty") == "전체"]
+        if not whole and whole_levels:
+            out["전체단계"] = max(whole_levels)
+        return out
 
     def worldjob(self, company: str) -> tuple[str, list[str]]:
         """같은 이름의 회사 공고가 있는지: 있음 / 없음 / 모름. 선택 기능이라 실패해도 '확인 부족'으로 만들지 않음."""

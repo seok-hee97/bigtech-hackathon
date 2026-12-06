@@ -382,7 +382,8 @@ def test_worldjob(tmp_path, route, expected, noted):
     assert result["단계"] == 0  # 월드잡 실패는 '조회 실패'로 만들지 않음 (선택 기능)
     assert sources[-1]["name"] == "월드잡플러스 해외취업 모집공고"
     if isinstance(route, requests.ConnectionError):
-        assert sum("worldjob31" in c for c in t.http.calls) == 2  # https 다음 http
+        calls = [c for c in t.http.calls if "worldjob31" in c]
+        assert len(calls) == 1 and calls[0].startswith("https://")  # 키가 평문으로 가지 않게 http로 다시 보내지 않음
 
 
 def test_overseas_names_found_country_and_skips_worldjob_at_home(tmp_path):
@@ -502,3 +503,35 @@ def test_live_rdap_and_overseas():
     assert t.nts_status("1248100998") == "계속"
     park = t.nps("국립공원공단")  # 같은 사업장의 달마다 기록이 한 곳으로, 가입 중이면 탈퇴 아님
     assert park["같은이름"] == 1 and park["사업장"][0]["탈퇴"] is False and park["사업장"][0]["가입자"] > 0
+
+
+@pytest.mark.parametrize("reply, expected", [
+    # 오류가 JSON으로 오면 header만 있음. 0건('없음')으로 읽으면 '확인 부족'이 사라짐 (2026-12-06 검토)
+    ({"response": {"header": {"resultCode": "01", "resultMsg": "APPLICATION_ERROR"}}}, T.FAILED),
+    ({"response": {"header": {"resultCode": "22", "resultMsg": "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR"}}},
+     T.FAILED),
+    ({"response": {}}, T.FAILED),
+    ({"response": {"header": {"resultCode": "03", "resultMsg": "NODATA_ERROR"}}}, "없음"),
+    ({"response": {"header": {"resultCode": "00"}, "body": {"totalCount": 0, "items": ""}}}, "없음"),
+])
+def test_nps_error_reply_is_failure_not_none(tmp_path, reply, expected):
+    t = tools(tmp_path, {"getBassInfoSearchV2": Resp(reply)})
+    assert t.nps_api("○○상사", "") == expected
+
+
+def test_public_data_calls_use_https():
+    # 공공데이터포털 키 하나로 5개 API를 쓰므로 키가 든 요청은 https로만 (2026-12-06 검토: 국민연금이 http였음)
+    assert T.NPS_URL.startswith("https://") and all(u.startswith("https://") for u in T.WORLDJOB_URLS)
+    assert T.MOFA_URL.startswith("https://") and T.NTS_URL.startswith("https://")
+
+
+def test_check_overseas_whole_country_below_top_level(tmp_path):
+    # 나라 전체 3단계 + 일부 지역 4단계: 가장 높은 단계는 일부지만 나라 전체가 3단계 (2026-12-06 검토)
+    rows = [{"alarm_lvl": "3", "region_ty": "전체", "remark": None, "written_dt": None},
+            {"alarm_lvl": "4", "region_ty": "일부", "remark": "국경 지역", "written_dt": None}]
+    t = tools(tmp_path, {"TravelAlarmService2": mofa(rows)})
+    result, *_ = t.check_overseas(make_state("해외 고수익 알바 모집", {"country": "미얀마"}), {})
+    assert (result["단계"], result["범위"], result["전체단계"]) == (4, "일부", 3)
+    from agent.privacy import result_line
+    assert result_line("check_overseas", {"results": {"check_overseas": {"result": result}}}).endswith(
+        "여행경보 4단계 (일부: 국경 지역), 나라 전체 3단계")

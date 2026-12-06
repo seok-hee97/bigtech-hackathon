@@ -229,8 +229,11 @@ def tool_factors(results: dict, targets: dict, masked_text: str, masked_inputs: 
     travel = _result(results, "check_overseas")
     if isinstance(travel, dict) and isinstance(travel.get("단계"), int):
         if travel["단계"] >= c["travel"]["min_level"]:
-            whole = travel.get("범위") == "전체"
+            # 가장 높은 단계가 일부 지역이어도 나라 전체가 기준 이상이면 강 (기획서 A.2 '나라 전체면 강')
+            whole = travel.get("범위") == "전체" or (travel.get("전체단계") or 0) >= c["travel"]["min_level"]
             evidence = f"{travel.get('국가', '')} 여행경보 {travel['단계']}단계 ({travel.get('범위', '')})"
+            if travel.get("전체단계"):
+                evidence += f", 나라 전체 {travel['전체단계']}단계"
             add("여행경보 3단계 이상", evidence, "check_overseas", grade=Grade.STRONG if whole else Grade.MEDIUM)
             if not whole:
                 notes.append(TRAVEL_NOTE)

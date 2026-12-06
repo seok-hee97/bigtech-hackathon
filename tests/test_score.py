@@ -370,3 +370,14 @@ def test_evidence_span_ignores_spacing_like_evidence_ok():
     start, end = evidence_span(text, ev)
     assert text[start:end] == "교육비 30만원 입금 후, 업무 시작"  # 통과한 근거는 화면에서도 색칠됨
     assert evidence_span(text, "없는 문장") is None and evidence_span(text, "") is None
+
+
+def test_travel_alert_whole_country_below_top():
+    # 기획서 A.2: 나라 전체가 3단계 이상이면 강. 일부 지역만 4단계여도 (2026-12-06 검토)
+    mixed = {"check_overseas": {"국가": "○국", "단계": 4, "범위": "일부", "전체단계": 3, "작성일": ""}}
+    found, notes = tools(mixed)
+    assert found["여행경보 3단계 이상"]["grade"] == "강" and notes == []
+    assert "나라 전체 3단계" in found["여행경보 3단계 이상"]["evidence"][0]
+    low = {"check_overseas": {"국가": "○국", "단계": 3, "범위": "일부", "전체단계": 2, "작성일": ""}}
+    found, notes = tools(low)
+    assert found["여행경보 3단계 이상"]["grade"] == "보통" and notes == [S.TRAVEL_NOTE]

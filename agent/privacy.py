@@ -73,10 +73,18 @@ _URL_TAIL = ".,;:!?)]}([{'\""  # 끝에 붙은 문장부호·여는 괄호는 �
 GLUED_URL = re.compile(r"(?i)(?<=[A-Za-z0-9])(?<![^A-Za-z0-9]h)(?<!^h)(h?https?://)")
 
 RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")
+# 2026-12-06 검토로 더함: 하이픈 없이 쓴 주민번호. 앞 6자리가 날짜(YYMMDD)여야 하고, 띄어 쓴 '900101 1234567'은 그대로,
+# 붙여 쓴 13자리는 앞에 '주민'이 있을 때만 (13자리 계좌번호와 헷갈리지 않게)
+RRN_LOOSE = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?P<sp> ?)[1-4]\d{6}(?![\d-])")
+KW_RRN = ("주민",)
 CARD = re.compile(r"(?<!\d)\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}(?!\d)")
+CARD_PLAIN = re.compile(r"(?<![\d-])\d{16}(?![\d-])")  # 붙여 쓴 16자리: 앞에 '카드'가 있거나 Luhn 검사를 통과할 때
 BIZ = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)")
 TEN_DIGITS = re.compile(r"(?<![\d-])\d{10}(?![\d-])")
 ACCOUNT = re.compile(r"(?<![\d-])\d(?:[\d-]{8,18})\d(?![\d-])")
+# 띄어 쓴 계좌 '110 123 456789' (2026-12-06). 뒤에 단위가 붙은 숫자('12시까지', '3만원')는 계좌에 넣지 않음
+ACCOUNT_SPACED = re.compile(r"(?<![\d-])\d{2,6}(?: \d{2,8}){1,3}(?![\d-])"
+                            r"(?!\s*(?:시|원|만|천|일|명|개|분|%|살|세|년|월|회|번|건|주|배))")
 PHONE = re.compile(
     r"(?<![\d+])(?:"
     r"\+82[-. ]?\(?0?\)?\d{1,2}[-. )]?\d{3,4}[-. ]?\d{4}"
@@ -122,6 +130,11 @@ MESSENGER = re.compile(
     rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|추가|검색|문의))?\s*-?\s*[:：]?\s*\[?\s*)"
     rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
 )
+# '카톡 아이디는 job_kr77', '카톡 ID는 abc123': 키워드 뒤에 조사가 붙은 것 (2026-12-06 검토로 더함)
+MESSENGER_PARTICLE = re.compile(
+    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:은|는|이|가)\s*[:：]?\s*)"
+    rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
+)
 AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
 
 TITLES = ("과장", "대리", "팀장", "실장", "부장", "차장", "이사", "대표", "매니저", "주임", "사원", "담당자", "님", "씨")
@@ -135,6 +148,8 @@ NAME_AFTER = re.compile(
     r"(?P<name>[가-힣]{2,4}?)(?=[^가-힣]|$|카\s?톡|카카오|톡|님|씨)"
     r"(?P<roman>\s?\((?P<rname>[A-Za-z]+(?: [A-Za-z]+){1,3})\))?"  # 바로 뒤 괄호의 로마자 이름: '(kim Su Yeon)'
 )
+# '예금주 김철수', '예금주명: 김철수' (2026-12-06 검토로 더함. 계좌 주인의 이름은 ':' 없이도 씀)
+HOLDER = re.compile(r"(?P<head>예금주(?:명)?\s*[:：]?\s*)(?P<name>[가-힣]{2,4}?)(?=[^가-힣]|$|님|씨)")
 NOT_NAME_AFTER = {"미정", "없음", "공석", "문의", "상담", "연락", "전화", "별도", "추후", "직접", "대기", "카톡", "본인"}
 # 이름은 흔한 성씨로 시작하는 것만 가림 (다이소 매니저, 쿠팡 대표처럼 회사 이름을 가리지 않게)
 SURNAMES = set(
@@ -158,6 +173,8 @@ KW_BIZ = ("사업자",)
 KW_ACCOUNT = ("계좌", "통장", "입금", "은행", "뱅크", "국민", "신한", "우리", "하나", "농협", "기업", "새마을", "우체국",
               "수협", "신협", "산업", "씨티", "SC제일", "케이뱅크", "토스")
 KW_ACCOUNT_STRONG = ("계좌", "통장", "은행", "뱅크")  # 전화번호 모양이어도 계좌로 보는 말
+KW_ACCOUNT_AFTER = ("예금주", "계좌", "통장", "은행")  # 번호 뒤에 오는 말: '3333012345678 예금주 김철수' (2026-12-06)
+KW_CARD = ("카드",)
 KW_BIRTH = ("생년월일", "생일", "출생")
 
 _BASE = 0xE000  # 바꾼 자리는 사용 영역 문자 하나로 두었다가 끝에 표시로 바꿈 (다음 규칙이 건드리지 않게)
@@ -167,6 +184,18 @@ PRIVATE_USE = re.compile("[\ue000-\uf8ff]")  # 사용자 글에 든 같은 영�
 def _near(text: str, start: int, words, window: int = 15) -> bool:
     before = text[max(0, start - window):start]
     return any(w in before for w in words)
+
+
+def _near_after(text: str, end: int, words, window: int = 10) -> bool:
+    return any(w in text[end:end + window] for w in words)
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        d = int(ch) * (2 if i % 2 else 1)
+        total += d - 9 if d > 9 else d
+    return total % 10 == 0
 
 
 def _digits(value: str) -> str:
@@ -233,7 +262,17 @@ class _Masker:
 
     def numbers(self, text: str) -> str:
         text = RRN.sub(lambda m: self.put("주민", _digits(m.group()), _digits(m.group())), text)
+        text = RRN_LOOSE.sub(
+            lambda m: self.put("주민", _digits(m.group()), _digits(m.group()))
+            if m.group("sp") or _near(text, m.start(), KW_RRN) else m.group(),
+            text,
+        )
         text = CARD.sub(lambda m: self.put("카드", _digits(m.group()), _digits(m.group())), text)
+        text = CARD_PLAIN.sub(
+            lambda m: self.put("카드", m.group(), m.group())
+            if _near(text, m.start(), KW_CARD) or _luhn(m.group()) else m.group(),
+            text,
+        )
         text = BIZ.sub(lambda m: self.put("사업자", _digits(m.group()), _digits(m.group())), text)
         text = TEN_DIGITS.sub(
             lambda m: self.put("사업자", m.group(), m.group()) if _near(text, m.start(), KW_BIZ) else m.group(),
@@ -242,13 +281,15 @@ class _Masker:
 
         def account(m):
             digits = _digits(m.group())
-            if not 10 <= len(digits) <= 14 or not _near(text, m.start(), KW_ACCOUNT):
+            after = _near_after(text, m.end(), KW_ACCOUNT_AFTER)
+            if not 10 <= len(digits) <= 14 or not (_near(text, m.start(), KW_ACCOUNT) or after):
                 return m.group()
-            if PHONE.fullmatch(m.group()) and not _near(text, m.start(), KW_ACCOUNT_STRONG):
+            if PHONE.fullmatch(m.group()) and not (_near(text, m.start(), KW_ACCOUNT_STRONG) or after):
                 return m.group()
             return self.put("계좌", digits, digits)
 
         text = ACCOUNT.sub(account, text)
+        text = ACCOUNT_SPACED.sub(account, text)
         text = PHONE.sub(lambda m: self.put("전화", _phone_key(m.group()), _phone_key(m.group())), text)
         text = PASSPORT.sub(lambda m: self.put("여권", m.group(), m.group()), text)
         text = DATE.sub(
@@ -268,6 +309,7 @@ class _Masker:
             return m.group("kw") + self.put("메신저", value.lstrip("@").lower(), value) + rest
 
         text = MESSENGER.sub(messenger, text)
+        text = MESSENGER_PARTICLE.sub(messenger, text)
         text = AT_ID.sub(lambda m: self.put("메신저", m.group()[1:].lower(), m.group()), text)
 
         def name(m):
@@ -302,7 +344,13 @@ class _Masker:
                 out += m.group("roman").replace(f"({roman})", f"({self.put('이름', roman.lower(), roman)})")
             return out
 
-        return NAME_AFTER.sub(name_after, NAME.sub(name, text))
+        def holder(m):
+            value = m.group("name")
+            if value[0] not in SURNAMES or value in NOT_NAMES or value in NOT_NAME_AFTER or (company and value in company):
+                return m.group()
+            return m.group("head") + self.put("이름", value, value)
+
+        return HOLDER.sub(holder, NAME_AFTER.sub(name_after, NAME.sub(name, text)))
 
 
 LABEL = re.compile(r"\[([가-힣]+\d+)(?:: [^\]]*)?\]")
@@ -540,6 +588,8 @@ def result_line(action: str, state: dict) -> str:
         else:
             where = f": {r['지역'][:120]}" if r.get("지역") else ""
             text = f"{label}: {r.get('국가', '')} 여행경보 {level}단계 ({r.get('범위', '')}{where})"
+            if r.get("전체단계"):  # 일부 지역이 더 높고 나라 전체에도 경보가 있을 때
+                text += f", 나라 전체 {r['전체단계']}단계"
         if r.get("월드잡공고"):
             text += f", 월드잡플러스에 같은 회사 공고 {r['월드잡공고']}"
         return text
