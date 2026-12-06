@@ -1,5 +1,7 @@
 """1단계: 가짜 모델과 Claude 호출의 실패 처리 (구현 상세 명세 7장, 11장). 네트워크를 쓰지 않습니다."""
 
+import json
+
 import pytest
 
 from agent import models as M
@@ -287,3 +289,24 @@ def test_weights_mark_changes_with_the_model(tmp_path):
     one = tmp_path / "tfidf.joblib"
     one.write_bytes(b"x" * 10)
     assert len(M.weights_mark(one)) == 16 and M.FakeKcElectra.fingerprint == "fake"
+
+
+def test_local_models_read_threshold_next_to_their_folder(tmp_path, monkeypatch):
+    # 2026-12-07 검토: 다른 폴더(후보·백업)의 모델에도 늘 models/threshold.json의 기준값이 붙었음
+    import joblib
+    import transformers
+
+    folder = tmp_path / "candidate"
+    (folder / "kcelectra").mkdir(parents=True)
+    (folder / "kcelectra" / "config.json").write_text("{}", encoding="utf-8")
+    (folder / "threshold.json").write_text(json.dumps({"kcelectra": 0.25, "tfidf": 0.75}), encoding="utf-8")
+    joblib.dump({"not": "a model"}, folder / "tfidf.joblib")
+
+    class Loaded:
+        def eval(self):
+            return self
+
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", lambda *a, **k: object())
+    monkeypatch.setattr(transformers.AutoModelForSequenceClassification, "from_pretrained", lambda *a, **k: Loaded())
+    assert M.KcElectra(folder / "kcelectra").threshold == 0.25
+    assert M.Tfidf(folder / "tfidf.joblib").threshold == 0.75

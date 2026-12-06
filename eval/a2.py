@@ -6,6 +6,8 @@ python -m eval.a2 eval/out/2026-12-07-hard eval/out/2026-12-06-t2 eval/out/2026-
 A2 = A의 기록 + score.local_floor ('회사 정보 숨김'이고 '낮음'이고 KcELECTRA 확률이 기준값 이상이면 '주의').
 조사·질문을 끈 T2·새 시험 글·팀 글은 A = B라 B의 기록에 적용합니다. 서비스는 같은 함수를 대응 고르기 직전에 부릅니다.
 확률은 지금 모델(models/)로 다시 재어 폴더의 a2/에 둡니다 (12/6 폴더의 prob.json은 이전 모델이라 그대로 둠).
+A2의 규칙에는 서비스처럼 에이전트가 본 글의 확률을 씁니다 (T2 잡알리오는 기관 이름이 든 글, a2/prob_service.json).
+'로컬 모델만' 행은 학습 글과 같은 모양의 글(model_text, a2/prob.json)입니다 (2026-12-07 검토).
 
 채택 규칙 (재기 전에 정함, 기획서 6.2): 1) T2(참고)에서 A2가 B보다 사기를 더 찾고 오경보가 늘지 않음
 2) 새 시험 글에서 A2의 오경보가 B보다 1건 넘게 늘지 않음 3) T1 세 회차 모두 A2의 오경보가 B보다 많지 않음.
@@ -28,6 +30,8 @@ from agent.score import local_floor
 from eval.metrics import (
     DETECTED,
     by_run,
+    case_sets_warning,
+    changed_texts,
     detection,
     load_records,
     local_only,
@@ -132,21 +136,37 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, c
     sub = out_dir / "a2"
     sub.mkdir(exist_ok=True)
     cases = [c for c in cases if c["id"] in gold]
-    prob = probs(cases, kcelectra, sub / "prob.json")
-    local = {"kcelectra": local_only(prob, kcelectra.threshold, gold)}
-    if tfidf is not None:
-        local["tfidf"] = local_only(probs(cases, tfidf, sub / "prob_tfidf.json"), tfidf.threshold, gold)
     runs_by = by_run(load_records(out_dir / "records.jsonl"))
+    # 2026-12-07 검토: 지표(eval.metrics)에 있는 확인을 여기에도. 기록한 뒤 글이 바뀌었거나 구성마다 사례 묶음이 다르면 알림
+    warnings = []
+    if moved := changed_texts(out_dir, set_):
+        warnings.append(f"기록한 뒤 글·입력이 바뀐 사례 {len(moved)}건 ({', '.join(moved[:5])}): 확률은 지금 글, "
+                        "B·A·C 기록은 옛 글이라 섞임. 그 사례를 다시 돌린 뒤 계산")
+    if mixed := case_sets_warning(runs_by):
+        warnings.append(mixed)
+    first_b = per_system(runs_by, "B")
+    recorded = set(first_b[0]) if first_b else None  # '로컬 모델만' 행도 기록된 사례로만 (metrics.same_cases와 같음)
+    prob = probs(cases, kcelectra, sub / "prob.json")
+    local = {"kcelectra": local_only(prob, kcelectra.threshold, gold, only=recorded)}
+    if tfidf is not None:
+        local["tfidf"] = local_only(probs(cases, tfidf, sub / "prob_tfidf.json"), tfidf.threshold, gold, only=recorded)
+    # A2의 규칙은 서비스처럼 에이전트가 본 글의 확률로 (T2 잡알리오만 다름: model_text는 기관 이름을 지운 글)
+    if any("model_text" in c for c in cases):
+        service = [{k: v for k, v in c.items() if k != "model_text"} for c in cases]
+        prob_rule = probs(service, kcelectra, sub / "prob_service.json")
+    else:
+        prob_rule = prob
     base = "B" if set_ in PUBLIC else "A"
     runs = []
     for b, a, c in zip(per_system(runs_by, "B"), per_system(runs_by, base), per_system(runs_by, "C")):
         before = {k: r["level"] for k, r in a.items()}
-        after = a2_levels(a, prob, kcelectra.threshold)
+        after = a2_levels(a, prob_rule, kcelectra.threshold)
         row = {"B": detection({k: r["level"] for k, r in b.items()}, gold), "A2": detection(after, gold),
                "C": detection({k: r["level"] for k, r in c.items()}, gold), "changed": changed(before, after, gold),
                "calls": {"B": calls(b), "C": calls(c)}, "median_s": {"B": median_s(b), "C": median_s(c)}}
         if base == "A":
             row["A"] = detection(before, gold)
+            row["calls"]["A"], row["median_s"]["A"] = calls(a), median_s(a)
         if claude_slot:
             after_c = a2_levels(a, c_signal(c), 0.5)
             row["A2-C"], row["changed_C"] = detection(after_c, gold), changed(before, after_c, gold)
@@ -156,23 +176,30 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, c
         runs.append(row)
     if not runs:
         raise SystemExit(f"{out_dir}에 B·{base}·C의 기록이 없습니다")
-    out = {"folder": str(out_dir), "set": set_, "base": base, "threshold": kcelectra.threshold,
+    thr = kcelectra.threshold
+    out = {"folder": str(out_dir), "set": set_, "base": base, "threshold": thr,
            "tfidf_threshold": getattr(tfidf, "threshold", None), "fake": bool(meta.get("fake")),
-           "runs": runs, "local": local, "check": check(set_, runs)}
+           "runs": runs, "local": local, "check": check(set_, runs), "warnings": warnings,
+           # 에이전트가 본 글과 학습 모양의 글에서 기준값을 넘는지가 다른 사례 (T2 잡알리오)
+           "service_text_differs": sorted(k for k in gold if prob_rule is not prob
+                                          and ((prob_rule.get(k) or 0) >= thr) != ((prob.get(k) or 0) >= thr))}
     if claude_score is not None:
         sc = claude_score
         out["claude_score"] = {
             "threshold": sc["threshold"], "failed": sorted(k for k in gold if sc["prob"].get(k) is None),
             "median_s": statistics.median(sc["seconds"]) if sc["seconds"] else None,
             "calls": mean(sc["calls"]),
-            # 답하지 못한 글은 '사기 아님'으로 셈 (C와 같은 규칙, 2026-12-07 검토: 전에는 분모에서 뺐음)
-            "only": local_only({k: 0.0 if v is None else v for k, v in sc["prob"].items()}, sc["threshold"], gold)}
+            # 답하지 못한 글과 점수가 없는 글은 '사기 아님'으로 셈 (C와 같은 규칙, 2026-12-07 검토: 전에는 분모에서
+            # 뺐고, 점수 파일에 아예 없는 글은 '답하지 못함'에는 세면서 분모에서도 뺐음)
+            "only": local_only({k: sc["prob"].get(k) or 0.0 for k in gold}, sc["threshold"], gold, only=recorded)}
     return out
 
 
-def local_seconds(model, cases: list[dict], n: int = 20) -> float | None:
-    """건당 로컬 추론 시간의 중간값 (글을 가린 뒤 확률 하나). 모델을 올리는 시간은 뺌."""
-    texts = [mask(c.get("model_text", c["text"]), c["inputs"])["masked_text"] for c in cases[:n]]
+def local_seconds(model, cases: list[dict], n: int = 20) -> dict | None:
+    """건당 로컬 추론 시간의 중간값 (글을 가린 뒤 확률 하나)과 잰 글의 길이. 모델을 올리는 시간은 뺌.
+    묶음 전체에서 고르게 n건 (2026-12-07 검토: 전에는 새 시험 글 앞 20건(짧은 글)만 재어 긴 글(T2)의 시간을 몰랐음)."""
+    picked = cases[:: max(1, len(cases) // n)][:n]
+    texts = [mask(c["text"], c["inputs"])["masked_text"] for c in picked]  # 서비스처럼 에이전트가 본 글
     if not texts:
         return None
     model.prob(texts[0])  # 처음 한 번은 준비 시간이 들어 뺌
@@ -181,7 +208,9 @@ def local_seconds(model, cases: list[dict], n: int = 20) -> float | None:
         t0 = time.perf_counter()
         model.prob(t)
         times.append(time.perf_counter() - t0)
-    return statistics.median(times)
+    lengths = sorted(len(t) for t in texts)
+    return {"s": statistics.median(times), "max_s": max(times), "n": len(texts),
+            "chars_median": statistics.median(lengths), "chars_max": lengths[-1]}
 
 
 def pct(x: float | None) -> str:
@@ -218,7 +247,7 @@ def decide(results: list[dict]) -> str:
             else f"B 그대로 (맞지 않은 조건: {', '.join(failed)})")
 
 
-def table(results: list[dict], local_s: float | None = None) -> str:
+def table(results: list[dict]) -> str:
     lines = ["| 시험 | 구성 | 정밀도 | 재현율 | F1 | 오경보율 | 놓친 사기 / 오경보 (회차마다) | 건당 Claude 호출 · 걸린 시간 (중간값) |",
              "|---|---|---|---|---|---|---|---|"]
     for res in results:
@@ -227,7 +256,11 @@ def table(results: list[dict], local_s: float | None = None) -> str:
         lines.append(_row(name, "B: 에이전트만", [r["B"] for r in runs], _cost(runs, "B")))
         if res["base"] == "A":
             lines.append(_row("", "A: 에이전트 + 로컬 모델 (멈춤 막기)", [r["A"] for r in runs]))
-        a2_cost = "B와 같음 + 로컬 추론" + (f" {local_s:.2f}초" if local_s is not None else "")
+        ls = res.get("local_s")
+        local = f" + 로컬 추론 {ls['s']:.3f}초 (글 중간 {ls['chars_median']:.0f}자)" if ls else " + 로컬 추론"
+        # A2도 A처럼 멈춤을 막으므로 조사가 있으면 Claude 호출은 A와 같음 (B보다 늘 수 있음, 2026-12-07 검토)
+        a2_cost = (f"A와 같음 ({_cost(runs, 'A')}){local}" if res["base"] == "A"
+                   else f"B와 같음 (조사·질문 끔){local}")
         lines.append(_row("", "**A2: A + '회사 정보 숨김'의 낮음을 로컬 모델로 주의**", [r["A2"] for r in runs],
                           a2_cost))
         if "A2-C" in runs[0]:
@@ -262,9 +295,18 @@ def table(results: list[dict], local_s: float | None = None) -> str:
                              + (f" ({', '.join(alarms)})" if alarms else ""))
         if res.get("claude_score", {}).get("failed"):
             lines.append(f"  - (나) Claude가 답하지 못한 글 {len(res['claude_score']['failed'])}건 (신호 없음으로 셈)")
+        if res.get("service_text_differs"):
+            lines.append(f"  - 에이전트가 본 글(기관 이름 있음)과 학습 모양의 글에서 기준값을 넘는지가 다른 사례 "
+                         f"{len(res['service_text_differs'])}건: {', '.join(res['service_text_differs'])}")
+        for w in res.get("warnings", []):
+            lines.append(f"  - **경고:** {w}")
     lines.append(f"- 판단: {decide(results)}")
-    lines.append("- A2는 Claude를 더 부르지 않습니다. A2의 걸린 시간은 B에 로컬 추론을 더한 것입니다. "
-                 "T1의 걸린 시간은 고정 결과로 잰 것이라 실제와 다릅니다 (실제 API 값은 기획서 6.2).")
+    lines.append("- A2의 마지막 판단(로컬 모델로 '주의'로 올림)은 Claude를 부르지 않습니다. 다만 A2도 A처럼 확률이 기준값 "
+                 "이상이면 조사를 일찍 끝내지 못하게 막으므로, 조사가 있는 T1에서는 Claude 호출이 A와 같고 B보다 늘 수 "
+                 "있습니다. 조사·질문을 끈 T2·새 시험 글에서는 B와 같습니다. T1의 걸린 시간은 고정 결과로 잰 것이라 "
+                 "실제와 다릅니다 (실제 API 값은 기획서 6.2).")
+    lines.append("- T2의 A2는 서비스처럼 에이전트가 본 글(잡알리오는 기관 이름이 있는 글)의 확률로 셉니다 "
+                 "(`a2/prob_service.json`). '로컬 모델만'과 (나)는 학습 글과 같은 모양의 글(기관 이름을 지운 글)입니다.")
     lines.append("- T2는 KcELECTRA 학습과 같은 출처이고, T1·T2는 A2의 규칙을 정할 때 본 글이라 참고입니다. "
                  "새 시험 글은 Claude 초안이고 추가 학습한 모델을 고를 때 쓴 글입니다 (기획서 6.2 'A2').")
     if any("A2-C" in r["runs"][0] or "A2-score" in r["runs"][0] for r in results):
@@ -295,12 +337,13 @@ def main() -> None:
 
             score = claude_score.load(d)
         results.append(run(d, kcelectra, tfidf, claude_slot=args.claude_slot, claude_score=score))
-    hard = next((d for d, r in zip(args.out_dirs, results) if r["set"] == "hard"), args.out_dirs[0])
-    local_s = local_seconds(kcelectra, cases_for(read_meta(hard).get("set", "t1")))
-    text = table(results, local_s)
+    for res, d in zip(results, args.out_dirs):  # 묶음마다 그 글로 잰 로컬 추론 시간 (짧은 글·긴 글)
+        res["local_s"] = local_seconds(kcelectra, [c for c in cases_for(res["set"]) if c["id"] in load_gold(d, res["set"])])
+        for w in res["warnings"]:
+            print(f"경고 ({d}): {w}")
+    text = table(results)
     for res, d in zip(results, args.out_dirs):
-        (d / "a2" / "a2.json").write_text(json.dumps({**res, "local_s": local_s}, ensure_ascii=False, indent=1),
-                                          encoding="utf-8")
+        (d / "a2" / "a2.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
         (d / "a2" / "a2.md").write_text(text, encoding="utf-8")
     print(text)
 

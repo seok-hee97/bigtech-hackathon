@@ -247,7 +247,13 @@ def test_long_tools_need_enough_time_left():
     assert after_choose({**left_13, "next_action": "check_business"}, cfg) == "check_business"
     assert after_choose({**left_13, "next_action": "ask_user"}, cfg) == "ask_user"
     left_10 = {"started_at": time.monotonic() - 30}
-    assert after_choose({**left_10, "next_action": "check_company"}, cfg) == "respond"
+    named = {"targets": {"companies": ["○○상사"]}}
+    assert after_choose({**left_10, **named, "next_action": "check_company"}, cfg) == "respond"
+    # 사업자번호만 있으면 국세청 조회(최대 5초)라 12초를 기다리지 않음 (2026-12-07 검토)
+    biz_only = {"targets": {"companies": [], "biz_nos": ["[사업자1]"]}}
+    assert after_choose({**left_10, **biz_only, "next_action": "check_company"}, cfg) == "check_company"
+    left_3 = {"started_at": time.monotonic() - 37}
+    assert after_choose({**left_3, **biz_only, "next_action": "check_company"}, cfg) == "respond"
     assert after_choose({"started_at": time.monotonic(), "next_action": "search_web"}, cfg) == "search_web"
     assert after_choose({**left_10, "next_action": "search_web"}, {"configurable": {"time_limit": None}}) == "search_web"
     assert TOOL_MIN_LEFT["search_web"] > TOOL_MIN_LEFT["check_company"]

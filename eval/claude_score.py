@@ -124,7 +124,7 @@ def set_threshold(scorer, out_dir: Path = SCORE_DIR, data: Path = ROOT / "data")
         probs[name] = [v["prob"] for v in got.values()]
     threshold = threshold_for(list(probs.values()), FP_RATE)
     out = {"threshold": threshold, "rate": FP_RATE, "counts": {k: len(v) for k, v in probs.items()},
-           "over": {k: sum(p >= threshold for p in v) for k, v in probs.items()}}
+           "over": {k: sum(p >= threshold for p in v) for k, v in probs.items()}, "prompt": prompt_mark()}
     (out_dir / "threshold.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     return out
 
@@ -153,8 +153,18 @@ def load(out_dir: Path, score_dir: Path = SCORE_DIR) -> dict:
     if not th_path.exists() or not path.exists():
         raise SystemExit(f"(나)의 기준값이나 점수가 없습니다 ({th_path}, {path}). python -m eval.claude_score를 먼저")
     saved = json.loads(path.read_text(encoding="utf-8"))
+    th = json.loads(th_path.read_text(encoding="utf-8"))
+    # 기준값과 점수가 지금 질문 문장·모델로 잰 것인지 (2026-12-07 검토: 문장이나 모델을 바꾸면 점수는 다시 재지만 옛 문장으로
+    # 정한 기준값을 그대로 붙였음). 'prompt'가 없는 것은 이 칸을 더하기 전(12/7)에 지금 문장으로 잰 것이라 같은 것으로 봄
+    pm = prompt_mark()
+    if th.get("prompt", pm) != pm:
+        raise SystemExit(f"(나)의 기준값({th_path})을 정한 질문 문장·모델이 지금과 다릅니다. "
+                         "python -m eval.claude_score threshold를 다시 돌립니다")
+    old = sorted(i for i, v in saved.items() if v.get("prompt", pm) != pm)
+    if old:
+        raise SystemExit(f"{path}: 다른 질문 문장·모델로 잰 점수 {len(old)}건. python -m eval.claude_score score를 다시 돌립니다")
     return {"prob": {i: v["prob"] for i, v in saved.items()},
-            "threshold": json.loads(th_path.read_text(encoding="utf-8"))["threshold"],
+            "threshold": th["threshold"],
             "seconds": [v["s"] for v in saved.values() if v["prob"] is not None],
             "calls": [v["calls"] for v in saved.values()]}
 

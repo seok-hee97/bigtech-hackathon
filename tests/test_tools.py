@@ -603,3 +603,27 @@ def test_broken_replies_are_failures_not_crashes(tmp_path):
         assert tools(tmp_path).nps_file("○○상사", "") == "조회 실패"
     finally:
         csv.field_size_limit(limit)
+
+
+def test_lookups_use_masked_company_field(tmp_path):
+    # 2026-12-07 검토: 회사 칸의 원래 값(사람 이름·전화번호)이 Claude 웹 검색·국민연금·월드잡으로 나갔음
+    def finder(text):
+        i = text.find("김민수")
+        return [(i, i + 3)] if i >= 0 else []
+
+    m = mask("재택 부업 안내드립니다", {"company": "가나물류 김민수"}, names=finder)
+    state = {**m, "inputs": {"links": [], "company": "가나물류 김민수", "biz_no": "", "country": ""}, "analysis": None}
+    assert T.company_name(state) == "가나물류"
+    phone = make_state("재택 부업 안내드립니다", {"company": "가나물류 02-123-4567"})
+    assert T.company_name(phone) == "가나물류"  # 가린 표시도 지움
+    sent = []
+
+    class Claude:
+        def search(self, query, timeout):
+            sent.append(query)
+            raise ClaudeFailed("가짜 실패")
+
+    tools(tmp_path, claude=Claude()).search_web(phone, {})
+    assert "가나물류" in sent[0] and "123" not in sent[0] and "[전화" not in sent[0]
+    analysis_only = make_state("○○상사 채용", analysis={"회사": ["○○상사"]})
+    assert T.company_name(analysis_only) == "○○상사"  # 회사 칸이 비면 분석의 회사

@@ -220,7 +220,9 @@ class KcElectra:
         self.tokenizer = AutoTokenizer.from_pretrained(model_dir)
         self.model = AutoModelForSequenceClassification.from_pretrained(model_dir).eval()
         self.max_length = max_length
-        self.threshold = load_threshold()
+        # 모델 폴더 옆의 기준값 (models/kcelectra → models/threshold.json, 후보·백업 폴더도 각자의 것).
+        # 2026-12-07 검토: 전에는 늘 models/threshold.json이라 다른 폴더의 모델에 지금 기준값이 짝지어질 수 있었음
+        self.threshold = load_threshold(Path(model_dir).parent / "threshold.json")
         self.fingerprint = weights_mark(Path(model_dir))
 
     def prob(self, masked_text: str) -> float:
@@ -361,7 +363,7 @@ class Tfidf:
         import joblib
 
         self.model = joblib.load(path)
-        self.threshold = load_threshold(key="tfidf")
+        self.threshold = load_threshold(Path(path).parent / "threshold.json", key="tfidf")  # 파일 옆의 기준값 (KcElectra와 같음)
         self.fingerprint = weights_mark(Path(path))
 
     def prob(self, masked_text: str) -> float:

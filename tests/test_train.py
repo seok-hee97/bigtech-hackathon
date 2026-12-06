@@ -399,11 +399,13 @@ def test_compare_measures_each_model_at_its_own_threshold_and_decides():
     sets = {"hard": [{"id": "h_n1", "label": 0, "text": "가"}, {"id": "h_n2", "label": 0, "text": "나"},
                      {"id": "h_s1", "label": 1, "text": "다"}],
             "test": [{"id": "s", "label": 1, "text": "다"}, {"id": "n", "label": 0, "text": "가"}],
-            "t2": [{"id": "s", "label": 1, "text": "다"}], "normal50": [], "t1": []}
+            "t2": [{"id": "s", "label": 1, "text": "다"}], "normal50": [], "t1": [], "tune": []}
     old_p = {"가": 0.95, "나": 0.2, "다": 0.99}.get
     new_p = {"가": 0.3, "나": 0.2, "다": 0.97}.get
     old, new = compare.measure(old_p, 0.9, sets), compare.measure(new_p, 0.9, sets)
     assert old["hard"]["false_alarm"] == 0.5 and old["hard"]["flagged"] == ["h_n1", "h_s1"]
+    # 글마다의 확률도 적음 (2026-12-07 검토: 문서의 글별 확률을 파일로 다시 확인할 수 없었음)
+    assert old["hard"]["probs"] == {"h_n1": 0.95, "h_n2": 0.2, "h_s1": 0.99}
     assert old["test"]["false_alarm"] == 1.0 and new["test"]["false_alarm"] == 0.0
     assert compare.decide(old, new) == (True, [])
     # 정상 오경보가 줄지 않으면, 사기를 놓치면 채택하지 않음

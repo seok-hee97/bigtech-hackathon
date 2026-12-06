@@ -168,9 +168,11 @@ def run_baseline(ss, text, inputs, situations) -> None:
     with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."):
         ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations}, timeout=C_TIMEOUT,
                                    ner=name_model())
-    # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C와 같은 이름 인식으로 가려 표시 번호가 같게
-    ss.baseline_map = mask(text, inputs, names=name_finder(name_model(), []))["redaction_map"]
-    ss.phase = "baseline"
+        # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C와 같은 이름 인식으로 가려 표시 번호가 같게.
+        # 스피너 안에서 정함 (2026-12-07 검토, advance와 같은 까닭: 기다리는 동안 버튼을 한 번 더 누르면 스피너를 닫을 때
+        # 다시 실행하라는 예외가 나 아래 줄이 돌지 않고, 입력 화면에 남아 C를 한 번 더 불렀음)
+        ss.baseline_map = mask(text, inputs, names=name_finder(name_model(), []))["redaction_map"]
+        ss.phase = "baseline"
 
 
 def capture_view(ss) -> None:
@@ -486,7 +488,9 @@ def baseline_view(ss) -> None:
                "확인하지 않았습니다.")
     if not b.get("parse_ok") or not answer:
         # 이유(시간 초과, API 오류, 모양 오류)를 보임. 전에는 모두 '정해진 모양으로 답하지 못했습니다'였음 (2026-12-06 코드 검토)
-        why = (b.get("notes") or ["C 실패 (모름)"])[0].removeprefix("C 실패 (").removesuffix(")")
+        # C 실패 메모를 고름 (2026-12-07 검토: 첫 메모를 써서 이름 인식 실패 메모가 이유로 나올 수 있었음)
+        note = next((n for n in b.get("notes") or [] if n.startswith("C 실패 (")), "C 실패 (모름)")
+        why = note.removeprefix("C 실패 (").removesuffix(")")
         st.error(f"Claude가 답하지 못했습니다 ({why}).")
     else:
         level = answer["위험도"]

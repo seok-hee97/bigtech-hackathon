@@ -110,7 +110,10 @@ ACCOUNT = re.compile(r"(?<![\d-])\d(?:[\d-]{8,18})\d(?![\d-])")
 ACCOUNT_SPACED = re.compile(r"(?<![\d-])\d{2,6}(?: \d{2,8}){1,3}(?![\d-])"
                             r"(?!\s*(?:시|원|만|천|일|명|개|분|%|살|세|년|월|회|번|건|주|배))")
 # 구분자: '-', '.', 빈칸 하나, 또는 빈칸을 둔 '-'·'.' ('010 - 1234 - 5678'). 지역번호는 괄호도 ('(010)1234-5678', 2026-12-06 검토)
-_SEP = r"(?:\s?[-.]\s?|\s)?"
+# 하이픈처럼 쓰는 글자도 ('010ㅡ1234ㅡ5678', 줄표 '–'·'—', 전각 '－', 2026-12-07 검토: 필터를 피하려 쓴 모양이 그대로 나갔음).
+# '~'·'_'는 넣지 않음 ('1800~2400만 원' 같은 범위를 1588 번호로 잘못 봄)
+_DASHES = "‐‑‒–—―−－ㅡ"  # '-' 말고 하이픈처럼 쓰는 글자
+_SEP = rf"(?:\s?[-.{_DASHES}]\s?|\s)?"
 PHONE = re.compile(
     r"(?<![\d+])(?:"
     rf"\+82{_SEP}\(?0?\)?\d{{1,2}}(?:\)\s?|{_SEP})\d{{3,4}}{_SEP}\d{{4}}"
@@ -645,13 +648,20 @@ def situation_text(situations: list[dict]) -> str:
     return ", ".join(parts) or "연락만 받음"
 
 
+def one_line(value: str, limit: int | None = None) -> str:
+    """받은 글·입력에서 온 짧은 값을 한 줄로: 태그를 무너뜨리고 줄바꿈을 빈칸으로 (2026-12-07 검토: 값 안의 줄바꿈과
+    '</받은글>'로 Claude 입력의 다른 칸을 흉내낼 수 있었음). limit가 있으면 그 글자 수까지."""
+    value = " ".join(defuse(value or "").split())
+    return value[:limit] if limit else value
+
+
 def inputs_text(masked_inputs: dict) -> str:
     lines = []
     if masked_inputs.get("links"):
-        lines.append("링크: " + ", ".join(masked_inputs["links"]))
+        lines.append("링크: " + ", ".join(one_line(x) for x in masked_inputs["links"]))
     for key, title in (("company", "회사 이름"), ("biz_no", "사업자번호"), ("country", "근무 국가")):
         if masked_inputs.get(key):
-            lines.append(f"{title}: {masked_inputs[key]}")
+            lines.append(f"{title}: {one_line(masked_inputs[key])}")
     return "\n".join(lines) or "없음"
 
 
@@ -664,14 +674,18 @@ def analysis_input(masked_text: str, masked_inputs: dict, situations: list[dict]
     )
 
 
+COMPANY_LIMIT = 60  # 검색어·고르기 입력에 넣는 회사·국가 이름의 글자 수
+
+
 def search_query(company: str, type_: str) -> str:
-    """웹 검색 호출의 입력: 회사 이름과 유형만 (받은 글은 넣지 않음)."""
+    """웹 검색 호출의 입력: 회사 이름과 유형만 (받은 글은 넣지 않음). 회사 이름은 받은 글(분석)이나 입력에서 온 값이라
+    <받은글>로 감쌈 (2026-12-07 검토: 감싸지 않아 글 안의 지시문이 회사 이름으로 옮겨지면 지시처럼 읽힐 수 있었음)."""
     return (
-        f"회사 이름: {company}\n"
+        f"회사 이름: {wrap(one_line(company, COMPANY_LIMIT))}\n"
         f"받은 글의 유형: {type_}\n"
         "찾을 것:\n"
-        f"1. {company}의 공식 홈페이지나 공식 채용 페이지\n"
-        f"2. '{company} 사기', '{company} 채용 사칭' 보도나 공공기관의 경고"
+        "1. 위 회사의 공식 홈페이지나 공식 채용 페이지\n"
+        "2. 위 회사 이름이 나온 사기·채용 사칭 보도나 공공기관의 경고"
     )
 
 
@@ -850,8 +864,10 @@ def outbound(state: dict, choices: list[str]) -> str:
         "[분석 결과]",
         f"유형: {analysis.get('유형', '모름') if analysis else '분석 실패'}",
         f"위험 요소: {_factor_line(state.get('factors', {}), state.get('score', 0))}",
-        f"회사: {', '.join(targets.get('companies', [])) or '없음'}",
-        f"국가: {targets.get('country') or '없음'}", "",
+        # 회사·국가는 받은 글(분석)에서 온 값이라 <받은글>로 감쌈 (2026-12-07 검토)
+        "회사: " + (wrap(", ".join(one_line(c, COMPANY_LIMIT) for c in targets["companies"]))
+                   if targets.get("companies") else "없음"),
+        "국가: " + (wrap(one_line(targets["country"], COMPANY_LIMIT)) if targets.get("country") else "없음"), "",
         "[조사 결과]", *([_done_line(d, state) for d in done] or ["아직 없음"]), "",
         "[지금 상태]",
         f"위험도: {state.get('level', '')}" + (f" (정한 요소: {', '.join(state['level_reason'])})"

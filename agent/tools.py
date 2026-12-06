@@ -117,9 +117,15 @@ def mofa_page(country: str) -> str:
 
 
 def company_name(state: dict) -> str:
-    """조회할 회사: 따로 넣은 회사 이름, 없으면 분석의 첫 회사 (명세 6.2)."""
-    companies = state["targets"].get("companies", [])
-    return state["inputs"].get("company") or (companies[0] if companies else "")
+    """조회할 회사: 따로 넣은 회사 이름, 없으면 분석의 첫 회사 (명세 6.2). 둘 다 가린 값이고 가린 표시([전화1] 등)는 지움.
+    2026-12-07 검토: 전에는 가리기 전의 회사 칸을 써서, 회사 칸에 넣은 사람 이름·전화번호가 Claude 웹 검색·국민연금·
+    월드잡플러스로 나갔음 (가린 회사 칸은 사람 이름을 빼고 번호를 가린 값, privacy.mask)."""
+    given = (state.get("masked_inputs") or {}).get("company", "")
+    for name in [given, *state["targets"].get("companies", [])]:
+        name = " ".join(privacy.LABEL.sub(" ", name or "").split())
+        if name:
+            return name
+    return ""
 
 
 def same_name(a: str, b: str) -> bool:

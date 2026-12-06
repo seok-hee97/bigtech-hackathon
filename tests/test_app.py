@@ -337,6 +337,26 @@ def test_c_mode_failure_shows_reason(monkeypatch):
     assert seen["timeout"] == 30
 
 
+def test_c_mode_failure_reason_is_the_c_note(monkeypatch):
+    # 2026-12-07 검토: 이름 인식 실패 메모가 먼저 있으면 그것을 C가 실패한 이유로 보였음
+    import agent.baseline
+
+    def run(case, timeout=30, ner=None):
+        return {"system": "C", "level": None, "type": None, "raw_factors": [], "response": [], "parse_ok": False,
+                "answer": None, "counts": {"claude": 1},
+                "notes": ["이름 인식 실패 (가짜): 규칙으로만 가림", "C 실패 (시간 초과)"]}
+
+    monkeypatch.setattr(agent.baseline, "run", run)
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    monkeypatch.setenv("SYSTEM_MODE", "C")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    submit(at, "tune_example_1")
+    assert not at.exception and at.session_state.phase == "baseline"
+    assert [e.value for e in at.error] == ["Claude가 답하지 못했습니다 (시간 초과)."]
+
+
 @pytest.mark.parametrize("mode", ["A", "A2"])
 def test_a_mode_names_local_model_data(monkeypatch, mode):
     # A·A2 (에이전트 + 로컬 모델)일 때만 화면 아래에 KcELECTRA 학습 데이터를 적음

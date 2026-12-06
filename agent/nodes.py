@@ -261,9 +261,18 @@ def after_choose(state: dict, config: RunnableConfig) -> str:
     if action in (None, "finish") or (action != "ask_user" and over_time(state, config)):
         return "respond"
     left = time_left(state, conf(config))
-    if left is not None and left < TOOL_MIN_LEFT.get(action, 0.0):  # 끝내지 못할 조사는 시작하지 않음
+    if left is not None and left < tool_min_left(action, state):  # 끝내지 못할 조사는 시작하지 않음
         return "respond"
     return action
+
+
+def tool_min_left(action: str, state: dict) -> float:
+    """조사를 시작하려면 남아 있어야 하는 시간. 회사 확인은 국민연금을 조회할 때(회사 이름이 있을 때)만 12초이고,
+    사업자번호만 있으면 국세청 조회(최대 5초)라 MIN_LEFT로 충분함 (2026-12-07 검토: 사업자번호만 있을 때도 12초를 봐서
+    남은 5~12초에 국세청 조회를 건너뛰었음)."""
+    if action == "check_company" and not (state.get("targets") or {}).get("companies"):
+        return 0.0
+    return TOOL_MIN_LEFT.get(action, 0.0)
 
 
 # ── 대응 (명세 8장) ──────────────────────────────────────

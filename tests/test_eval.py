@@ -1403,7 +1403,8 @@ def test_a2_on_t1_uses_a_records(tmp_path):
     assert res["base"] == "A" and len(res["runs"]) == 3
     assert [r["changed"] for r in res["runs"]] == [[["n1", False, "낮음"], ["s1", True, "낮음"]]] * 3  # n2는 회사 정보 있음
     assert not res["check"]["ok"] and res["check"]["value"] == "오경보 B 0·0·0, A2 1·1·1"
-    assert res["runs"][0]["calls"] == {"B": 3, "C": 1}
+    assert res["runs"][0]["calls"] == {"B": 3, "C": 1, "A": 3}  # A2의 호출은 A와 같음 (B보다 늘 수 있음)
+    assert "A와 같음 (3.00 · 1.0초)" in a2.table([res]) and res["warnings"] == []
 
 
 # ── 참고: A2의 자리에 Claude (기획서 6.2 'A2', 2026-12-07) ─
@@ -1534,3 +1535,86 @@ def test_changed_texts_after_recording(tmp_path, monkeypatch):
     monkeypatch.setattr(a2, "cases_for", lambda set_: [{**case, "text": case["text"] + " 고친 문장"}])
     assert M.changed_texts(tmp_path, "t2") == ["x1"]
     assert M.changed_texts(tmp_path / "없음", "t2") == []
+
+
+def test_a2_warns_on_changed_texts_and_counts_unscored_cases(tmp_path, monkeypatch):
+    # 2026-12-07 검토: 지표에 있는 '기록 뒤 바뀐 글', '구성마다 다른 사례 묶음' 확인이 A2·(나)에는 없었고,
+    # (나)의 '로컬 모델만' 행은 점수 파일에 없는 글을 분모에서 뺐음
+    from eval import a2
+
+    out = tmp_path / "t1"
+    cases = write_t1_folder(out, {})
+    rows = [json.loads(x) for x in (out / "records.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows = [r for r in rows if not (r["run"] == 2 and r["system"] == "C" and r["case"] == "n2")]
+    (out / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    monkeypatch.setattr(a2, "changed_texts", lambda d, s: ["n1"])
+    score = {"prob": {"s1": 0.9}, "threshold": 0.5, "seconds": [0.5], "calls": [1]}  # n1·n2는 점수 없음
+    res = a2.run(out, NoLocal(), cases=cases, claude_score=score)
+    assert any("바뀐 사례 1건 (n1)" in w for w in res["warnings"])
+    assert any("2회차: 구성마다 사례 묶음이 다름" in w for w in res["warnings"])
+    only = res["claude_score"]["only"]
+    assert (only["TP"], only["FP"], only["TN"]) == (1, 0, 2)  # 점수 없는 n1·n2도 '사기 아님'으로 셈
+    assert sorted(res["claude_score"]["failed"]) == ["n1", "n2"]
+    assert "**경고:**" in a2.table([res])
+
+
+def test_a2_rule_uses_text_the_agent_saw(tmp_path):
+    # 2026-12-07 검토: T2 잡알리오의 A2를 기관 이름을 지운 글(model_text)의 확률로 셌음. 서비스는 이름이 든 글을 봄
+    from eval import a2
+
+    out = tmp_path / "t2"
+    out.mkdir()
+    (out / "run.json").write_text(json.dumps({"set": "t2", "fake": False}), encoding="utf-8")
+    gold = {"jobalio:1": {"scam": False}}
+    (out / "gold.json").write_text(json.dumps(gold), encoding="utf-8")
+    rows = [{"run": 1, "system": s, "case": "jobalio:1", "level": "낮음", "factors": [{"name": "회사 정보 숨김"}],
+             "counts": {"claude": 1}, "elapsed_s": 1.0} for s in ("B", "C")]
+    (out / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    class Local:
+        threshold = 0.5
+
+        def prob(self, text):
+            return 0.9 if "공단" not in text else 0.1  # 기관 이름을 지운 글만 의심
+
+    cases = [{"id": "jobalio:1", "text": "○○공단 채용 공고 재택", "model_text": "채용 공고 재택", "inputs": {}}]
+    res = a2.run(out, Local(), cases=cases)
+    assert res["runs"][0]["changed"] == []  # 에이전트가 본 글(이름 있음)로는 올리지 않음
+    assert res["local"]["kcelectra"]["FP"] == 1  # '로컬 모델만'은 학습 모양의 글
+    assert res["service_text_differs"] == ["jobalio:1"]
+    assert (out / "a2" / "prob_service.json").exists()
+
+
+def test_local_seconds_reports_text_length():
+    from eval import a2
+
+    class Local:
+        def prob(self, text):
+            return 0.5
+
+    cases = [{"id": str(i), "text": "가" * (10 * (i + 1)), "inputs": {}} for i in range(40)]
+    got = a2.local_seconds(Local(), cases, n=4)
+    assert got["n"] == 4 and got["chars_max"] > got["chars_median"] > 10  # 앞 4건이 아니라 고르게
+
+
+def test_claude_score_threshold_from_other_prompt_is_refused(tmp_path, monkeypatch):
+    # 2026-12-07 검토: 질문 문장이나 모델을 바꿔도 옛 문장으로 정한 기준값을 그대로 붙였음
+    from eval import claude_score as CS
+
+    score_dir = tmp_path / "claude-score"
+    score_dir.mkdir()
+    out = tmp_path / "t1"
+    (out / "a2").mkdir(parents=True)
+    pm = CS.prompt_mark()
+    (out / "a2" / "prob_claude.json").write_text(json.dumps({"s1": {"prob": 0.9, "mark": "x", "prompt": pm, "s": 1,
+                                                                    "calls": 1}}), encoding="utf-8")
+    (score_dir / "threshold.json").write_text(json.dumps({"threshold": 0.7}), encoding="utf-8")
+    assert CS.load(out, score_dir)["threshold"] == 0.7  # 'prompt'가 없는 12/7 기준값은 지금 문장으로 봄
+    (score_dir / "threshold.json").write_text(json.dumps({"threshold": 0.7, "prompt": "옛 문장"}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="기준값"):
+        CS.load(out, score_dir)
+    (score_dir / "threshold.json").write_text(json.dumps({"threshold": 0.7, "prompt": pm}), encoding="utf-8")
+    (out / "a2" / "prob_claude.json").write_text(json.dumps({"s1": {"prob": 0.9, "mark": "x", "prompt": "옛", "s": 1,
+                                                                    "calls": 1}}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="다른 질문 문장"):
+        CS.load(out, score_dir)
