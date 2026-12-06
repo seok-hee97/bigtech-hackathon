@@ -413,7 +413,8 @@ def answer_lines(rec: dict) -> list[str]:
 
 
 def _host(url: str) -> str:
-    return re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+    """주소의 호스트. 스킴이 없거나 대문자여도 같게 ('www.gov.kr', 'ECRM.police.go.kr'가 표의 주소와 맞게, 2026-12-06)."""
+    return re.sub(r"^(https?://)?(www\.)?", "", url.strip().lower()).split("/")[0]
 
 
 def extract(text: str) -> dict[str, list[str]]:

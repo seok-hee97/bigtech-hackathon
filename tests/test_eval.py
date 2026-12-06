@@ -599,6 +599,9 @@ def test_extract_numbers_urls_laws():
     assert M.extract("근로기준법 제109조, 제114조, 하루 150km")["phone"] == []
     assert M.check_items("02-1234-5678 / fake-help.com, / 1332") == [
         "02-1234-5678 (표에 없음)", "1332", "fake-help.com (표에 없음)"]
+    # 스킴 없는 'www.'와 대문자 주소도 표의 주소와 맞음 (12/6 채점 파일의 www.gov.kr, ECRM.police.go.kr)
+    assert M.check_items("www.gov.kr, ECRM.police.go.kr, WWW.work24.go.kr/x, gov.kr.fake.com") == [
+        "www.gov.kr", "ECRM.police.go.kr", "WWW.work24.go.kr/x", "gov.kr.fake.com (표에 없음)"]
     c = rec("C", "s1", "주의", response=[{"할일": "내지 않기", "연락처": "1350", "근거": "직업안정법 제32조"}])
     out = M.report([c], GOLD, {}, 0.5)
     assert out["laws_to_check"] == ["직업안정법 제32조"] and out["extracted"]["C"]["laws"] == 1
