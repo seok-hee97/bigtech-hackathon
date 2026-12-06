@@ -259,17 +259,18 @@ git에 넣지 않는 데이터, 학습한 모델, 시험 글과 평가 결과를
 | 저장소 | 프로젝트의 폴더 | 내용 |
 |---|---|---|
 | [cycloevan/youth-job-scam-kcelectra](https://huggingface.co/cycloevan/youth-job-scam-kcelectra) | `models/` | 최종 구성 A2가 쓰는 추가 학습 KcELECTRA (기준값 0.98451. 1차 모델은 태그 `v1-2026-12-06`), 기준값(`threshold.json`), 학습 기록(`report.json`), 참고용 TF-IDF(`tfidf.joblib`) |
-| [cycloevan/youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | `data/processed/`, `data/synthetic/`, `data/split/`, `data/cards.jsonl` | 가린 Law&Order·잡알리오 글(학습 1,611 / 조정 202 / 시험 202), 합성 글 600건과 사람이 본 `check.csv`, 추가 학습의 헷갈리는 정상 100건과 표시, 수법 카드 30개, 추가 학습 2의 Law&Order 글(쓰지 않음), 나눈 글 ID |
+| [cycloevan/youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | `data/processed/`, `data/synthetic/`, `data/split/`, `data/cards.jsonl`, `data/laworder/Law&Order Dataset/Deceptive Message Analysis/`, `data/jobalio/` | 가린 Law&Order·잡알리오 글(학습 1,611 / 조정 202 / 시험 202), 합성 글 600건과 사람이 본 `check.csv`, 추가 학습의 헷갈리는 정상 100건과 표시, 수법 카드 30개, 추가 학습 2의 Law&Order 글(쓰지 않음), 나눈 글 ID, 원본(`raw/`): Law&Order '문자 종류' 과제 파일 3개 그대로, 잡알리오 API 응답 10쪽과 `postings.jsonl` (전화·이메일 가림) |
 | [cycloevan/youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | `data/eval/`, `eval/out/2026-12-06`, `-t2`, `-t3-scambench`, `2026-12-07-hard`, `claude-score` | 시험 글(`inputs/`: 시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건, 캡처 5장, 공식 안내 찾기 질문 20개), T1·T2·T3·새 시험 글의 결과 표, 지표, 사례별 기록, A2와 '같은 자리에 Claude' 비교, 사후 계산 '최소 주의', T2 사례 글 |
 
 올리면서 바꾼 것 (12/7, 프로젝트 파일은 그대로):
 
 - 노트북 안의 이름 인식 모델로 다시 봐서, Law&Order 글에서 규칙이 놓친 사람 이름 43개(74줄)를 `[이름N]`으로 더 가렸습니다 (`processed/`, T2 사례와 기록). 이 줄은 모델이 학습한 글과 이름 자리만 다릅니다.
 - Claude가 쓴 시험 글의 전화번호·계좌번호·이메일 중 실제처럼 보이는 15건을 0으로 바꿨습니다. 시험에서는 가린 글만 쓰였고, 가린 글이 같은 것을 확인했습니다.
+- 잡알리오 원본(`raw/jobalio/`)은 전화·팩스 번호(휴대전화 포함)와 이메일만 `[전화1]`, `[이메일1]`처럼 가렸습니다 (공고 80건). 사람 이름은 이름 인식 모델과 담당자·문의처 주변을 직접 찾아봤지만 없었습니다. 기관 이름·누리집·주소·사업자번호는 그대로입니다. 가린 응답으로 다시 만든 `postings.jsonl`과 `processed/`의 잡알리오 글은 올린 것과 같습니다. Law&Order 원본(`raw/laworder/`)은 바꾸지 않았고, 원 배포처에서 공개한 그대로 전화번호·링크·이름이 들어 있습니다.
 
 올리지 않은 것:
 
-- 원래 글 (Law&Order, 잡알리오).
+- Law&Order의 다른 과제 (압축 파일 전체 약 200MB): 쓰지 않아 출처에서 받습니다 ([data/README.md](data/README.md)).
 - SCAMBENCH: 글과 T3 사례별 기록. 이용 조건에 동의해야 받는 데이터라 다시 올리지 않고, T3 기록의 근거 문장이 그 원문을 인용합니다.
 - 공식 안내 문서 본문 (RAG): 공공누리 4유형 등 문서마다 조건이 달라 목록만 둡니다.
 - 사람 채점 파일 (`grading.csv`, `grading_key.csv`): 채점 전입니다.
@@ -281,6 +282,7 @@ git에 넣지 않는 데이터, 학습한 모델, 시험 글과 평가 결과를
 hf download cycloevan/youth-job-scam-kcelectra --local-dir models/kcelectra   # A2가 쓰는 모델. 1차 모델은 --revision v1-2026-12-06
 mv models/kcelectra/threshold.json models/kcelectra/report.json models/kcelectra/tfidf.joblib models/
 hf download cycloevan/youth-job-scam-ko --repo-type dataset --local-dir data --include "processed/*" --include "synthetic/*"
+hf download cycloevan/youth-job-scam-ko --repo-type dataset --local-dir data/hf --include "raw/*"   # 원본. raw/laworder/의 json은 data/laworder/Law&Order Dataset/Deceptive Message Analysis/로, raw/jobalio/는 data/jobalio/로 옮김
 hf download cycloevan/youth-job-scam-eval --repo-type dataset --local-dir eval/out/hf   # inputs/, t1/, t2/, t3/, hard/
 ```
 
