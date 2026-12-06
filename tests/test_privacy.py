@@ -323,3 +323,47 @@ def test_name_finder_failure_goes_on_with_rules():
     assert out["masked_text"] == "받는분 윤서연" and notes == ["이름 인식 실패 (가짜 실패): 규칙으로만 가림"]
     assert name_finder(None, notes) is None
     assert privacy.mask("받는분 윤서연", names=name_finder(FakeNer(), []))["masked_text"] == "받는분 [이름1]"
+
+
+# ── 2026-12-07 검토 ──────────────────────────────────────
+
+
+def test_bracketed_url_does_not_stop_masking():
+    from agent.privacy import mask, url_host
+
+    assert url_host("http://[bit.ly/abc") == "bit.ly"
+    assert url_host("http://[") == ""
+    out = mask("지원은 http://[bit.ly/abc] 에서 하세요. 오늘 마감입니다")
+    assert "bit.ly" in out["masked_text"] and "[링크1" in out["masked_text"]
+
+
+def test_fullwidth_phone_number_is_masked():
+    from agent.privacy import mask
+
+    out = mask("담당자 연락처 ０１０-１２３４-５６７８ 로 문자 주세요")
+    assert "[전화1]" in out["masked_text"] and "５６７８" not in out["masked_text"]
+
+
+def test_company_and_country_fields_are_masked():
+    from agent.privacy import mask
+
+    def finder(text):  # 이름 인식 대신: '김민수'만 사람으로 봄
+        i = text.find("김민수")
+        return [(i, i + 3)] if i >= 0 else []
+
+    out = mask("안녕하세요 김민수 과장입니다. 재택 부업 안내드립니다",
+               {"company": "가나물류 김민수", "country": "베트남 010-1234-5678"}, names=finder)
+    assert out["masked_inputs"]["company"] == "가나물류"  # 담당자 이름은 회사 이름으로 가지 않음
+    assert "김민수" not in out["masked_text"]  # 본문의 같은 이름도 '회사 이름의 일부'로 남지 않음
+    assert out["masked_inputs"]["country"] == "베트남 [전화1]"
+    # 이름 인식이 없으면(시험·학습) 회사 칸은 번호만 가림
+    plain = mask("재택 부업 안내드립니다", {"company": "가나물류 02-123-4567"})
+    assert plain["masked_inputs"]["company"].startswith("가나물류 [전화")
+
+
+def test_text_that_is_only_sender_tags_is_too_short():
+    from agent.state import check_text
+
+    with pytest.raises(ValueError, match="너무 짧습니다"):
+        check_text("[Web발신][웹발신]")
+    assert check_text("[Web발신] 재택 부업 안내드립니다 연락 주세요")

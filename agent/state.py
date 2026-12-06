@@ -167,6 +167,8 @@ EMERGENCY_ORDER = (
 
 
 MIN_TEXT, MAX_TEXT = 10, 4000  # 분기 1 (부록 A.3 앞의 4.2)
+SENDER_TAGS = re.compile(r"\[(?:Web발신|웹발신|국외발신|국제발신|해외발신)\]\s*", re.IGNORECASE)  # mask가 지우는 발신 표시
+PRIVATE_USE = re.compile("[\ue000-\uf8ff]")  # mask가 자리 표시로 쓰는 영역. 사용자 글에 든 것은 먼저 지움
 
 
 def check_text(text: str) -> str:
@@ -174,7 +176,9 @@ def check_text(text: str) -> str:
     value = (text or "").strip()
     if not value:
         raise ValueError("받은 글을 넣어 주세요")
-    if len(re.sub(r"\s", "", value)) < MIN_TEXT:  # 띄어쓰기를 뺀 글자 수 (기획서 4.1 분기 1)
+    # 띄어쓰기를 뺀 글자 수 (기획서 4.1 분기 1). mask가 지우는 발신 표시와 사용 영역 문자를 뺀 뒤에 셈
+    # (2026-12-07 검토: '[Web발신][웹발신]'만 넣으면 길이는 넘지만 가린 뒤 빈 글을 분석해 '낮음'이 나왔음)
+    if len(re.sub(r"\s", "", PRIVATE_USE.sub("", SENDER_TAGS.sub("", value)))) < MIN_TEXT:
         raise ValueError(f"글이 너무 짧습니다 (띄어쓰기를 빼고 {MIN_TEXT}자 이상)")
     if len(value) > MAX_TEXT:
         raise ValueError(f"글이 너무 깁니다 ({MAX_TEXT:,}자 이하)")

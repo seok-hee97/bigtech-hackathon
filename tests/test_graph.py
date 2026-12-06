@@ -234,6 +234,25 @@ def test_after_choose_rechecks_time():
     assert after_choose({**late, "next_action": "check_url"}, {"configurable": {"time_limit": None}}) == "check_url"
 
 
+def test_long_tools_need_enough_time_left():
+    # 웹 검색·국민연금 조회는 끝낼 시간이 없으면 시작하지 않음 (2026-12-07 검토: 시간 초과로 '확인 부족'이 되었음)
+    import time
+
+    from agent.nodes import TOOL_MIN_LEFT, after_choose
+
+    cfg = {"configurable": {"time_limit": 40}}
+    left_13 = {"started_at": time.monotonic() - 27}
+    assert after_choose({**left_13, "next_action": "search_web"}, cfg) == "respond"
+    assert after_choose({**left_13, "next_action": "check_company"}, cfg) == "check_company"
+    assert after_choose({**left_13, "next_action": "check_business"}, cfg) == "check_business"
+    assert after_choose({**left_13, "next_action": "ask_user"}, cfg) == "ask_user"
+    left_10 = {"started_at": time.monotonic() - 30}
+    assert after_choose({**left_10, "next_action": "check_company"}, cfg) == "respond"
+    assert after_choose({"started_at": time.monotonic(), "next_action": "search_web"}, cfg) == "search_web"
+    assert after_choose({**left_10, "next_action": "search_web"}, {"configurable": {"time_limit": None}}) == "search_web"
+    assert TOOL_MIN_LEFT["search_web"] > TOOL_MIN_LEFT["check_company"]
+
+
 def test_fixed_result_missing_stops():
     example = {**EX2, "fixed_results": {}}
     graph, cfg, start, _ = make(example)

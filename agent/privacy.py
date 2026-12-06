@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import tldextract
 
 from agent import rules
-from agent.state import LOCAL_REASON
+from agent.state import LOCAL_REASON, PRIVATE_USE, SENDER_TAGS
 
 # ── 도메인 ───────────────────────────────────────────────
 
@@ -58,13 +58,17 @@ def url_host(url: str) -> str:
     value = url.strip()
     if not re.match(r"(?i)^[a-z][a-z0-9+.-]*://", value):
         value = "http://" + value
-    host = (urlsplit(value).hostname or "").lower()
+    try:
+        host = (urlsplit(value).hostname or "").lower()
+    except ValueError:  # 'http://[bit.ly/abc'처럼 대괄호가 섞인 주소 (2026-12-07 검토: 받은 글 하나로 확인 전체가 멈췄음)
+        try:
+            host = (urlsplit(value.replace("[", "").replace("]", "")).hostname or "").lower()
+        except ValueError:
+            return ""
     return host[4:] if host.startswith("www.") else host
 
 
 # ── 가리기 규칙 (명세 4.2) ───────────────────────────────
-
-SENDER_TAGS = re.compile(r"\[(?:Web발신|웹발신|국외발신|국제발신|해외발신)\]\s*", re.I)
 
 EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])")
 
@@ -236,7 +240,7 @@ KW_CARD = ("카드",)
 KW_BIRTH = ("생년월일", "생일", "출생")
 
 _BASE = 0xE000  # 바꾼 자리는 사용 영역 문자 하나로 두었다가 끝에 표시로 바꿈 (다음 규칙이 건드리지 않게)
-PRIVATE_USE = re.compile("[\ue000-\uf8ff]")  # 사용자 글에 든 같은 영역 문자는 먼저 지움
+# PRIVATE_USE(state): 사용자 글에 든 같은 영역 문자는 먼저 지움
 
 
 def _near(text: str, start: int, words, window: int = 15) -> bool:
@@ -534,6 +538,26 @@ def check_links(links: list[str]) -> list[str]:
     return links
 
 
+# 전각 숫자·기호 (０１０－１２３４ 등). 번호 규칙이 ASCII 숫자만 봐서 그대로 나갔음 (2026-12-07 검토). NFKC 전체는 한글 자모까지
+# 바꾸므로 숫자와 번호에 쓰는 기호만 바꿈
+FULLWIDTH = str.maketrans("０１２３４５６７８９－＋．＠", "0123456789-+.@")
+
+
+def company_people(company: str, names) -> list[str]:
+    """회사 칸에서 사람 이름으로 보이는 낱말 (이름 인식이 사람으로 본 한글 2~4자 낱말 하나). 이름 인식이 없으면 없음.
+    2026-12-07 검토: 회사 칸에 '○○물류 김민수'처럼 담당자 이름을 넣으면 그 이름이 회사 이름으로 Claude·조회에 갔고,
+    본문의 같은 이름도 '회사 이름의 일부'라 가리지 않았음."""
+    if names is None or not company:
+        return []
+    tokens = {m.span(): m.group() for m in re.finditer(r"\S+", company)}
+    out = []
+    for start, end in names(company):
+        value = tokens.get((start, end))
+        if value and value != company and re.fullmatch(r"[가-힣]{2,4}", value) and value not in NOT_NAMES:
+            out.append(value)
+    return out
+
+
 def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     """글과 따로 넣은 입력을 함께 가립니다 (명세 4.1).
 
@@ -542,27 +566,34 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     돌려주는 것: masked_text, masked_inputs, redaction_map, targets
     """
     inputs = {"links": [], "company": "", "biz_no": "", "country": "", **(inputs or {})}
-    inputs = {k: [PRIVATE_USE.sub("", x) for x in v] if isinstance(v, list) else PRIVATE_USE.sub("", v or "")
-              for k, v in inputs.items()}
+    inputs = {k: [PRIVATE_USE.sub("", x).translate(FULLWIDTH) for x in v] if isinstance(v, list)
+              else PRIVATE_USE.sub("", v or "").translate(FULLWIDTH) for k, v in inputs.items()}
     m = _Masker()
+    people = company_people(inputs["company"].strip(), names)
+    company = " ".join(t for t in inputs["company"].split() if t not in people)  # 회사 칸에서 사람 이름을 뺀 것
 
-    text = SENDER_TAGS.sub("", PRIVATE_USE.sub("", raw_text))
+    text = SENDER_TAGS.sub("", PRIVATE_USE.sub("", raw_text)).translate(FULLWIDTH)
     text = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), text)
     text = m.links(text)
     text = m.numbers(text)
-    text = m.words(text, inputs["company"].strip())
+    text = m.words(text, company)
     if names is not None:
-        text = m.ner_names(text, names, inputs["company"].strip())
+        text = m.ner_names(text, names, company)
     masked_text = m.render(text).strip()
+
+    def field(value: str) -> str:
+        """회사·국가 칸: 이메일과 번호 규칙으로 가림 (2026-12-07 검토: 두 칸은 그대로 Claude·조회에 갔음)."""
+        value = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), value.strip())
+        return m.render(m.numbers(value)).strip()
 
     link_slots = [m.put_link(link) for link in inputs["links"] if link.strip()]
     biz = inputs["biz_no"].strip()
     biz_slot = m.put("사업자", _digits(biz) or biz, _digits(biz) or biz) if biz else ""
     masked_inputs = {
         "links": [m.render(s) for s in link_slots],
-        "company": inputs["company"].strip(),
+        "company": field(company),
         "biz_no": m.render(biz_slot),
-        "country": inputs["country"].strip(),
+        "country": field(inputs["country"]),
     }
 
     hosts = {}

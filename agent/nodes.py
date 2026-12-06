@@ -235,6 +235,12 @@ def conf(config: RunnableConfig | None) -> dict:
 MIN_LEFT = 5.0  # 남은 시간이 이보다 짧으면 다음 조사를 시작하지 않고 대응으로 (고르기·조사·대응이 40초를 넘기지 않게, 2026-12-06 코드 검토)
 
 
+# 오래 걸리는 조사는 이만큼 남았을 때만 시작 (2026-12-07 검토, 추정값): 웹 검색은 검색 약 12초 + 요약, 국민연금은 5.5~10.8초.
+# 남은 시간이 모자란 채 시작하면 요약·조회가 시간 초과로 '조회 실패'가 되어, '낮음'이던 정상 글이 '확인 부족'이 되고 40초도
+# 넘겼음. 시작하지 않으면 '확인하지 못한 것'에 나옴
+TOOL_MIN_LEFT = {"search_web": 18.0, "check_company": 12.0}
+
+
 def over_time(state: dict, config: RunnableConfig | None) -> bool:
     left = time_left(state, conf(config))
     return left is not None and left < MIN_LEFT
@@ -253,6 +259,9 @@ def after_choose(state: dict, config: RunnableConfig) -> str:
     질문은 사용자가 답하는 시간을 세지 않고 곧바로 멈추므로 그대로 물음. 시작하지 못한 조사는 '확인하지 못한 것'에 나옴."""
     action = state.get("next_action")
     if action in (None, "finish") or (action != "ask_user" and over_time(state, config)):
+        return "respond"
+    left = time_left(state, conf(config))
+    if left is not None and left < TOOL_MIN_LEFT.get(action, 0.0):  # 끝내지 못할 조사는 시작하지 않음
         return "respond"
     return action
 

@@ -142,6 +142,55 @@ def test_text_is_kept_after_error(app, monkeypatch):
     app.button(key="answer").click().run()
     assert app.session_state.phase == "input" and "시험 오류" in app.error[0].value
     assert app.text_area(key="text").value == EXAMPLES["tune_example_1"]["text"]
+    # 2026-12-07 검토: 회사 칸과 상황도 다시 채움 (전에는 글만, 상황이 '연락만 받음'으로 돌아갔음)
+    assert app.text_input(key="company").value == EXAMPLES["tune_example_1"]["inputs"]["company"]
+    assert app.multiselect(key="situations").value == ["연락만 받음"]
+
+
+def test_situations_are_restored_after_error(app, monkeypatch):
+    import agent.nodes
+
+    app.button(key="example_tune_example_1").click().run()
+    app.multiselect(key="situations").set_value(["연락만 받음", "돈을 보냄"]).run()
+    app.radio(key="reason").set_value(app.radio(key="reason").options[0]).run()
+    monkeypatch.setattr(agent.nodes, "parse_answer", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("시험 오류")))
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    if app.session_state.phase == "question":
+        app.button(key="skip").click().run()
+    assert app.session_state.phase == "input"
+    assert app.multiselect(key="situations").value == ["연락만 받음", "돈을 보냄"] and app.radio(key="reason").value
+    assert not app.warning or all("Session State" not in w.value for w in app.warning)
+
+
+def test_question_phase_without_question_goes_to_result(app):
+    """기다리는 동안 버튼을 다시 누르면 그래프는 끝났는데 단계가 '질문'에 남아 IndexError로 멈췄음 (2026-12-07 검토)."""
+    submit(app, "tune_example_1")
+    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "done"
+    app.session_state.phase = "question"  # 다시 누르기로 단계를 정하는 줄이 돌지 않은 상태
+    app.run()
+    assert not app.exception and app.session_state.phase == "done"
+
+
+def test_broken_rules_table_is_reported_before_analysis(monkeypatch):
+    import agent.rules
+
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
+    monkeypatch.setattr(agent.rules, "link_labels", lambda: (_ for _ in ()).throw(AttributeError("칸이 모자람")))
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    assert not at.exception and "규칙 표(rules/)를 읽지 못했습니다" in at.error[0].value
+    assert not at.button  # 입력 화면을 그리지 않음
+
+
+def test_langsmith_tracing_is_forced_off(app, monkeypatch):
+    import os
+
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")  # 셸에 켜 둔 값 (.env의 false보다 앞섬)
+    app.run()
+    assert os.environ["LANGSMITH_TRACING"] == "false" and os.environ["LANGCHAIN_TRACING_V2"] == "false"
 
 
 def test_needs_consent_and_text(app):

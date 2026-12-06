@@ -76,7 +76,7 @@ def state():
     ss.setdefault("config", None)
     ss.setdefault("shown_at", 0.0)
     ss.setdefault("error", "")
-    ss.setdefault("last_text", "")
+    ss.setdefault("last_form", {})
     ss.setdefault("restore_text", False)
     return ss
 
@@ -90,10 +90,9 @@ PICK = {"select_all": False, "placeholder": "고르세요"}
 
 
 def read_situations() -> list[dict]:
-    names = st.multiselect(
-        "지금 상황 (여러 개 고를 수 있음)", [s.value for s in Situation], default=[Situation.CONTACT_ONLY.value],
-        key="situations", **PICK,
-    )
+    # 기본값을 default 대신 Session State로 둠: 오류 뒤 다시 채울 때 default와 함께 쓰면 Streamlit이 경고를 띄움
+    st.session_state.setdefault("situations", [Situation.CONTACT_ONLY.value])
+    names = st.multiselect("지금 상황 (여러 개 고를 수 있음)", [s.value for s in Situation], key="situations", **PICK)
     out = []
     for name in names:
         item = {"name": name}
@@ -119,7 +118,6 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     if system_mode() == "C":
         run_baseline(ss, text, inputs, situations)
         return
-    ss.last_text = text
     # 글과 따로 넣은 입력이 모두 같을 때만 예시의 고정 결과를 씀 (입력을 바꾸면 고정 결과가 맞지 않음, 2026-12-06 코드 검토)
     example = next((e for e in EXAMPLES.values()
                     if e["text"] == text.strip() and same_inputs(e["inputs"], inputs)), None)
@@ -146,16 +144,17 @@ def advance(ss, value) -> None:
     try:
         with st.spinner(wait):
             ss.graph.invoke(value, ss.config)
+            # 다음 단계를 스피너 안에서 정함 (2026-12-07 검토): 기다리는 동안 버튼을 한 번 더 누르면 Streamlit이 스피너를
+            # 닫을 때 다시 실행하라는 예외(BaseException)를 내어, 그 뒤의 줄이 돌지 않고 단계가 '질문'에 남았음
+            snap = ss.graph.get_state(ss.config)
+            if snap.next:
+                ss.phase, ss.shown_at = "question", time.monotonic()
+            else:
+                ss.phase = "done"
     except Exception as e:  # 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
         ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
         ss.phase = "input"
-        ss.restore_text = True  # 질문 화면을 거치면 글 칸이 비므로 넣었던 글을 다시 채움
-        return
-    snap = ss.graph.get_state(ss.config)
-    if snap.next:
-        ss.phase, ss.shown_at = "question", time.monotonic()
-    else:
-        ss.phase = "done"
+        ss.restore_text = True  # 질문 화면을 거치면 입력 칸이 비므로 넣었던 값을 다시 채움
 
 
 # C는 시험(EVAL_CONFIG)과 같이 한 번에 30초. 서비스의 8초(LIVE_CONFIG)로는 T1에서 C의 답 180개 중 106개가 8초를 넘어
@@ -231,34 +230,40 @@ def input_view(ss) -> None:
     if line := mode_line():
         st.caption(line)
     capture_view(ss)
-    # 실행 중 오류로 돌아왔을 때만 넣었던 글을 다시 채움 (2026-12-06 검토: 질문 뒤 오류면 글 칸이 비었음).
-    # 캡처 옮기기 실패나 글 확인 오류 같은 다른 알림에는 채우지 않음 (앞 검사의 글이 다시 들어가 그대로 분석될 수 있음)
+    # 실행 중 오류로 돌아왔을 때만 넣었던 값을 다시 채움 (2026-12-06 검토: 질문 뒤 오류면 글 칸이 비었음. 2026-12-07 검토:
+    # 링크·회사·상황 칸도 비어 '돈을 보냄' 같은 상황 없이 다시 분석될 수 있었음). 캡처 옮기기 실패나 글 확인 오류 같은
+    # 다른 알림에는 채우지 않음 (앞 검사의 글이 다시 들어가 그대로 분석될 수 있음)
     if ss.restore_text:
-        if not st.session_state.get("text"):
-            st.session_state.text = ss.last_text
+        for key, value in ss.last_form.items():
+            if value and not st.session_state.get(key):
+                st.session_state[key] = value
         ss.restore_text = False
     text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160)
     st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가리고, 사람 이름은 규칙과 노트북 안의 이름 인식으로 "
                "가립니다. 이름은 모두 가려지지 않을 수 있으니 **이름은 지우고 넣어 주세요.**")
     with st.expander("따로 넣을 것 (선택)"):
         links = st.text_input("링크 (여러 개면 쉼표로)", key="links")
-        company = st.text_input("회사 이름", key="company")
+        company = st.text_input("회사 이름 (담당자 이름·번호는 넣지 마세요)", key="company")
         biz_no = st.text_input("사업자번호", key="biz_no")
         country = st.text_input("근무 국가 (해외 근무면)", key="country")
     situations = read_situations()
     agree = st.checkbox(
         "전화번호·계좌·주민번호·이메일·메신저 ID·국내 주소·이름을 가린 글을 Claude(Anthropic)에 보내 분석하는 데 "
-        "동의합니다. 회사 이름과 링크의 도메인은 조사에 필요해 가리지 않고, Claude의 분석과 웹 검색, 국민연금 조회, "
+        "동의합니다. 회사 이름, 근무 국가, 링크의 도메인은 조사에 필요해 가리지 않고, Claude의 분석과 웹 검색, 국민연금 조회, "
         "월드잡플러스 공고 조회(해외 근무일 때), 도메인 등록 정보(RDAP) 조회에 씁니다. 사업자번호는 국세청 조회에만 씁니다. 받은 글은 저장하지 않습니다.",
         key="agree",
     )
     if ss.error:
         st.error(ss.error)
     if st.button("확인하기", type="primary", disabled=not agree, key="go"):
+        ss.last_form = {k: st.session_state.get(k) for k in FORM_KEYS}
         inputs = {"links": [x.strip() for x in links.split(",") if x.strip()], "company": company.strip(),
                   "biz_no": biz_no.strip(), "country": country.strip()}
         start(ss, text, inputs, situations)
         st.rerun()
+
+
+FORM_KEYS = ("text", "links", "company", "biz_no", "country", "situations", "sent", "reason", "handed")
 
 
 def mode_line() -> str:
@@ -279,7 +284,11 @@ def fake_banner() -> None:
 
 
 def question_view(ss) -> None:
-    q = ss.graph.get_state(ss.config).interrupts[0].value
+    snap = ss.graph.get_state(ss.config)
+    if not snap.interrupts:  # 물을 것이 없는데 질문 단계에 남은 경우 (위 advance의 다시 누르기): 결과로
+        ss.phase = "done" if not snap.next else "input"
+        st.rerun()
+    q = snap.interrupts[0].value
     st.subheader("하나만 더 물어볼게요")
     st.write(q["question"])
     if q["multi"]:
@@ -407,7 +416,7 @@ def result_view(ss) -> None:
         st.warning(f"{TRAVEL_NOTE}: [외교부 해외안전여행]({page})에서 그 나라의 경보 지역을 보세요.")
     for note in v.get("notes", []):
         if note != TRAVEL_NOTE:
-            st.caption(f"참고: {note}")
+            st.caption(f"참고: {md_plain(note)}")  # 국가·도메인 문자열이 링크로 보이지 않게 (2026-12-07 검토)
 
     st.subheader("할 일")
     cell = None
@@ -508,8 +517,29 @@ def footer() -> None:
                "사기 상담은 1394(피싱안심SOS)로 연락하세요.")
 
 
+# 받은 글(가리기 전 원문, 번호표의 원래 값)이 State에 있으므로 화면에서는 LangSmith 추적을 늘 끔 (2026-12-07 검토:
+# python-dotenv는 셸에 이미 있는 값을 덮지 않아, 셸에 켜 둔 값이 .env의 false보다 앞섰음)
+for _key in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):
+    os.environ[_key] = "false"
+
+
+def rules_problem() -> str:
+    """규칙 표(rules/)를 읽어 봄 (읽는 함수마다 @cache라 두 번째부터는 바로 끝남). 깨졌으면 분석 뒤 결과 화면에서 멈추지 않고 처음에 알림 (2026-12-07 검토)."""
+    try:
+        # 한 줄에 값만 두면 Streamlit의 magic이 화면에 그려서 반복문으로 부름
+        for load in (rules.factors, rules.questions, rules.guide, rules.link_labels, rules.countries, rules.contacts,
+                     rules.score_config):
+            load()
+    except Exception as e:  # noqa: BLE001 - 칸이 모자란 줄, 없는 파일 등 무엇이든 처음 화면에서 알림
+        return f"규칙 표(rules/)를 읽지 못했습니다: {type(e).__name__}: {e}"
+    return ""
+
+
 ss = state()
 fake_banner()
+if problem := rules_problem():
+    st.error(problem)
+    st.stop()
 if ss.phase == "question":
     question_view(ss)
 elif ss.phase == "done":
