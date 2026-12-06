@@ -5,7 +5,7 @@
 - 에이전트: LangChain + LangGraph (Python)
 - 모델
   - Claude Haiku 5.5 (API): 위험 분석과 근거 문장, 다음 조사 고르기, 웹 검색
-  - KcELECTRA (RunPod에서 학습): 구직 사기 확률. 에이전트가 조사를 일찍 끝내지 못하게 함 (A 구성만)
+  - KcELECTRA (RunPod에서 학습): 구직 사기 확률. 에이전트가 조사를 일찍 끝내지 못하게 함 (A 구성만. 12/6 시험에서 A가 B와 같아 최종 구성 B와 시연에는 쓰지 않음)
 - 조회: 국세청 사업자 상태, 국민연금 가입 사업장, 외교부 여행경보, RDAP 도메인 등록일, KISA 피싱 주소, (선택) 월드잡플러스 해외취업 공고
 - 화면: Streamlit
 
@@ -59,7 +59,7 @@ streamlit run app.py
 
 `SYSTEM_MODE`로 A (에이전트 + KcELECTRA), B (에이전트만), C (Claude만, 비교용)를 바꿉니다. 12/6 시험의 최종 구성이 B라 기본값도 B이고, 시연은 `SYSTEM_MODE=B TOOL_MODE=fixed streamlit run app.py`로 합니다. 화면 설정은 `.streamlit/config.toml`에 있고 파일 감시를 꺼 두었으므로, 코드를 고친 뒤에는 화면을 다시 띄웁니다. `TOOL_MODE=fixed`이면 예시 버튼의 정해진 조회 결과를 씁니다 (공공데이터포털 키 없이 시연). 예시가 아닌 글은 그 글만 실제로 조회합니다. `.env`에 `FAKE_MODELS`가 남아 있으면 화면 위에 '시험용 가짜 모델' 알림이 보입니다.
 
-시험 (시나리오는 `data/eval/scenarios.jsonl`, 8단계에서 팀이 씀):
+시험 (시나리오는 `data/eval/scenarios.jsonl`, 8단계, Claude 초안 + 팀 확인):
 
 ```bash
 python -m eval.scenarios                        # 시나리오 파일 확인 (통과해야 시험 시작)

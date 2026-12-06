@@ -17,12 +17,12 @@
 |---|---|---|---|---|---|
 | `laworder/` | Law&Order의 구인구직 스팸 문자 | 한국어 | 1,308건 (같은 글을 빼면 1,182건) | CC BY-NC 4.0 | KcELECTRA 학습(사기 쪽), T2 |
 | `t3/scambench/` | SCAMBENCH (전체를 받고 Employment만 씀) | 영어 | 전체 사기 1,836 / 정상 1,834. Employment 사기 566 / 정상 899 | CC BY-NC 4.0 | T3 |
-| `t3/fake_job_postings.csv` | EMSCAD 채용공고 (선택) | 영어 | 17,880건 (사기 866). 400건만 씀 | 표시 없음. 시험에만 | T3 보조 |
+| `t3/fake_job_postings.csv` | EMSCAD 채용공고 (선택, 아직 받지 않음) | 영어 | 17,880건 (사기 866). 받으면 400건만 씀 | 표시 없음. 시험에만 | T3 보조 |
 | `jobalio/` | 잡알리오 공공기관 채용정보 | 한국어 | API, 하루 1,000건 | 제한 없음 | KcELECTRA 학습(정상 쪽), T2 |
 | `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 (`한국인터넷진흥원_피싱사이트_20241231.csv`. 2023년 파일은 `kisa_phishing_url_2023/`으로 옮김, 조회에 쓰지 않음) | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
 | `nps/` | 국민연금 가입 사업장 월별 파일 (`국민연금공단_국민연금 가입 사업장 내역_20261123.csv`) | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
 | `eval/` | 시나리오 시험 글 60, 조정용 20 (`scenarios.jsonl`) | 한국어 | 80건 | Claude 초안 + 팀 확인 (`writer`, `checker`) | T1, 규칙 맞추기 (부록 B.4) |
-| `synthetic/` | 합성 글 (RunPod에서 만듦) | 한국어 | 600건 | 팀이 만든 글 | KcELECTRA 학습만 |
+| `synthetic/` | 합성 글 (RunPod에서 만듦) | 한국어 | 600건 (틀림 4건을 빼고 596건을 학습에 씀) | 팀이 만든 글 | KcELECTRA 학습만 |
 | `split/` | 나눈 글 ID, T2 ID, 보도 나눔 (git에 올림) | - | `split.csv` 2,015줄 (Law&Order 1,027 + 잡알리오 988), `t2.csv` 199줄 | - | 2단계 (부록 B.2) |
 | `processed/` | 정리하고 가린 학습·조정·시험 글 | 한국어 | 위와 같음 | 원래 데이터를 따름 | RunPod에 올림 |
 | `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 37 / T1 쪽 35. 12/6에 카드와 같은 사건을 다룬 T1 쪽 1건을 카드 쪽으로 옮김) | Claude 초안 + 팀 확인 | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
@@ -31,7 +31,7 @@
 | `rag/` | 공식 예방 안내 본문 `docs.jsonl` (`python -m agent.rag --fetch`, 목록은 `rules/guides.csv`) | 한국어 | 35개 | 표시 없음 20, 공공누리 4유형 13, 1유형 2. git에 올리지 않음 | 공식 안내 찾기 (선택, 12단계) |
 | `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | Claude 초안 + 팀 확인 | 캡처 확인 (`python -m eval.capture`, 12단계) |
 | `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | Claude 초안 + 팀 확인 | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
-| `upload/` | `normal50.jsonl`, `refs.json`: 팀이 쓴 정상 50건과 시나리오를 서비스의 `mask`로 가린 것 (`python -m train.kcelectra --prepare`) | 한국어 | - | 팀 작성 | RunPod에 올림 (기준값, `--final`의 비슷한 글 빼기) |
+| `upload/` | `normal50.jsonl`, `refs.json`: 팀이 쓴 정상 50건과 시나리오를 서비스의 `mask`로 가린 것 (`python -m train.kcelectra --prepare`) | 한국어 | - | Claude 초안 (팀 확인 전) | RunPod에 올림 (기준값, `--final`의 비슷한 글 빼기) |
 | `bundle/` | RunPod에 올리는 묶음 `runpod_upload.tar.gz`와 받는 묶음 `runpod_back.tar.gz` (`python -m train.bundle`, `--back`) | - | - | - | 원래 글과 `.env`는 넣지 않음 (`train/bundle.py`가 확인) |
 
 ## 데이터별 설명
