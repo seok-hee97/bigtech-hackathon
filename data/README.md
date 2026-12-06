@@ -9,7 +9,7 @@
 - **EMSCAD는 시험에만 쓰고 다시 배포하지 않습니다.** 원본에 라이선스 표시가 없습니다.
 - **RunPod에는 가린 학습 데이터만 올리고, 학습이 끝나면 지웁니다.**
 - **시나리오 시험 글(`data/eval/`)은 어떤 학습에도 넣지 않습니다.**
-- 출처 표시는 발표 자료에 모두 적습니다. 화면 아래에는 조회에 쓰는 데이터만 적고, Law&Order·잡알리오(KcELECTRA 학습)는 A 구성일 때만 적습니다 (구현 상세 명세 3.2).
+- 출처 표시는 발표 자료에 모두 적습니다. 화면 아래에는 조회에 쓰는 데이터와 이름 가리기 모델(bespin-global/klue-roberta-base-ner, CC BY-NC 4.0, `LOCAL_NER=off`이면 적지 않음)만 적고, Law&Order·잡알리오(KcELECTRA 학습)는 A 구성일 때만 적습니다 (구현 상세 명세 3.2).
 
 ## 한눈에 보기
 
@@ -132,4 +132,5 @@ curl -L -o laworder/LawOrder_Dataset.zip \
 - Law&Order, Heedou (GitHub Heedou/policingai), CC BY-NC 4.0. 바꾼 점: 구인구직 문자만 고름, 개인정보 가림, 같은 글 제거, 다시 나눔
 - SCAMBENCH, Hugging Face Shouninger/ScamBench (EMNLP 2026 Findings), CC BY-NC 4.0. 바꾼 점: Employment만 고름
 - EMSCAD, Vidros 외 2017 (시험에만 씀)
+- 이름 가리기 모델: bespin-global/klue-roberta-base-ner (Hugging Face, KLUE 개체명으로 학습), CC BY-NC 4.0. 바꾼 점: 없음 (그대로 씀, 사람 이름만 고름)
 - 한국인터넷진흥원 피싱사이트 URL, 국민연금 가입 사업장 내역, 공공기관 채용정보 (공공데이터포털)

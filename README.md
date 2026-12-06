@@ -6,6 +6,8 @@
 - 모델
   - Claude Haiku 5.5 (API): 위험 분석과 근거 문장, 다음 조사 고르기, 웹 검색
   - KcELECTRA (RunPod에서 학습): 구직 사기 확률. 에이전트가 조사를 일찍 끝내지 못하게 함 (A 구성만. 12/6 시험에서 A가 B와 같아 최종 구성 B와 시연에는 쓰지 않음)
+  - 이름 가리기 (노트북 안): bespin-global/klue-roberta-base-ner. 규칙으로 못 가린 사람 이름을 Claude에 보내기 전에 가림 (화면만. 시험은 규칙만)
+  - 캡처 글 옮기기 (노트북 안, macOS): Vision. 원래 이미지를 밖으로 보내지 않음. Claude로 옮기기는 따로 동의할 때만
 - 조회: 국세청 사업자 상태, 국민연금 가입 사업장, 외교부 여행경보, RDAP 도메인 등록일, KISA 피싱 주소, (선택) 월드잡플러스 해외취업 공고
 - 화면: Streamlit
 
@@ -19,6 +21,7 @@
 - KcELECTRA: RunPod RTX 3090에서 최종 학습을 했고 `models/`에 있습니다 (시험 쪽 재현율 100%, T2 100%, 오경보 0%, 기준값 0.99908). 12/6의 데이터 수정 뒤 `--check`로 다시 학습하지 않아도 되는 것을 확인했습니다.
 - 시험 (12/6, 실제 모델, `eval/out/2026-12-06*`): 최종 구성은 **B**입니다 (세 회차 모두 A가 B와 같은 위험도). T1 60건 × 3번에서 B는 재현율 97.2%(36건 중 35건)·오경보율 0%, C(Claude만)는 100%·45.8%. 실제 API로 잰 5건은 모두 40초 안 (가장 긴 것 39.5초). T2는 B 56.0%·0% (조사·질문 끔) / C 100%·18.2%, T3(영어 400건, 참고)는 B 18.5%·0% / C 97.0%·32.5%. 로컬 모델을 '최소 주의'로 쓰는 사후 계산(`python -m eval.posthoc`)은 T2 재현율 56% → 100%, 대신 T1 오경보 0% → 8.3%라 서비스에 넣지 않음. 자세한 표와 해석은 기획서 6.2.
 - 실제 Claude·실제 조회로 예시가 아닌 글 6건(A·B·C, 해외, 돈을 보냄, 캡처)을 화면에서 끝까지 돌려 봤습니다 (구현 상세 명세 3.2).
+- 12/6 검토 뒤 더한 것: 이름 가리기 모델과 노트북 안의 캡처 옮기기 (아래 '노트북 안에서 도는 모델'). 위험도와 결정 규칙은 바꾸지 않아 위 시험 결과는 그대로입니다.
 - 남은 것: 팀 확인과 사람 채점(`eval/out/2026-12-06/grading.csv`), 발표 (기획서 7.2).
 
 실제 모델로 돌릴 때는 `.env`의 `FAKE_MODELS`를 비우거나, 명령 앞에 빈 값을 줍니다 (`FAKE_MODELS= python -m eval.run …`. `.env`보다 명령의 값이 먼저). `eval.run`과 `eval.capture`는 `FAKE_MODELS`가 있으면 `--fake` 없이는 멈춥니다. 팀이 쓰는 데이터가 늦으면 30건 대안(`--half`)으로 갑니다 (기획서 7.3).
@@ -34,9 +37,11 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # 2. 키: .env에 ANTHROPIC_API_KEY와 DATA_GO_KR_KEY를 넣습니다
-#    FAKE_MODELS는 비워 둡니다 (진짜 모델). 키 없이 흐름만 볼 때만 FAKE_MODELS=kcelectra,claude
+#    FAKE_MODELS는 비워 둡니다 (진짜 모델). 키 없이 흐름만 볼 때만 FAKE_MODELS=kcelectra,claude,ner
 cp .env.example .env
 ```
+
+화면을 처음 띄우면 이름 가리기 모델(약 440MB)을 Hugging Face에서 받습니다. 시연 전에 한 번 띄워 둡니다. 받지 않으려면 `.env`에 `LOCAL_NER=off` (규칙으로만 가림).
 
 공공데이터포털에서 국세청 사업자 상태, 국민연금 가입 사업장, 외교부 여행경보, 월드잡플러스, 잡알리오를 각각 활용 신청합니다 (기획서 4.3).
 
@@ -86,9 +91,22 @@ python -m eval.metrics eval/out/2026-12-06-t3-scambench --public
 python -m eval.run --timing 5 --base eval/out/2026-12-06   # 실제 API로 A·B·B-정해진 순서의 시간 (구성마다 40초 넘은 건수, A 먼저)
 python -m eval.run --timing 5 --base eval/out/2026-12-06-noa --no-a   # A 없이 돌린 T1이면: B·B-정해진 순서만
 python -m eval.capture                          # 캡처 5장 (data/eval/captures/c01.png + c01.txt)의 글이 맞게 나오는지 (FAKE_MODELS에 claude가 없어야 함)
+python -m eval.capture --local                  # 같은 5장을 노트북 안(macOS Vision)에서 옮김 (API를 부르지 않음, result_local.json)
 python -m agent.rag --fetch                     # 공식 안내 35개 (rules/guides.csv)의 본문을 data/rag/에 받음
 python -m eval.rag                              # 질문 20개 (data/eval/rag_questions.jsonl) 중 맞는 문서가 3위 안인 수 (--kind: 유형도 씀)
 ```
+
+### 노트북 안에서 도는 모델
+
+| 기능 | 모델 | 쓰는 곳 | 잰 것 (12/6) |
+|---|---|---|---|
+| 이름 가리기 | [bespin-global/klue-roberta-base-ner](https://huggingface.co/bespin-global/klue-roberta-base-ner) (KLUE 개체명, CC BY-NC 4.0), 사람(PS)만 | 화면의 가리기 (`agent/privacy.py`의 `mask(..., names=)`) | 규칙만 7/20 → 모델까지 19/20, 이름이 아닌 말 30개는 0개 바뀜, T1·조정용 80건은 0건 바뀜 |
+| 캡처 글 옮기기 | macOS Vision (ko-KR, en-US) | 화면의 '노트북에서 글로 옮기기' (`agent/ocr.py`) | 캡처 5장 모두 95 이상 (평균 99.8, 5장에 1.7초). RapidOCR 한국어는 80.8이라 뺌 |
+
+- 이름 모델이 찾은 말은 글자 그대로 한글 2~4자이고 앞에 글자가 붙지 않으며 뒤에 조사·호칭만 올 때 가립니다 ('한결로지스', '보람차게'는 두고, '류진하입니다'는 가림). 회사 이름 칸의 값과 겹치면 두고, 모델이 멈추면 '이름 인식 실패'를 적고 규칙으로만 가립니다.
+- 이름 20개, 이름이 아닌 말 30개는 모델을 고르려고 Claude가 쓴 글이라 결과가 아니라 확인입니다. 시험 데이터(`data/processed/test.jsonl`)의 202건 중 4건이 더 가려졌고 모두 사람 이름이었습니다.
+- 시험(`eval.run`)과 학습은 이 모델을 쓰지 않습니다 (규칙만). 그래서 이름 가리기를 더해도 12/6 결과는 그대로입니다.
+- 캡처 옮기기는 macOS가 아니면 화면에 'Claude로 옮기기'만 보입니다.
 
 Claude API 오류(과부하·한도·연결)가 난 사례는 30초, 60초 기다렸다 다시 돌리고, 그래도 나면 `errors.jsonl`에 적고 넘어갑니다. 같은 명령을 다시 돌리면 그 사례만 다시 합니다. 1회차가 끝나면 `errors.jsonl`을 먼저 봅니다.
 
@@ -136,10 +154,11 @@ agent/            서비스 코드 (노트북에서 돎)
   graph.py        노드 연결: 갈림길, 반복, 한도
   nodes.py        노드
   score.py        위험도 규칙
-  models.py       Claude (분석·고르기·웹 검색·캡처 옮기기), KcELECTRA, TF-IDF, 가짜 모델
+  models.py       Claude (분석·고르기·웹 검색·캡처 옮기기), KcELECTRA, TF-IDF, 이름 가리기 모델, 가짜 모델
+  ocr.py          캡처 글 옮기기 (노트북 안, macOS Vision)
   prompts.py      Claude 분석 문장, C의 문장
   tools.py        회사·링크·해외 확인, 고정 결과 모드
-  privacy.py      가리기(mask), Claude에 보낼 입력(analysis_input, outbound, search_query, summary_input, baseline_prompt), 화면의 결과 줄(screen_text, screen_result_line)
+  privacy.py      가리기(mask, 이름 모델이 찾은 말 거르기), Claude에 보낼 입력(analysis_input, outbound, search_query, summary_input, baseline_prompt), 화면의 결과 줄(screen_text, screen_result_line)
   rules.py        rules/ 표 읽기
   rag.py          공식 안내 찾기 (선택, 노트북 안에서만)
   baseline.py     C: Claude만
@@ -186,7 +205,7 @@ hf download cycloevan/youth-job-scam-eval --repo-type dataset --local-dir eval/o
 - 노트북에서는 학습하지 않습니다. 학습은 RunPod(리눅스)에서만 합니다.
 - 데이터 파일과 원래 글은 git에 올리지 않습니다. `data/split/`에는 글 ID만 둡니다.
 - RunPod에는 가린 학습 데이터만 올리고, 학습이 끝나면 지웁니다.
-- Claude에는 `agent/privacy.py`가 만든 입력(가린 글, 요약, 검색어, C의 질문)만 보냅니다. 사업자번호 원래 값과 KcELECTRA 확률은 보내지 않습니다. 예외는 캡처 옮기기로, 따로 동의를 받은 뒤 원래 이미지를 보냅니다.
+- Claude에는 `agent/privacy.py`가 만든 입력(가린 글, 요약, 검색어, C의 질문)만 보냅니다. 사업자번호 원래 값과 KcELECTRA 확률은 보내지 않습니다. 캡처는 노트북 안에서 먼저 옮기고, 'Claude로 옮기기'를 따로 동의해 누를 때만 원래 이미지를 보냅니다.
 - 사용자 글은 저장하지 않습니다. 시연에는 지어낸 글만 씁니다.
 - `.env`는 git에 올리지 않습니다.
 - 화면에 "법률 자문이 아닙니다"를 적고 대한법률구조공단 132를 안내합니다.
