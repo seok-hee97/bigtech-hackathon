@@ -36,7 +36,8 @@ NOTES = {
                        "API 오류는 eval.run이 다시 돌리거나 errors.jsonl로 빼므로 여기에 없음",
     "stability": "모든 회차에 기록된 사례만 셈 (errors.jsonl로 한 회차에만 있는 사례는 뺌)",
     "factor_f1_other": "'높음'으로 멈춘 기록은 하지 않은 질문·조사에서만 나오는 정답 요소를 놓침으로 세지 않음 "
-                       "(찾았으면 맞힘으로 셈). 상황 요소는 늘 셈",
+                       "(찾았으면 맞힘으로 셈). 상황 요소는 늘 셈. 답 요소는 물은 질문(묻지 않았으면 고른 유형의 질문)으로 "
+                       "나올 수 있을 때만 셈",
 }
 T1_RUNS = 3  # 기획서 6.2: T1은 3회차 (평균·가장 나쁜 값·결정 규칙의 '3번 중 2번')
 
@@ -97,15 +98,37 @@ def predicted_factors(rec: dict) -> set[str]:
             if f["name"] in TEXT_FACTORS and ({"글", "코드"} & set(f["sources"]))}
 
 
+@cache
+def _question_factors() -> dict[str, set[str]]:
+    """질문마다 답으로 생길 수 있는 요소, 유형마다 그 유형의 질문 (questions.csv)."""
+    return {q["qid"]: {b["factor"] for b in q["buttons"] if b["factor"]} for q in rules.questions().values()}
+
+
+def _type_question(kind: str | None) -> str | None:
+    return next((q["qid"] for q in rules.questions().values() if q["type"] == kind), None)
+
+
 def reachable(f: dict, rec: dict) -> bool:
-    """정답 요소가 이 기록이 간 단계에서 나올 수 있는지. '높음'이면 그래프가 멈추므로(명세 3.3) 묻지 않은 질문의
-    답, 하지 않은 조사의 결과에서만 나오는 요소는 놓침이 아님. '높음'이 아니면 멈춘 이유가 위험도가 아니므로 늘 셈."""
-    if rec.get("level") != "높음":
-        return True
-    done = {a["action"] if isinstance(a, dict) else a for a in rec.get("actions", [])}  # 시간 기록은 이름만
+    """정답 요소가 이 기록이 간 단계에서 나올 수 있는지 (명세 9.4).
+    - 상황 요소는 늘 셈.
+    - 조사 요소: '높음'이면 그래프가 멈추므로(명세 3.3) 하지 않은 조사의 결과에서만 나오는 요소는 놓침이 아님.
+      '높음'이 아니면 멈춘 이유가 위험도가 아니므로 늘 셈.
+    - 답 요소: 그래프는 고른 유형의 질문 하나만 묻으므로, 물은 질문(묻지 않았으면 고른 유형의 질문)으로 그 요소가
+      나올 수 있을 때만 셈 (2026-12-06 코드 검토: 예전에는 아무 질문이나 물었으면 모든 답 요소를 셈).
+      '높음'으로 멈춰 묻지 않았으면 빼고 셈."""
     src = OTHER_FROM & set(f["from"])
-    return ("상황" in src or ("답" in src and "ask_user" in done)
-            or ("도구" in src and set(DEPENDS.get(f["name"], TOOLS)) <= done))
+    high = rec.get("level") == "높음"
+    done = {a["action"] if isinstance(a, dict) else a for a in rec.get("actions", [])}  # 시간 기록은 이름만
+    if "상황" in src:
+        return True
+    if "도구" in src and (not high or set(DEPENDS.get(f["name"], TOOLS)) <= done):
+        return True
+    if "답" in src:
+        asked = set(rec.get("answers") or {})
+        if not asked and (not high or "ask_user" in done):  # 묻지 않았거나 건너뜀: 고른 유형의 질문
+            asked = {_type_question(rec.get("type"))}
+        return any(f["name"] in _question_factors().get(q, set()) for q in asked)
+    return False
 
 
 def factor_f1(recs: dict[str, dict], gold: dict[str, dict], text: bool = True) -> dict:
@@ -280,6 +303,18 @@ def local_only(prob: dict[str, float], threshold: float, gold: dict, only: set[s
     return detection(levels, gold)
 
 
+def same_cases(local: dict[str, tuple[dict, float]] | None, base: set[str], warnings: list[str]) -> dict:
+    """'로컬 모델만' 행도 B 1회차에 기록된 사례로만 셈 (2026-12-06 코드 검토: prob.json에는 errors.jsonl로 빠진 사례도
+    있어 이 행만 다른 사례 묶음이 됨). 뺀 것이 있으면 경고."""
+    out = {}
+    for name, (p, t) in (local or {}).items():
+        kept = {c: v for c, v in p.items() if not base or c in base}
+        if base and len(kept) < len(p):
+            warnings.append(f"로컬 모델만({name}): B 1회차에 기록이 없는 사례 {len(p) - len(kept)}건은 뺌")
+        out[name] = (kept, t)
+    return out
+
+
 def spread(values: list, worst=min) -> dict:
     """회차마다의 값 → 평균과 가장 나쁜 값 (비교표 1)."""
     vals = [v for v in values if v is not None]
@@ -351,9 +386,16 @@ def stability(runs, system: str) -> float | None:
 
 PHONE = re.compile(
     r"\+\d{2,3}[-\s]?\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}|\d{2,4}-\d{3,4}-\d{4}|(?<![\d-])1\d{3}-\d{4}(?![\d-])"
-    r"|(?<![\d,.\-])1\d{2,3}(?![\d\-]|[,.]\d|\s*(?:만|천|원|시간|분|%|명|건|일|개|년|월|세|살))"
+    r"|(?<![\d,.\-])1\d{2,3}(?![\d\-]|[,.]\d|\s*(?:만|천|원|시간|분|%|명|건|일|개|년|월|세|살|조|항|호|층|km|kg|m\b))"
 )  # '112, 1332'처럼 쉼표로 이은 번호는 뽑고, '120,000'처럼 숫자가 이어지는 쉼표·점은 뽑지 않음
-URL = re.compile(r"https?://[^\s)\]]+|(?:www\.)?[a-z0-9-]+\.(?:go\.kr|or\.kr|co\.kr|com|kr)\b[^\s)]*")
+# 주소: 하위 도메인까지 ('ecrm.police.go.kr'), 한글 조사가 붙어도 ('0404.go.kr로'), 경로는 '/'로 시작할 때만 (2026-12-06 코드 검토)
+URL = re.compile(
+    r"https?://[A-Za-z0-9.\-:]+(?:[/?#][^\s)\]]*)?"  # 호스트는 영문만 ('…or.kr에서'), 경로는 한글도 ('/법령/직업안정법')
+    r"|(?<![A-Za-z0-9.\-@])(?:[a-z0-9-]+\.)+(?:go\.kr|or\.kr|co\.kr|ne\.kr|ac\.kr|com|net|org|kr)"
+    r"(?![a-z0-9-]|\.[a-z0-9])(?:/[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]*)?",
+    re.I,
+)
+ARTICLE = re.compile(r"제\s?\d+\s?조(?:\s?의\s?\d+)?(?:\s?제\s?\d+\s?항)?")  # 법 이름 없이 쓴 조항의 숫자는 번호가 아님
 # '직업안정법 제32조', '전자금융거래법 제6조 제3항', '통신사기피해환급법 제17조의2', '형법 제347조',
 # '… 피해금 환급에 관한 특별법 제3조'
 LAW = re.compile(
@@ -378,6 +420,7 @@ def extract(text: str) -> dict[str, list[str]]:
     urls = [u.rstrip(".,;:'\"") for u in URL.findall(text)]  # 목록을 잇는 쉼표·문장 끝 마침표는 주소가 아님
     rest = URL.sub(" ", text)
     laws = [re.sub(r"\s+", " ", m) for m in LAW.findall(rest)]
+    rest = ARTICLE.sub(" ", LAW.sub(" ", rest))  # '근로기준법 제109조'의 109를 번호로 뽑지 않게
     return {"phone": list(dict.fromkeys(PHONE.findall(rest))), "url": list(dict.fromkeys(urls)),
             "law": list(dict.fromkeys(laws))}
 
@@ -456,6 +499,7 @@ def report(records: list[dict], gold: dict[str, dict], prob: dict[str, float], t
             out["question_effect"][system] = [question_effect(recs) for recs in per]
             out["analysis_failed"][system] = analysis_failed(per)
     agents = bool(runs) and all(s in runs[min(runs)] for s in AGENTS)
+    local = same_cases(local, set(runs[min(runs)].get("B", {})) if runs else set(), out["warnings"])
     if agents:
         out["decision"] = decision(runs, gold, prob, threshold)
         out["detection"]["random_block"] = random_row(runs, gold, prob, threshold)
@@ -506,6 +550,8 @@ def report_public(records: list[dict], gold: dict[str, dict], local: dict[str, t
             out["high_only"][system] = table_row([recs], gold, system, high_only=True)
     if first.get("B"):
         out["analysis_failed"]["B"] = analysis_failed([first["B"]])
+    out["warnings"] = []
+    local = same_cases(local, set(first.get("B", {})), out["warnings"])
     for name, (p, t) in local.items():
         out["detection"][f"local_{name}"] = {**local_only(p, t, gold), "threshold": t}
     out["c_failed"] = c_failures([first.get("C", {})])

@@ -57,7 +57,7 @@ URL = re.compile(  # 한글에 붙은 주소 (상담받기http://…), 한글 �
 )
 BARE_URL = re.compile(  # 앞의 '.'은 도메인의 일부일 때만 막음 ("...abit.ly/x"는 가림)
     rf"(?i)(?<![A-Za-z0-9@_\-/])(?<![A-Za-z0-9]\.)(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
-    rf"(?::\d{{2,5}})?(?:/{_URL_CHARS}*)?"
+    rf"(?::\d{{2,5}})?(?:[/?#]{_URL_CHARS}*)?"  # 경로 없이 '?'로 이어진 것도 ('abc.com?id=hong12', 2026-12-06 검토)
 )
 # 'http://' 없이 쓴 한글 도메인 ("국민채용공고.com/apply?id=hong12", 2026-12-06 검토). BARE_URL은 영문 도메인만이라 빠졌음.
 # 한글이 든 이름 칸이 있고 끝이 자주 쓰는 접미사일 때만 (문장의 '…했어요.kr' 같은 우연을 줄임). 낱말 중간에서는
@@ -65,35 +65,43 @@ BARE_URL = re.compile(  # 앞의 '.'은 도메인의 일부일 때만 막음 (".
 _KO_TLDS = r"(?:co\.kr|or\.kr|go\.kr|ac\.kr|ne\.kr|re\.kr|com|net|org|kr|shop|site|xyz|me|info|biz|io|한국)"
 KO_BARE_URL = re.compile(
     rf"(?i)(?<![A-Za-z0-9가-힣@_\-/.])(?=[가-힣a-z0-9.-]*[가-힣])(?:[가-힣a-z0-9](?:[가-힣a-z0-9-]{{0,61}}[가-힣a-z0-9])?\.)+"
-    rf"{_KO_TLDS}(?![A-Za-z0-9가-힣-])(?::\d{{2,5}})?(?:/{_URL_CHARS}*)?"
+    rf"{_KO_TLDS}(?![A-Za-z0-9가-힣-])(?::\d{{2,5}})?(?:[/?#]{_URL_CHARS}*)?"
 )
 _URL_TAIL = ".,;:!?)]}([{'\""  # 끝에 붙은 문장부호·여는 괄호는 주소가 아님 ("kakao.01(상담")
 # 붙어 쓴 주소 나누기: "co.krhttp://", "#1https://", "ID:sft28http://" → 앞에 띄어쓰기
 # 오타 'hhttp://'의 둘째 h에서 나누지 않게, 앞 글자가 글 첫머리나 기호 뒤의 h이면 건너뜀
 GLUED_URL = re.compile(r"(?i)(?<=[A-Za-z0-9])(?<![^A-Za-z0-9]h)(?<!^h)(h?https?://)")
 
-RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")
+RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-8]\d{6}(?!\d)")  # 5~8은 외국인등록번호 (2026-12-06 검토)
 # 2026-12-06 검토로 더함: 하이픈 없이 쓴 주민번호. 앞 6자리가 날짜(YYMMDD)여야 하고, 띄어 쓴 '900101 1234567'은 그대로,
 # 붙여 쓴 13자리는 앞에 '주민'이 있을 때만 (13자리 계좌번호와 헷갈리지 않게)
-RRN_LOOSE = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?P<sp> ?)[1-4]\d{6}(?![\d-])")
+RRN_LOOSE = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?P<sp> ?)[1-8]\d{6}(?![\d-])")
 KW_RRN = ("주민",)
 CARD = re.compile(r"(?<!\d)\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}(?!\d)")
 CARD_PLAIN = re.compile(r"(?<![\d-])\d{16}(?![\d-])")  # 붙여 쓴 16자리: 앞에 '카드'가 있거나 Luhn 검사를 통과할 때
 BIZ = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)")
+# 띄우거나 점으로 쓴 사업자번호 '123 - 45 - 67890', '123.45.67890', '123 45 67890' (2026-12-06 검토).
+# 빈칸으로만 띄운 것은 앞에 '사업자'가 있을 때만
+BIZ_LOOSE = re.compile(r"(?<![\d.-])\d{3}(?P<s>\s?[-.]\s?| )\d{2}(?P=s)\d{5}(?![\d.-])")
 TEN_DIGITS = re.compile(r"(?<![\d-])\d{10}(?![\d-])")
 ACCOUNT = re.compile(r"(?<![\d-])\d(?:[\d-]{8,18})\d(?![\d-])")
 # 띄어 쓴 계좌 '110 123 456789' (2026-12-06). 뒤에 단위가 붙은 숫자('12시까지', '3만원')는 계좌에 넣지 않음
 ACCOUNT_SPACED = re.compile(r"(?<![\d-])\d{2,6}(?: \d{2,8}){1,3}(?![\d-])"
                             r"(?!\s*(?:시|원|만|천|일|명|개|분|%|살|세|년|월|회|번|건|주|배))")
+# 구분자: '-', '.', 빈칸 하나, 또는 빈칸을 둔 '-'·'.' ('010 - 1234 - 5678'). 지역번호는 괄호도 ('(010)1234-5678', 2026-12-06 검토)
+_SEP = r"(?:\s?[-.]\s?|\s)?"
 PHONE = re.compile(
     r"(?<![\d+])(?:"
-    r"\+82[-. ]?\(?0?\)?\d{1,2}[-. )]?\d{3,4}[-. ]?\d{4}"
-    r"|01[016789][-. ]?\d{3,4}[-. ]?\d{4}"
-    r"|0(?:2|[3-6][1-5])[-. )]?\d{3,4}[-. ]?\d{4}"
-    r"|0[5-8]0[-. ]?\d{3,4}[-. ]?\d{4}"
-    r"|1[5-8]\d{2}[-. ]?\d{4}"
+    rf"\+82{_SEP}\(?0?\)?\d{{1,2}}(?:\)\s?|{_SEP})\d{{3,4}}{_SEP}\d{{4}}"
+    rf"|82{_SEP}0?1[016789]{_SEP}\d{{3,4}}{_SEP}\d{{4}}"  # '+' 없이 쓴 국가번호 '82-10-1234-5678'
+    rf"|(?:\(01[016789]\)\s?|01[016789]{_SEP})\d{{3,4}}{_SEP}\d{{4}}"
+    rf"|(?:\(0(?:2|[3-6][1-5])\)\s?|0(?:2|[3-6][1-5])(?:\)|{_SEP}))\d{{3,4}}{_SEP}\d{{4}}"
+    rf"|0[5-8]0{_SEP}\d{{3,4}}{_SEP}\d{{4}}"
+    rf"|1[5-8]\d{{2}}{_SEP}\d{{4}}"
     r")(?!\d)"
 )
+# 다른 나라 번호 '+855 12 345 678', '+1-202-555-0123' (2026-12-06 검토). 숫자가 8~15개일 때만
+INTL_PHONE = re.compile(r"(?<![\w+])\+(?!82)[1-9]\d{0,2}(?:[-. ]?\(?\d{1,4}\)?){2,5}(?!\d)")
 PASSPORT = re.compile(r"(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])")
 DATE = re.compile(
     r"(?<!\d)(?:(?:\d{4}|\d{2})\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}(?:\s*일)?|\d{8}|\d{6})(?!\d)"
@@ -123,17 +131,26 @@ ADDRESS = re.compile(
 
 _MESSENGER_KW = (
     r"(?:카카오\s?톡|카\s?톡|(?<![A-Za-z])(?:[Kk]aka(?:o(?:[Tt]alk)?)?(?![A-Za-z])|[Kk]atok)|텔레그램|텔레|(?<![가-힣])라인"
-    r"|오픈채팅|위챗|(?<![A-Za-z])(?:ID|id|Id)|아이디"
+    r"|오픈채팅|위챗|왓츠앱|(?<![A-Za-z])(?:ID|id|Id)|아이디"
+    # 영어로 쓴 메신저 이름 'Telegram: hr_job77', 'LINE: abc_123' (2026-12-06 검토)
+    r"|(?<![A-Za-z])(?:[Tt]elegram|TELEGRAM|LINE|Line|[Ww]hats[Aa]pp|WHATSAPP|[Ww]e[Cc]hat|WECHAT)(?![A-Za-z])"
     r"|카[?？*](?=\s*[:：]))"  # '카?:gh43'처럼 낱말을 가린 것은 ':'가 뒤에 올 때만
 )
 MESSENGER = re.compile(
-    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|추가|검색|문의))?\s*-?\s*[:：]?\s*\[?\s*)"
+    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|친추|추가|검색|문의))?\s*-?\s*[:：]?\s*\[?\s*)"
     rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
 )
 # '카톡 아이디는 job_kr77', '카톡 ID는 abc123': 키워드 뒤에 조사가 붙은 것 (2026-12-06 검토로 더함)
+# '카톡으로 hr_kim77 추가', '텔레그램으로 hr_job77'도 (2026-12-06 검토). '으로·로' 뒤는 영문자가 든 것만 ('카톡으로 100만원')
 MESSENGER_PARTICLE = re.compile(
-    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:은|는|이|가)\s*[:：]?\s*)"
+    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|친추))?"
+    rf"(?:(?:은|는|이|가)|(?:으로|로)(?=\s*[:：]?\s*@?[A-Za-z0-9_.\-]*[A-Za-z]))\s*[:：]?\s*)"
     rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
+)
+# 주소 모양의 메신저 아이디 ('카톡 아이디 minsu.kim'): 바로 앞이 메신저 말이면 링크로 보지 않음 (2026-12-06 검토)
+MESSENGER_BEFORE = re.compile(
+    rf"{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|친추|추가|검색))?(?:은|는|이|가|으로|로)?"
+    r"\s*-?\s*[:：]?\s*\[?\s*@?$"
 )
 AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
 
@@ -148,6 +165,15 @@ NAME_AFTER = re.compile(
     r"(?P<name>[가-힣]{2,4}?)(?=[^가-힣]|$|카\s?톡|카카오|톡|님|씨)"
     r"(?P<roman>\s?\((?P<rname>[A-Za-z]+(?: [A-Za-z]+){1,3})\))?"  # 바로 뒤 괄호의 로마자 이름: '(kim Su Yeon)'
 )
+# 자기소개의 이름: '인사팀 김서연입니다', '원장 이민정입니다', '저는 김서연이에요' (2026-12-06 검토).
+# 앞이 직함·팀·'저는'이거나 글 첫머리·인사 뒤일 때만, 성씨로 시작하는 3글자
+NAME_INTRO = re.compile(
+    rf"(?P<head>(?:^|(?:안녕하세요|안녕하십니까|반갑습니다)[.,!~]?\s*|(?:저는|제 이름은|[가-힣]*팀|원장|점장|센터장|소장|사장|"
+    rf"{'|'.join(t for t in TITLES if t not in ('님', '씨'))})\s+))"
+    r"(?P<name>[가-힣]{3})(?=입니다|이에요|예요|이라고|라고)"
+)
+# 빈칸 뒤 '씨'로 부르는 이름: '수진 씨' (성 없이 이름만, 2026-12-06 검토)
+NAME_SSI = re.compile(r"(?<![가-힣])(?P<name>[가-힣]{2})(?= 씨(?![가-힣]))")
 # '예금주 김철수', '예금주명: 김철수' (2026-12-06 검토로 더함. 계좌 주인의 이름은 ':' 없이도 씀)
 HOLDER = re.compile(r"(?P<head>예금주(?:명)?\s*[:：]?\s*)(?P<name>[가-힣]{2,4}?)(?=[^가-힣]|$|님|씨)")
 NOT_NAME_AFTER = {"미정", "없음", "공석", "문의", "상담", "연락", "전화", "별도", "추후", "직접", "대기", "카톡", "본인"}
@@ -164,16 +190,20 @@ NOT_NAMES = {
     "경력", "일반", "현장", "사무", "영업", "생산", "물류", "배송", "판매", "정식", "공동", "우수", "모든", "업무",
     "상담원", "온라인", "광고", "공지", "안내", "알림", "긴급", "필독", "급구", "구인", "구직", *TITLES,
     "이마트", "신세계", "현대", "한화", "한진", "기아", "동원", "오뚜기", "하이마트", "한샘", "대한",
+    # 직함과 같은 말 앞에 오는 흔한 말 ('주말 이사 보조', 2026-12-06 검토)
+    "주말", "주중", "평일", "오전", "오후", "야간", "주간", "당일", "내일", "오늘", "매일", "원룸", "가정", "사무실",
 }
-NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국",
+NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국", "담당",
                     "요", "다", "까", "죠")  # 문장 끝: '연락 주세요 담당자'
 NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
 
 KW_BIZ = ("사업자",)
 KW_ACCOUNT = ("계좌", "통장", "입금", "은행", "뱅크", "국민", "신한", "우리", "하나", "농협", "기업", "새마을", "우체국",
-              "수협", "신협", "산업", "씨티", "SC제일", "케이뱅크", "토스")
-KW_ACCOUNT_STRONG = ("계좌", "통장", "은행", "뱅크")  # 전화번호 모양이어도 계좌로 보는 말
-KW_ACCOUNT_AFTER = ("예금주", "계좌", "통장", "은행")  # 번호 뒤에 오는 말: '3333012345678 예금주 김철수' (2026-12-06)
+              "수협", "신협", "산업", "씨티", "SC제일", "케이뱅크", "토스",
+              "카뱅", "NH", "KB", "IBK", "SC", "KEB", "BNK", "DGB")  # 줄임말·영문 은행 이름 (2026-12-06 검토)
+KW_ACCOUNT_STRONG = ("계좌", "통장", "은행", "뱅크", "카뱅")  # 전화번호 모양이어도 계좌로 보는 말
+KW_ACCOUNT_AFTER = ("예금주", "계좌", "통장", "은행", "뱅크", "카뱅", "입금")  # 번호 뒤에 오는 말: '3333012345678 예금주 김철수' (2026-12-06)
+KW_ACCOUNT_AFTER_STRONG = ("예금주", "계좌", "통장", "은행", "뱅크", "카뱅")  # '010-…로 입금 문의'는 전화로 둠
 KW_CARD = ("카드",)
 KW_BIRTH = ("생년월일", "생일", "출생")
 
@@ -204,7 +234,7 @@ def _digits(value: str) -> str:
 
 def _phone_key(value: str) -> str:
     digits = _digits(value)
-    if value.strip().startswith("+82"):
+    if re.match(r"\+?82", value.strip()):
         digits = "0" + digits[2:].lstrip("0")
     return digits
 
@@ -236,7 +266,7 @@ class _Masker:
     def put_link(self, url: str) -> str:
         host = url_host(url)
         rest = re.sub(r"(?i)^[a-z][a-z0-9+.-]*://", "", url.strip())
-        rest = rest[len(rest.split("/", 1)[0]):].rstrip("/")  # 경로는 대소문자를 그대로 (짧은 주소)
+        rest = rest[len(re.split(r"[/?#]", rest, maxsplit=1)[0]):].rstrip("/")  # 경로·물음표 뒤는 대소문자를 그대로 (짧은 주소)
         name = self.label("링크", host + rest, url)
         return self.slot(f"{name[:-1]}: {host}]")
 
@@ -255,6 +285,9 @@ class _Masker:
             host = url_host(url)
             if not registered_domain(host):
                 return m.group()
+            if "/" not in url and not url.lower().startswith("www.") and \
+                    MESSENGER_BEFORE.search(m.string[max(0, m.start() - 30):m.start()]):
+                return m.group()  # '카톡 아이디 minsu.kim'은 메신저 규칙이 가림
             return self.put_link(url) + m.group()[len(url):]
 
         text = GLUED_URL.sub(r" \1", text)
@@ -274,6 +307,11 @@ class _Masker:
             text,
         )
         text = BIZ.sub(lambda m: self.put("사업자", _digits(m.group()), _digits(m.group())), text)
+        text = BIZ_LOOSE.sub(
+            lambda m: self.put("사업자", _digits(m.group()), _digits(m.group()))
+            if m.group("s").strip() or _near(text, m.start(), KW_BIZ) else m.group(),
+            text,
+        )
         text = TEN_DIGITS.sub(
             lambda m: self.put("사업자", m.group(), m.group()) if _near(text, m.start(), KW_BIZ) else m.group(),
             text,
@@ -284,13 +322,19 @@ class _Masker:
             after = _near_after(text, m.end(), KW_ACCOUNT_AFTER)
             if not 10 <= len(digits) <= 14 or not (_near(text, m.start(), KW_ACCOUNT) or after):
                 return m.group()
-            if PHONE.fullmatch(m.group()) and not (_near(text, m.start(), KW_ACCOUNT_STRONG) or after):
+            strong_after = _near_after(text, m.end(), KW_ACCOUNT_AFTER_STRONG)
+            if PHONE.fullmatch(m.group()) and not (_near(text, m.start(), KW_ACCOUNT_STRONG) or strong_after):
                 return m.group()
             return self.put("계좌", digits, digits)
 
         text = ACCOUNT.sub(account, text)
         text = ACCOUNT_SPACED.sub(account, text)
         text = PHONE.sub(lambda m: self.put("전화", _phone_key(m.group()), _phone_key(m.group())), text)
+        text = INTL_PHONE.sub(
+            lambda m: self.put("전화", "+" + _digits(m.group()), m.group().strip())
+            if 8 <= len(_digits(m.group())) <= 15 else m.group(),
+            text,
+        )
         text = PASSPORT.sub(lambda m: self.put("여권", m.group(), m.group()), text)
         text = DATE.sub(
             lambda m: self.put("생일", _digits(m.group()), m.group().strip())
@@ -350,7 +394,24 @@ class _Masker:
                 return m.group()
             return m.group("head") + self.put("이름", value, value)
 
-        return HOLDER.sub(holder, NAME_AFTER.sub(name_after, NAME.sub(name, text)))
+        def intro(m):
+            value = m.group("name")
+            if (value[0] not in SURNAMES or value in NOT_NAMES or (company and value in company)
+                    or value.endswith(NOT_NAME_ENDINGS) or value.endswith(("사", "생", "부", "자"))):  # 간호사, 대학생
+                return m.group()
+            return m.group("head") + self.put("이름", value, value)
+
+        def ssi(m):
+            value = m.group("name")
+            if value in NOT_NAMES or (value + "씨") in NOT_NAME_WORDS or value[-1:] + "씨" in NOT_NAME_WORDS:
+                return m.group()
+            return self.put("이름", value, value)
+
+        text = NAME.sub(name, text)
+        text = NAME_AFTER.sub(name_after, text)
+        text = HOLDER.sub(holder, text)
+        text = NAME_INTRO.sub(intro, text)
+        return NAME_SSI.sub(ssi, text)
 
 
 LABEL = re.compile(r"\[([가-힣]+\d+)(?:: [^\]]*)?\]")

@@ -22,6 +22,7 @@ from agent.state import (
     CELLS,
     FACTORS,
     TEXT_FACTORS,
+    TOOL_FACTORS,
     TOOLS,
     Inputs,
     ScamType,
@@ -109,6 +110,9 @@ class Scenario(BaseModel):
                 raise ValueError(f"{qid}는 하나만 고르는 질문: {picked}")
             if set(picked) & exclusive and len(picked) > 1:  # 화면이 막는 답 (명세 6.6)
                 raise ValueError(f"{qid}의 '{sorted(set(picked) & exclusive)[0]}'는 다른 답과 함께 고를 수 없음")
+        wrong = [f.name for f in self.gold.factors if "도구" in f.from_ and f.name not in TOOL_FACTORS]
+        if wrong:  # 지표가 조사 요소마다 필요한 도구(DEPENDS)로 셈 (2026-12-06 코드 검토)
+            raise ValueError(f"from의 '도구'는 조사 요소 7개에만: {wrong}")
         if set(self.result_source) != set(self.fixed_results):
             raise ValueError("result_source의 키는 fixed_results의 키와 같아야 함")
         url = self.fixed_results.get("check_url", {})
@@ -198,6 +202,10 @@ def load(path: Path = DEFAULT_PATH, strict: bool = True, size: str = "full",
     ids = Counter(s.id for s in out)
     errors += [f"id가 겹침: {k}" for k, n in ids.items() if n > 1]
     if strict and not errors:
+        # 빈 real 결과는 고정 모드에서 '조회 실패' 없는 깨끗한 조사로 계산됨 (2026-12-06 코드 검토). eval.fixed가 채움
+        errors += [f"{x.id}: {t}가 real인데 고정 결과가 비었음 (python -m eval.fixed로 채움)"
+                   for x in out if x.set in sets for t, src in x.result_source.items()
+                   if src == "real" and not x.fixed_results.get(t)]
         errors += count_errors(out, size, sets)
     if errors:
         raise ValueError("시나리오 파일 확인 실패\n" + "\n".join(errors))

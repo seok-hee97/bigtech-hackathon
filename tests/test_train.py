@@ -97,13 +97,20 @@ def test_check_retrain_compares_training_texts_and_threshold(tmp_path):
     sets, removed = kcelectra.gather(final=True, data=tmp_path)
     models = tmp_path / "models"
     models.mkdir()
-    prob = {"가": 0.1, "나": 0.2, "다": 0.3, "라": 0.9}.get
+    prob = {"가": 0.1, "나": 0.2, "다": 0.3, "라": 0.9, "마": 0.3 + 5e-8}.get
     th = kcelectra.threshold_for([[0.1], [0.2, 0.3]])
     (models / "threshold.json").write_text(json.dumps({"kcelectra": th}), encoding="utf-8")
     report = {"removed": removed, "counts": {k: len(v) for k, v in sets.items()}, "by_source": kcelectra.by_source(sets)}
     (models / "report.json").write_text(json.dumps(report), encoding="utf-8")
     r = kcelectra.check_retrain(models, tmp_path, prob=prob)
     assert r["same_train"] and r["compared_by"] == "건수" and r["same_threshold"]
+    assert r["over_saved"] == {"tune": 0.0, "normal50": 0.0}
+
+    # 다시 계산한 값과 1e-6 안에서 같아도, 저장된 값으로 정상 글이 5%를 넘게 걸리면 다름 (2026-12-06 코드 검토)
+    write_jsonl(tmp_path / "eval" / "normal50.jsonl", [{"id": "n1", "text": "나"}, {"id": "n2", "text": "마"}])
+    kcelectra.prepare(tmp_path)
+    r = kcelectra.check_retrain(models, tmp_path, prob=prob)
+    assert abs(r["threshold"] - th) < 1e-6 and r["over_saved"]["normal50"] == 0.5 and not r["same_threshold"]
 
     (models / "report.json").write_text(json.dumps({**report, "train_ids": kcelectra.train_ids(sets)}), encoding="utf-8")
     write_jsonl(tmp_path / "eval" / "normal50.jsonl", [{"id": "n1", "text": "나"}, {"id": "n2", "text": "라"}])

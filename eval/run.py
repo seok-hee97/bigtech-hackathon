@@ -272,8 +272,16 @@ def log_error(out_dir: Path, run: int, case_id: str, error: Exception) -> None:
     print(f"회차 {run} {case_id}: 실패 ({error}) → errors.jsonl")
 
 
+CASE_FIELDS = ("inputs", "situations", "answers", "fixed_results", "result_source")
+
+
 def text_mark(case: dict) -> str:
-    return hashlib.sha256(mask(case["text"], case["inputs"])["masked_text"].encode("utf-8")).hexdigest()[:16]
+    """사례의 지문: 가린 글과 함께 입력·상황·답·고정 결과·결과 출처 (2026-12-06 코드 검토: 글만 보면 고정 결과나
+    근무 국가를 고친 뒤 이어 돌려도 멈추지 않아 회차마다 다른 사례의 기록이 섞였음)."""
+    rest = {k: case.get(k) for k in CASE_FIELDS}
+    body = mask(case["text"], case["inputs"])["masked_text"] + "\n" + json.dumps(rest, ensure_ascii=False, sort_keys=True,
+                                                                                 default=str)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
 def check_texts(cases: list[dict], out_dir: Path, records_path: Path) -> None:
@@ -286,7 +294,7 @@ def check_texts(cases: list[dict], out_dir: Path, records_path: Path) -> None:
     now = {c["id"]: text_mark(c) for c in cases}
     changed = sorted(i for i in done & now.keys() if i in marks and marks[i] != now[i])
     if changed:
-        raise SystemExit(f"기록이 있는 사례의 글이 바뀌었습니다: {changed[:5]}. --out으로 새 폴더에 돌리세요")
+        raise SystemExit(f"기록이 있는 사례의 글·입력·답·고정 결과가 바뀌었습니다: {changed[:5]}. --out으로 새 폴더에 돌리세요")
     path.write_text(json.dumps({**marks, **now}, indent=1), encoding="utf-8")
 
 

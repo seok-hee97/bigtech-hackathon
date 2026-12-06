@@ -19,8 +19,8 @@ from agent import rag, rules, score
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, fake_names, load_claude, load_kcelectra
 from agent.nodes import answer_problem
-from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, result_line, screen_text, unmask,
-                           unsure_line)
+from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, md_plain, result_line, screen_text,
+                           unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
 from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
 from agent.tools import Tools, mofa_page, tool_mode
@@ -101,7 +101,9 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
         run_baseline(ss, text, inputs, situations)
         return
     ss.last_text = text
-    example = next((e for e in EXAMPLES.values() if e["text"] == text.strip()), None)
+    # 글과 따로 넣은 입력이 모두 같을 때만 예시의 고정 결과를 씀 (입력을 바꾸면 고정 결과가 맞지 않음, 2026-12-06 코드 검토)
+    example = next((e for e in EXAMPLES.values()
+                    if e["text"] == text.strip() and same_inputs(e["inputs"], inputs)), None)
     # TOOL_MODE=fixed에서 예시가 아닌 글은 고정 결과가 없어 조사 단계에서 오류로 멈췄음 (2026-12-06 검토) → 그 글만 실제 조회
     ss.tools_mode = "live" if tool_mode() == "fixed" and example is None else tool_mode()
     ss.graph = new_graph(ss.tools_mode)
@@ -109,6 +111,13 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     first = {"raw_text": text, "inputs": inputs, "situations": situations,
              "mode": system_mode(), "choose_mode": choose_mode()}
     advance(ss, first)
+
+
+def same_inputs(a: dict, b: dict) -> bool:
+    def norm(x: dict) -> dict:
+        return {"links": [s.strip() for s in x.get("links", []) if s.strip()],
+                **{k: (x.get(k) or "").strip() for k in ("company", "biz_no", "country")}}
+    return norm(a) == norm(b)
 
 
 def advance(ss, value) -> None:
@@ -274,7 +283,9 @@ SHOWN_SOURCES = 3  # 실제 웹 검색은 결과 URL을 15개까지 돌려줘 �
 
 def source_links(sources: list[dict], limit: int | None = None) -> str:
     shown = sources if limit is None else sources[:limit]
-    out = " · ".join(f"[{s['name']}]({s['url']})" if s["url"].startswith("http") else s["name"] for s in shown)
+    # 웹 검색 결과의 제목에 든 '[', '*' 같은 기호가 링크를 깨지 않게 글자 그대로, 주소의 괄호·빈칸은 부호로 (2026-12-06 코드 검토)
+    out = " · ".join(f"[{md_plain(s['name'])}]({s['url'].replace('(', '%28').replace(')', '%29').replace(' ', '%20')})"
+                     if s["url"].startswith("http") else md_plain(s["name"]) for s in shown)
     return out + (f" 외 {len(sources) - len(shown)}건" if len(sources) > len(shown) else "")
 
 

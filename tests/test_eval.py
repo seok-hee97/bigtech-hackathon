@@ -95,6 +95,7 @@ def test_middle_dot_normalized(tmp_path):
     ({"text": EX1["text"] + " 자세한 건 https://jobs-example.top/apply 참고"}, "열리는 도구의 고정 결과가 없음"),
     ({"gold": {**S1["gold"], "factors": [{"name": "사기 보도", "from": ["글"], "evidence": "카톡"}]}}, "14개 중 하나"),
     ({"text": EX1["text"] + " 가" * 2100}, "너무 깁니다"),  # 화면과 같은 글 확인 (시험 중에 멈추지 않게 미리)
+    ({"gold": {**S1["gold"], "factors": [{"name": "돈 먼저 요구", "from": ["도구"]}]}}, "조사 요소 7개"),
 ])
 def test_invalid_rows(tmp_path, change, message):
     with pytest.raises(ValueError, match=message):
@@ -144,6 +145,15 @@ def test_written_kisa_hit_rejected(tmp_path):
     row = {**S2, "fixed_results": {**EX2["fixed_results"], "check_url": url}}
     with pytest.raises(ValueError, match="KISA"):
         load(write(tmp_path, row), strict=False)
+
+
+def test_empty_real_result_rejected_when_strict(tmp_path):
+    """빈 real 결과는 고정 모드에서 깨끗한 조사로 계산되므로 시험 전에 막음 (eval.fixed가 채움, 2026-12-06 코드 검토)."""
+    row = {**S1, "result_source": {"check_company": "real", "search_web": "written"},
+           "fixed_results": {**EX1["fixed_results"], "check_company": {}}}
+    load(write(tmp_path, row), strict=False)  # 채우기 전에는 읽힘
+    with pytest.raises(ValueError, match="real인데 고정 결과가 비었음"):
+        load(write(tmp_path, row), strict=True, sets=("tune",))
 
 
 def test_duplicate_id(tmp_path):
@@ -532,15 +542,27 @@ def test_factor_f1_other_skips_steps_not_taken_after_high():
     high = rec("B", "c1", "높음", factors=found, actions=[{"action": "check_url"}])
     f = M.factor_f1({"c1": high}, gold, text=False)
     assert (f["TP"], f["FP"], f["FN"]) == (1, 0, 1)  # 상황은 늘 셈. 묻지 않은 답, 하지 않은 check_company·search_web은 뺌
-    asked = rec("B", "c1", "높음", factors=found, actions=["ask_user", "check_url", "check_company"])  # 시간 기록 모양
+    asked = rec("B", "c1", "높음", factors=found, actions=["ask_user", "check_url", "check_company"],  # 시간 기록 모양
+                answers={"q_courier": ["아니요"]})
     f = M.factor_f1({"c1": asked}, gold, text=False)
     assert (f["TP"], f["FP"], f["FN"]) == (1, 0, 2)  # 물었으면 답 요소는 놓침. search_web을 안 해 '회사 실체'는 뺌
     nts = rec("B", "c1", "높음", actions=["check_company"], factors=[
         {"name": "회사 실체 확인 안 됨", "grade": "보통", "sources": ["도구"], "tools": ["check_company"], "evidence": []}])
     assert M.factor_f1({"c1": nts}, gold, text=False)["TP"] == 1  # 찾았으면 하지 않은 조사가 있어도 맞힘
-    low = rec("B", "c1", "주의", factors=found, actions=[{"action": "check_url"}])
+    low = rec("B", "c1", "주의", factors=found, actions=[{"action": "check_url"}], type="현금 수거·전달")
     f = M.factor_f1({"c1": low}, gold, text=False)
-    assert (f["TP"], f["FP"], f["FN"]) == (1, 0, 3)  # '높음'이 아니면 모두 셈
+    assert (f["TP"], f["FP"], f["FN"]) == (1, 0, 3)  # '높음'이 아니면 모두 셈 (고른 유형의 질문으로 답 요소가 나옴)
+
+
+def test_factor_f1_other_counts_answer_factor_only_for_question_that_gives_it():
+    """그래프는 고른 유형의 질문 하나만 물음: 그 질문으로 나올 수 없는 답 요소는 놓침이 아님 (2026-12-06 코드 검토, t1_n08)."""
+    gold = {"n8": {"scam": False, "type": "모름", "factors": [{"name": "지원하지 않은 회사의 연락", "from": ["답"]}]}}
+    unknown = rec("B", "n8", "낮음", type="모름", actions=["ask_user"], answers={"q_unknown": ["없음"]})
+    assert M.factor_f1({"n8": unknown}, gold, text=False)["FN"] == 0  # q_unknown으로는 나올 수 없음
+    fake = rec("B", "n8", "낮음", type="채용 사칭·정보 탈취", actions=["ask_user"], answers={"q_fake": ["해당 없음"]})
+    assert M.factor_f1({"n8": fake}, gold, text=False)["FN"] == 1  # q_fake를 물었는데 요소가 없음
+    no_ask = rec("B", "n8", "주의", type="채용 사칭·정보 탈취")
+    assert M.factor_f1({"n8": no_ask}, gold, text=False)["FN"] == 1  # 묻지 않았으면 고른 유형의 질문으로 봄
 
 def test_branches_reference():
     """대응: 상황의 자동 참고 값. A·B는 대응 표의 칸, C는 낱말."""
@@ -572,6 +594,9 @@ def test_extract_numbers_urls_laws():
     assert got["law"] == ["직업안정법 제32조", "형법 제347조", "전자금융거래법 제6조 제3항", "통신사기피해환급법 제17조의2"]
     assert M.extract("근거: 전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 제3조")["law"] == [
         "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 제3조"]
+    # 2026-12-06 코드 검토: 조사가 붙은 주소, 하위 도메인, 법 조항의 숫자
+    assert M.extract("0404.go.kr로 확인, www.ecrm.police.go.kr에 신고")["url"] == ["0404.go.kr", "www.ecrm.police.go.kr"]
+    assert M.extract("근로기준법 제109조, 제114조, 하루 150km")["phone"] == []
     assert M.check_items("02-1234-5678 / fake-help.com, / 1332") == [
         "02-1234-5678 (표에 없음)", "1332", "fake-help.com (표에 없음)"]
     c = rec("C", "s1", "주의", response=[{"할일": "내지 않기", "연락처": "1350", "근거": "직업안정법 제32조"}])
@@ -874,8 +899,14 @@ def test_changed_text_with_records_stops(tmp_path):
     out = tmp_path / "out"
     run_all(cs, 1, out, FakeClaude(), None, systems=("B",))
     run_all(cs, 1, out, FakeClaude(), None, systems=("B",))  # 같은 글이면 이어 돌림
-    with pytest.raises(SystemExit, match="글이 바뀌었습니다"):
+    with pytest.raises(SystemExit, match="고정 결과가 바뀌었습니다"):
         run_all([{**cs[0], "text": cs[0]["text"] + " 고친 문장"}], 1, out, FakeClaude(), None, systems=("B",))
+    with pytest.raises(SystemExit, match="고정 결과가 바뀌었습니다"):  # 글이 같아도 고정 결과·근무 국가를 고치면 멈춤
+        run_all([{**cs[0], "fixed_results": {**cs[0]["fixed_results"], "check_url": {"x": 1}}}], 1, out, FakeClaude(),
+                None, systems=("B",))
+    with pytest.raises(SystemExit, match="고정 결과가 바뀌었습니다"):
+        run_all([{**cs[0], "inputs": {**cs[0]["inputs"], "country": "캄보디아"}}], 1, out, FakeClaude(), None,
+                systems=("B",))
 
 
 def test_changed_public_text_with_records_stops(tmp_path):
@@ -885,7 +916,7 @@ def test_changed_public_text_with_records_stops(tmp_path):
             "inputs": {}, "situations": [{"name": "연락만 받음"}], "answers": {}, "fixed_results": {}}
     gold = {"jobalio:7": {"scam": False, "type": None, "factors": []}}
     R.run_public([case], gold, tmp_path, FakeClaude())
-    with pytest.raises(SystemExit, match="글이 바뀌었습니다"):  # 잡알리오 글을 다시 만든 뒤 같은 T2 폴더
+    with pytest.raises(SystemExit, match="고정 결과가 바뀌었습니다"):  # 잡알리오 글을 다시 만든 뒤 같은 T2 폴더
         R.run_public([{**case, "text": case["text"] + " 우대: 없음"}], gold, tmp_path, FakeClaude())
 
 
@@ -976,6 +1007,14 @@ def test_tables_have_plan_columns_mean_worst_and_human_scores():
     assert "| 참고: 무작위 막기 (계산) |" in text and "| 참고: 로컬 모델만 (KcELECTRA) |" in text
     assert "| A | " in text and "| 1.00 (합 1) | 100.0% | 0.00 (합 0) | 0.0% | 100.0% |" in text
     assert "필수조치 κ 1.00 / 일치율 100.0%" in text and "**최종 구성: B**" in text
+
+
+def test_local_only_row_uses_cases_recorded_for_b():
+    """'로컬 모델만' 행도 B 1회차에 기록된 사례로만 셈 (errors.jsonl로 빠진 사례는 뺌, 2026-12-06 코드 검토)."""
+    runs = [rec(s, c, "낮음") for s in ("A", "B", "B-fixed", "C") for c in ("s1", "n1", "n2")]  # s2는 기록 없음
+    out = M.report(runs, GOLD, {}, 0.5, local={"kcelectra": ({"s1": 0.9, "s2": 0.9, "n1": 0.1, "n2": 0.1}, 0.5)})
+    row = out["detection"]["local_kcelectra"]
+    assert row["TP"] + row["FN"] == 1 and any("1건은 뺌" in w for w in out["warnings"])
 
 
 # ── Claude API 오류는 다시 돌리고, 분석 실패와 안정성, 회차 수 (2026-12-06 검토) ──

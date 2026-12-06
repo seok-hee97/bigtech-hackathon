@@ -162,6 +162,15 @@ def test_time_limit():
     assert graph.get_state(cfg).next == () and actions(out) == ["analyze"]
 
 
+def test_few_seconds_left_goes_to_respond():
+    import time
+    from agent.nodes import MIN_LEFT, over_time
+    cfg = {"configurable": {"time_limit": 40}}
+    assert over_time({"started_at": time.monotonic() - (40 - MIN_LEFT + 1)}, cfg)  # 4초 남음 → 대응으로
+    assert not over_time({"started_at": time.monotonic() - 20}, cfg)
+    assert not over_time({"started_at": time.monotonic() - 100}, {"configurable": {"time_limit": None}})
+
+
 def test_fixed_result_missing_stops():
     example = {**EX2, "fixed_results": {}}
     graph, cfg, start, _ = make(example)

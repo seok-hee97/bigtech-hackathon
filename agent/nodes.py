@@ -219,9 +219,12 @@ def conf(config: RunnableConfig | None) -> dict:
     return (config or {}).get("configurable") or {}
 
 
+MIN_LEFT = 5.0  # 남은 시간이 이보다 짧으면 다음 조사를 시작하지 않고 대응으로 (고르기·조사·대응이 40초를 넘기지 않게, 2026-12-06 코드 검토)
+
+
 def over_time(state: dict, config: RunnableConfig | None) -> bool:
     left = time_left(state, conf(config))
-    return left is not None and left < 0
+    return left is not None and left < MIN_LEFT
 
 
 def after_score(state: dict, config: RunnableConfig) -> str:

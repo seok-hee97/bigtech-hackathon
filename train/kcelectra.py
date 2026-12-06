@@ -196,10 +196,16 @@ def check_retrain(models: Path = MODELS, data: Path = DATA, prob=None) -> dict:
 
         prob = KcElectra(models / "kcelectra").prob
     tune_normal = [prob(r["text"]) for r in sets["tune"] if r["label"] == 0]
-    now = threshold_for([tune_normal, [prob(r["text"]) for r in sets["normal50"]]])
+    n50 = [prob(r["text"]) for r in sets["normal50"]]
+    now = threshold_for([tune_normal, n50])
     saved = load_threshold(models / "threshold.json")
+    # 저장된 기준값으로 정상 글이 실제로 몇 %나 걸리는지도 봄 (2026-12-06 코드 검토: 높은 확률이 1e-8 간격으로 몰려 있어
+    # 다시 계산한 값과의 차이만 보면 5%를 넘는 것을 놓칠 수 있음)
+    over = {name: sum(x >= saved for x in probs) / len(probs) for name, probs in (("tune", tune_normal), ("normal50", n50))
+            if probs}
     return {"same_train": same_train, "compared_by": by, "removed": removed, "threshold": now,
-            "saved_threshold": saved, "same_threshold": abs(now - saved) < 1e-6}
+            "saved_threshold": saved, "over_saved": over,
+            "same_threshold": abs(now - saved) < 1e-6 and all(v <= FP_RATE for v in over.values())}
 
 
 def by_source(sets: dict[str, list[dict]]) -> dict[str, dict[str, int]]:
@@ -329,8 +335,11 @@ def main() -> None:
     if args.check:
         r = check_retrain(args.out)
         print(f"학습 쪽 글 ({r['compared_by']}로 비교): {'학습 때와 같음' if r['same_train'] else '학습 때와 다름'} {r['removed']}")
+        if r["compared_by"] == "건수":
+            print("  (report.json에 train_ids가 없어 건수로만 비교: 같은 건수로 다른 글이 들어간 것은 알 수 없음)")
+        over = ", ".join(f"{k} {v:.0%}" for k, v in r["over_saved"].items())
         print(f"기준값: 지금 정상 글로 {r['threshold']:.10f}, 저장된 값 {r['saved_threshold']:.10f}"
-              f" ({'같음' if r['same_threshold'] else '다름'})")
+              f" ({'같음' if r['same_threshold'] else '다름'}). 저장된 값 이상인 정상 글: {over} (5% 이하여야 함)")
         if r["same_train"] and r["same_threshold"]:
             print("다시 학습하지 않아도 됩니다")
             return
