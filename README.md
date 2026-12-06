@@ -192,6 +192,36 @@ mkdir -p data/synthetic/rejected && mv data/synthetic/extra.jsonl data/synthetic
 python -c "import time; from agent.models import KcElectra; m = KcElectra(); t = time.time(); print(m.prob('재택 부업 수당 당일 지급 카톡 [메신저1]'), m.threshold, round(time.time() - t, 2), '초')"
 ```
 
+### 추가 학습 2 (2026-12-07, 쓰지 않음)
+
+Law&Order의 다른 분류(불법대출·지인사칭 등으로 신고된 글)에 섞인 구인·부업·계좌 매입 글을 학습 쪽에만 사기로 더해 다시 학습했습니다 (기획서 6.1 '추가 학습 2', 기준은 학습 전에 적음). 표시(`data/processed/check_laworder.csv`)는 사용자 요청으로 Claude가 했습니다: 94건 중 24건은 뺐고 70건을 더했습니다.
+
+| 묶음 | 재현율 (12/6 모델 → 새) | 오경보 (12/6 모델 → 새) |
+|---|---|---|
+| 새 시험 글 (사기 20 / 정상 40) | 85.0% → 90.0% | 22.5% → 32.5% |
+| 시험 쪽 (103 / 99) | 100% → 100% | 0% → 0% |
+| T2 (100 / 99) | 100% → 100% | 0% → 0% |
+| 정상 50건 (참고) | - | 4.0% → 4.0% |
+| T1 (참고) | 75.0% → 86.1% | 0.0% → 0.0% |
+
+- **결론:** 새 시험 글의 오경보가 늘어 채택 기준에 맞지 않습니다. `models/`는 12/6 모델 그대로이고, 새 모델은 `models/candidate-2026-12-07-laworder/`에 기록으로만 둡니다.
+- **기준값:** 0.98451 → 0.63322
+- **새 오경보 4건:**
+  - 프리랜서 외주 2건은 모델이 확률을 올린 것입니다.
+  - 채용 플랫폼 알림과 설문 조사원은 기준값이 내려가서 걸린 것입니다.
+
+```bash
+# 노트북
+python -m train.laworder_extra          # data/processed/laworder_extra.jsonl + check_laworder.csv (모두 표시)
+python -m train.kcelectra --prepare && python -m train.bundle
+# RunPod (setup 뒤)
+bash train/runpod.sh final-laworder     # models/candidate-2026-12-07-laworder/
+bash train/runpod.sh back               # 노트북에서는 임시 폴더에 풀고 candidate 폴더만 models/로 옮김
+bash train/runpod.sh clean
+# 노트북
+python -m train.compare --old models --new models/candidate-2026-12-07-laworder --rule either
+```
+
 ## 폴더
 
 ```
