@@ -79,11 +79,15 @@ python -m eval.run --runs 3 --no-a --out eval/out/2026-12-06-noa   # KcELECTRA�
 python -m eval.run --runs 3 --half             # 30건 대안 (팀이 쓰는 데이터가 늦을 때, 기획서 7.3)
 python -m eval.metrics eval/out/2026-12-06      # 비교표: 기획서 표 모양은 tables.md, 자세한 값은 metrics.json (실패한 사례는 errors.jsonl, 회차가 3개가 아니면 경고)
 python -m eval.grading eval/out/2026-12-06      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항. 점수를 채운 뒤에는 다시 만들지 않음)
+python -m eval.grading eval/out/2026-12-06 --contacts   # '틀린 연락처'를 먼저: 답마다 뽑은 번호·주소·조항과 연락처 표의 용도 (grading_contacts.csv, 표에 없는 것이 위)
 python -m eval.grading eval/out/2026-12-06 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2 (eval.metrics를 다시 돌리면 tables.md에도)
 python -m eval.metrics eval/out/2026-12-06-noa  # --no-a로 돌렸으면 -noa 폴더 (eval.grading도 같은 폴더)
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
 python -m eval.run --set t2 --no-a              # KcELECTRA가 없을 때 T2: B·C만 (eval/out/{날짜}-t2-noa)
-python -m eval.metrics eval/out/2026-12-06-t2 --public   # T2·T3 폴더는 --public이 없어도 같음
+python -m eval.metrics eval/out/2026-12-06-t2 --public   # T2·T3·팀 글 폴더는 --public이 없어도 같음
+python -m eval.team --template                 # 팀이 Claude 없이 쓸 글 10건의 빈 줄 (data/eval/team.jsonl, 있으면 만들지 않음)
+python -m eval.team                            # 팀이 채운 뒤 확인: 빈칸·출처·쓴 사람(AI 아님)·사기와 정상·Claude 글과 85% 이상 비슷함
+python -m eval.run --set team                  # 팀 글을 T2와 같은 방법으로 (B 조사 끔, C, 로컬 모델만. eval/out/{날짜}-team)
 python -m eval.posthoc eval/out/2026-12-06 eval/out/2026-12-06-t2   # 사후 계산 '최소 주의' (API를 부르지 않음, 결정 규칙에 쓰지 않음. 기획서 6.2)
 python -m eval.t3 --download                    # SCAMBENCH 전체, T3는 Employment만 (.env의 HF_TOKEN, 이용 조건 동의 뒤)
 python -m eval.run --set t3                     # T3: 사기·정상 각 200건 (--source emscad, --rewrite: 단서를 지운 글이 있는 사기만)
@@ -125,7 +129,7 @@ python -m train.bundle                  # data/bundle/runpod_upload.tar.gz → R
 
 `--check`는 학습 쪽 글(85% 이상 비슷한 글과 T1 정상 기관의 공고를 뺀 뒤)이 학습 때와 같은지, 지금 정상 글로 다시 계산한 기준값이 저장된 값과 같고 저장된 값 이상인 정상 글이 5% 이하인지 봅니다. 둘 다 같으면 "다시 학습하지 않아도 됩니다"로 끝나고, 다르면 멈춥니다. 그때만 RunPod에서 `final`을 다시 합니다.
 
-RunPod (RTX 3090 24GB. 이미지의 torch(CUDA 판)가 있으면 `setup`이 그대로 둠):
+RunPod (RTX 3090 24GB. 이미지의 torch(CUDA 판)가 있으면 `setup`이 그대로 둠. 이미지가 시스템 pip 설치를 막으면(Ubuntu 24.04의 `externally-managed-environment`) `setup`이 그 torch가 보이는 `/workspace/venv`(`--system-site-packages`)를 만들고, 다른 단계도 자동으로 그것을 씀. `python -m ...`을 직접 돌릴 때는 먼저 `. /workspace/venv/bin/activate`):
 
 ```bash
 mkdir -p /workspace/app && tar xzf /workspace/runpod_upload.tar.gz -C /workspace/app && cd /workspace/app
