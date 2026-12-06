@@ -38,6 +38,8 @@ def test_example_1_question_then_result(app):
     assert "강한 요소 '현금 수거·전달' (사용자 답) → 높음" in page  # 기획서 4.1의 예시 1
     assert "거래 중단 및 검증: 현금 수거·전달" in page
     assert "q_courier" not in page and "근거: 질문 “모르는 사람에게서" in page  # 내부 질문 이름은 보이지 않음
+    shown = next(m.value for m in app.markdown if "<mark" in m.value)  # 받은 글: 마크다운 기호는 글자 그대로
+    assert shown.startswith("<div>") and not set("_[]~*$") & set(shown.replace("<mark title=", ""))
     assert "법률 자문이 아닙니다" in " ".join(c.value for c in app.caption)
 
 
@@ -60,7 +62,55 @@ def test_example_2_reaches_question_after_tools(app):
 def test_answer_with_exclusive_button_is_blocked(app):
     submit(app, "tune_example_1")
     app.multiselect(key="answer_multi").select("현금·물건 전달").select("모르겠음").run()
-    assert app.button(key="answer").disabled and app.warning
+    assert app.button(key="answer").disabled
+    assert "'모르겠음'는 다른 답과 함께 고를 수 없습니다" in [w.value for w in app.warning]
+
+
+def test_fake_models_and_tool_mode_are_shown(app):
+    # 가짜 모델이면 모든 화면 위에 알림, 고정 결과 모드는 입력 화면에 한 줄 (2026-12-06 검토)
+    assert any("시험용 가짜 모델로 실행 중" in w.value for w in app.warning)
+    assert any(c.value.startswith("시연 모드: 예시 글은 정해진 조사 결과") for c in app.caption)
+
+
+def test_other_text_in_fixed_mode_is_checked_live(app, monkeypatch):
+    # TOOL_MODE=fixed에서 예시가 아닌 글: 고정 결과가 없어 'FixedResultMissing'으로 멈추고 글이 지워졌음 (2026-12-06 검토)
+    import requests
+
+    def offline(*args, **kwargs):
+        raise requests.ConnectionError("시험: 네트워크 없음")
+
+    monkeypatch.setattr(requests.Session, "request", offline)
+    text = "[Web발신] 재택 알바 모집 10~18시, 월 250~300만원. 회사 oo물류 대리 카톡 abc_123으로 문의"
+    app.text_area(key="text").input(text).run()
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    assert not app.exception and not app.error
+    assert app.session_state.tools_mode == "live"
+    while app.session_state.phase == "question":
+        app.button(key="skip").click().run()
+    assert app.session_state.phase == "done" and not app.error
+    page = " ".join(m.value for m in app.markdown)
+    assert "10&#126;18시" in page and "10~18시" not in page  # 받은 글의 '~'가 취소선이 되지 않게
+    captions = " ".join(c.value for c in app.caption)
+    assert "정해진 결과 (시연용)" not in captions
+
+
+def test_text_is_kept_after_error(app, monkeypatch):
+    # 질문에 답한 뒤 실행 중 오류로 입력 화면에 돌아오면 글 칸이 비어 있었음 (2026-12-06 검토) → 넣었던 글을 다시 채움
+    import agent.nodes
+    from agent.models import EXAMPLES
+
+    submit(app, "tune_example_1")
+    assert app.session_state.phase == "question"
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("시험 오류")
+
+    monkeypatch.setattr(agent.nodes, "parse_answer", broken)
+    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "input" and "시험 오류" in app.error[0].value
+    assert app.text_area(key="text").value == EXAMPLES["tune_example_1"]["text"]
 
 
 def test_needs_consent_and_text(app):

@@ -7,7 +7,6 @@ KcELECTRA는 st.cache_resource로 한 번만 올립니다. 질문에 답하면 C
 
 from __future__ import annotations
 
-import html
 import os
 import re
 import time
@@ -18,13 +17,13 @@ from langgraph.types import Command
 
 from agent import rag, rules, score
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
-from agent.models import EXAMPLES, ClaudeFailed, load_claude, load_kcelectra
+from agent.models import EXAMPLES, ClaudeFailed, fake_names, load_claude, load_kcelectra
 from agent.nodes import answer_problem
 from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, result_line, screen_text, unmask,
                            unsure_line)
 from agent.score import TRAVEL_NOTE
 from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
-from agent.tools import Tools, mofa_page
+from agent.tools import Tools, mofa_page, tool_mode
 
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
 DATA_SOURCES = (
@@ -45,10 +44,10 @@ def guide_index(path: str):
     return rag.Index.load(path or None)
 
 
-def new_graph():
+def new_graph(tools_mode: str | None = None):
     claude = load_claude()
     model = kcelectra() if system_mode() == "A" else None
-    return build(claude=claude, kcelectra=model, tools=Tools(claude=claude))
+    return build(claude=claude, kcelectra=model, tools=Tools(mode=tools_mode, claude=claude))
 
 
 def state():
@@ -58,6 +57,7 @@ def state():
     ss.setdefault("config", None)
     ss.setdefault("shown_at", 0.0)
     ss.setdefault("error", "")
+    ss.setdefault("last_text", "")
     return ss
 
 
@@ -99,9 +99,12 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     if system_mode() == "C":
         run_baseline(ss, text, inputs, situations)
         return
-    ss.graph = new_graph()
-    fixed = next((e["fixed_results"] for e in EXAMPLES.values() if e["text"] == text.strip()), {})
-    ss.config = run_config(str(uuid.uuid4()), fixed_results=fixed)
+    ss.last_text = text
+    example = next((e for e in EXAMPLES.values() if e["text"] == text.strip()), None)
+    # TOOL_MODE=fixed에서 예시가 아닌 글은 고정 결과가 없어 조사 단계에서 오류로 멈췄음 (2026-12-06 검토) → 그 글만 실제 조회
+    ss.tools_mode = "live" if tool_mode() == "fixed" and example is None else tool_mode()
+    ss.graph = new_graph(ss.tools_mode)
+    ss.config = run_config(str(uuid.uuid4()), fixed_results=example["fixed_results"] if example else {})
     first = {"raw_text": text, "inputs": inputs, "situations": situations,
              "mode": system_mode(), "choose_mode": choose_mode()}
     advance(ss, first)
@@ -159,7 +162,11 @@ def input_view(ss) -> None:
         if col.button(f"예시 {key[-1]} 넣기", key=f"example_{key}"):
             st.session_state.text = ex["text"]
             st.session_state.company = ex["inputs"]["company"]
+    if line := mode_line():
+        st.caption(line)
     capture_view(ss)
+    if ss.error and not st.session_state.get("text"):  # 질문 뒤에 오류가 나면 글 칸이 비어 있었음 (2026-12-06 검토)
+        st.session_state.text = ss.last_text
     text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160)
     st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가립니다. 사람 이름은 모두 가릴 수 없으니 "
                "**이름은 지우고 넣어 주세요.**")
@@ -182,6 +189,20 @@ def input_view(ss) -> None:
                   "biz_no": biz_no.strip(), "country": country.strip()}
         start(ss, text, inputs, situations)
         st.rerun()
+
+
+def mode_line() -> str:
+    """지금 조사 도구가 어떻게 도는지 (TOOL_MODE). 실제 조회일 때는 적지 않음."""
+    return {"fixed": "시연 모드: 예시 글은 정해진 조사 결과를 쓰고, 다른 글은 실제로 조회합니다.",
+            "off": "조사 도구를 끈 모드입니다 (TOOL_MODE=off): 회사·링크·해외 근무지를 조회하지 않습니다."}.get(tool_mode(), "")
+
+
+def fake_banner() -> None:
+    """가짜 모델로 돌 때 모든 화면 위에 알림 (.env의 FAKE_MODELS가 남아 있으면 실제 시연에서 알아챌 수 있게)."""
+    names = fake_names()
+    if names:
+        st.warning(f"시험용 가짜 모델로 실행 중입니다 ({', '.join(sorted(names))}). 결과는 실제 분석이 아닙니다 "
+                   "(.env의 FAKE_MODELS).")
 
 
 # ── 질문 ─────────────────────────────────────────────────
@@ -226,11 +247,20 @@ def highlighted(masked_text: str, factors: dict, redaction_map: dict) -> str:
     for start, stop, name in sorted(spans):
         if start < end:  # 겹치면 앞의 것만
             continue
-        out += [html.escape(shown[end:start]),
-                f"<mark title='{html.escape(name)}'>{html.escape(shown[start:stop])}</mark>"]
+        out += [html_text(shown[end:start]),
+                f"<mark title='{html_text(name)}'>{html_text(shown[start:stop])}</mark>"]
         end = stop
-    out.append(html.escape(shown[end:]))
-    return "".join(out).replace("\n", "<br>")
+    out.append(html_text(shown[end:]))
+    return "<div>" + "".join(out).replace("\n", "<br>") + "</div>"
+
+
+# 받은 글을 글자 그대로: HTML 기호와 마크다운 기호를 한 글자씩 문자 참조로 (2026-12-06 검토: '10~18시, 월 250~300만원'이
+# 취소선으로 보임). html.escape 뒤에 바꾸면 '&#x27;'의 '#'까지 바뀌므로 한 번에. <div>로 감싸 줄 첫머리도 목록이 되지 않게
+HTML_TEXT = {c: f"&#{ord(c)};" for c in "&<>\"'\\`*_~$[]|#+-.!(){}:"}
+
+
+def html_text(text: str) -> str:
+    return "".join(HTML_TEXT.get(c, c) for c in text)
 
 
 SHOWN_SOURCES = 3  # 실제 웹 검색은 결과 URL을 15개까지 돌려줘 한 줄이 길어짐 (실제 Claude 시연, 2026-12-06)
@@ -358,6 +388,7 @@ def footer() -> None:
 
 
 ss = state()
+fake_banner()
 if ss.phase == "question":
     question_view(ss)
 elif ss.phase == "done":

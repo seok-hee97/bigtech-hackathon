@@ -178,8 +178,19 @@ def test_screen_text_for_result_screen():
     rmap = {"[링크1]": url, "[메신저1]": "oo_hr77"}
     assert screen_text("[링크1: oo-recruit-hr.com]의 도메인 ≠ 공식 도메인", rmap) == f"[{url}]({url})의 도메인 ≠ 공식 도메인"
     reason = screen_text("링크1(oo-recruit-hr.com)이 회사 것인지 확인. 카톡 메신저1로 연락.", rmap)
-    assert reason == f"[{url}]({url})이 회사 것인지 확인. 카톡 oo_hr77로 연락."
+    assert reason == f"[{url}]({url})이 회사 것인지 확인. 카톡 oo\\_hr77로 연락."  # '_'는 기울임이 되지 않게
     assert screen_text("링크10은 다른 것", rmap) == "링크10은 다른 것"  # 없는 표시는 그대로
     answer = screen_text("질문 q_courier: 현금·물건 전달", rmap)
     assert "q_courier" not in answer and answer.startswith("질문 “모르는 사람에게서") and answer.endswith(": 현금·물건 전달")
     assert screen_text("자세히는 https://www.fss.or.kr/a.", {}) == "자세히는 [https://www.fss.or.kr/a](https://www.fss.or.kr/a)."
+
+
+def test_screen_text_shows_markdown_signs_as_letters():
+    # 2026-12-06 검토: '10~18시, 월 250~300만원'이 취소선으로 보임. 주소의 '_'·'~'는 링크 글에서만 막고 주소는 그대로
+    from agent.privacy import md_plain, screen_text
+
+    assert screen_text("근무 10~18시, 월 250~300만원", {}) == "근무 10\\~18시, 월 250\\~300만원"
+    assert screen_text("수당 $50 * 2, [필독] <급구>", {}) == "수당 \\$50 \\* 2, \\[필독\\] \\<급구\\>"
+    assert md_plain("- 첫 줄\n1. 둘째\n# 셋째") == "\\- 첫 줄\n1\\. 둘째\n\\# 셋째"
+    url = "https://a.example.com/x_y~z"
+    assert screen_text(f"주소 {url}의 글", {}) == f"주소 [https://a.example.com/x\\_y\\~z]({url})의 글"

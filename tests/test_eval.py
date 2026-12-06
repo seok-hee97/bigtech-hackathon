@@ -949,3 +949,80 @@ def test_tables_have_plan_columns_mean_worst_and_human_scores():
     assert "| 참고: 무작위 막기 (계산) |" in text and "| 참고: 로컬 모델만 (KcELECTRA) |" in text
     assert "| A | " in text and "| 1.00 (합 1) | 100.0% | 0.00 (합 0) | 0.0% | 100.0% |" in text
     assert "필수조치 κ 1.00 / 일치율 100.0%" in text and "**최종 구성: B**" in text
+
+
+# ── Claude API 오류는 다시 돌리고, 분석 실패와 안정성, 회차 수 (2026-12-06 검토) ──
+
+
+class FlakyClaude(FakeClaude):
+    """처음 bad번의 분석이 API 오류 (529 과부하처럼). 그 뒤는 가짜 모델의 답."""
+
+    def __init__(self, bad: int):
+        super().__init__()
+        self.bad = bad
+
+    def analyze(self, user, timeout=8):
+        from agent.models import ClaudeFailed
+
+        if self.bad > 0:
+            self.bad -= 1
+            self.calls.append("analyze")
+            raise ClaudeFailed("API 오류 (OverloadedError)")
+        return super().analyze(user, timeout)
+
+
+def test_api_error_case_is_run_again(tmp_path, monkeypatch):
+    from agent.models import FakeKcElectra
+    from eval import run as R
+
+    monkeypatch.setattr(R, "RETRY_WAITS", (0, 0))
+    out = tmp_path / "out"
+    run_all([cases(tmp_path)["tune_example_1"]], 1, out, FlakyClaude(bad=1), FakeKcElectra())
+    recs = M.load_records(out / "records.jsonl")
+    assert [r["system"] for r in recs] == ["B", "B-fixed", "A", "C"]  # '확인 부족' 기록 없이 다시 돌린 한 벌만
+    assert not any("API 오류" in n for r in recs for n in r["notes"]) and recs[0]["level"] == "높음"
+    assert not (out / "errors.jsonl").exists()
+
+
+def test_api_error_that_stays_goes_to_errors(tmp_path, monkeypatch):
+    from agent.models import FakeKcElectra
+    from eval import run as R
+
+    monkeypatch.setattr(R, "RETRY_WAITS", (0, 0))
+    claude = FlakyClaude(bad=99)
+    out = tmp_path / "out"
+    run_all([cases(tmp_path)["tune_example_1"]], 1, out, claude, FakeKcElectra())
+    assert claude.calls.count("analyze") == 3  # 처음 + 두 번 다시
+    error = json.loads((out / "errors.jsonl").read_text(encoding="utf-8"))
+    assert "ApiTrouble" in error["error"] and "B: 분석 실패 (API 오류 (OverloadedError))" in error["error"]
+    assert not (out / "records.jsonl").exists()  # 다시 돌리면 이 사례만 다시 함
+
+
+def test_public_retry_starts_a_new_thread(tmp_path, monkeypatch):
+    # T2·T3는 그래프 하나를 같이 쓰므로, 같은 스레드로 다시 돌리면 앞 시도의 '분석 실패' note가 남음
+    from eval import run as R
+
+    monkeypatch.setattr(R, "RETRY_WAITS", (0,))
+    case = {"id": "x1", "text": "재택 부업 하루 30분 수당 당일 지급 카톡 문의 바로 시작 가능", "inputs": {},
+            "situations": [{"name": "연락만 받음"}], "answers": {}, "fixed_results": {}}
+    out = tmp_path / "t2"
+    R.run_public([case], {"x1": {"scam": True, "type": None, "factors": []}}, out, FlakyClaude(bad=1))
+    b, c = M.load_records(out / "records.jsonl")
+    assert b["system"] == "B" and not any(n.startswith("분석 실패") for n in b["notes"])
+    assert b["counts"]["claude"] == 1
+
+
+def test_analysis_failed_stability_and_runs_warning():
+    records = [rec("B", "s1", "높음", 1), rec("B", "s2", "확인 부족", 1, notes=["분석 실패 (시간 초과)"]),
+               rec("B", "n1", "낮음", 1), rec("B", "s1", "주의", 2), rec("B", "n1", "낮음", 2)]  # s2는 2회차에 없음
+    out = M.report(records, GOLD, {}, 0.5)
+    assert out["analysis_failed"]["B"] == [1, 0]
+    assert out["stability"]["B"] == 0.5  # s1(바뀜)과 n1(같음)만. 전에는 1회차에만 있는 s2도 '같음'으로 셈
+    assert M.stability({1: {"B": {"s1": rec("B", "s1", "높음")}}, 2: {"B": {}}}, "B") == 1.0
+    assert "분석이 실패해 '확인 부족'이 된 사례 (회차마다): B 1·0" in M.tables(out)
+    warning = M.runs_warning(records, {"set": "t1"}, public=False)
+    assert "T1은 3회차인데 이 폴더의 회차는 [1, 2] (2개)" in warning
+    three = records + [rec("B", "s1", "높음", 3)]
+    assert M.runs_warning(three, {"set": "t1"}, False) == ""
+    assert M.runs_warning(records, {"set": "tune"}, False) == "" and M.runs_warning(records, {"set": "t2"}, True) == ""
+    assert M.runs_warning(records, {"set": "t1", "fake": True}, False) == ""

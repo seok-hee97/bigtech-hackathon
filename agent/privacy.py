@@ -59,6 +59,14 @@ BARE_URL = re.compile(  # 앞의 '.'은 도메인의 일부일 때만 막음 (".
     rf"(?i)(?<![A-Za-z0-9@_\-/])(?<![A-Za-z0-9]\.)(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
     rf"(?::\d{{2,5}})?(?:/{_URL_CHARS}*)?"
 )
+# 'http://' 없이 쓴 한글 도메인 ("국민채용공고.com/apply?id=hong12", 2026-12-06 검토). BARE_URL은 영문 도메인만이라 빠졌음.
+# 한글이 든 이름 칸이 있고 끝이 자주 쓰는 접미사일 때만 (문장의 '…했어요.kr' 같은 우연을 줄임). 낱말 중간에서는
+# 시작하지 않으므로 한글에 붙여 쓴 주소("홈페이지국민채용.com")는 그 낱말 전체를 가림
+_KO_TLDS = r"(?:co\.kr|or\.kr|go\.kr|ac\.kr|ne\.kr|re\.kr|com|net|org|kr|shop|site|xyz|me|info|biz|io|한국)"
+KO_BARE_URL = re.compile(
+    rf"(?i)(?<![A-Za-z0-9가-힣@_\-/.])(?=[가-힣a-z0-9.-]*[가-힣])(?:[가-힣a-z0-9](?:[가-힣a-z0-9-]{{0,61}}[가-힣a-z0-9])?\.)+"
+    rf"{_KO_TLDS}(?![A-Za-z0-9가-힣-])(?::\d{{2,5}})?(?:/{_URL_CHARS}*)?"
+)
 _URL_TAIL = ".,;:!?)]}([{'\""  # 끝에 붙은 문장부호·여는 괄호는 주소가 아님 ("kakao.01(상담")
 # 붙어 쓴 주소 나누기: "co.krhttp://", "#1https://", "ID:sft28http://" → 앞에 띄어쓰기
 # 오타 'hhttp://'의 둘째 h에서 나누지 않게, 앞 글자가 글 첫머리나 기호 뒤의 h이면 건너뜀
@@ -221,7 +229,7 @@ class _Masker:
             return self.put_link(url) + m.group()[len(url):]
 
         text = GLUED_URL.sub(r" \1", text)
-        return BARE_URL.sub(bare, URL.sub(scheme, text))
+        return BARE_URL.sub(bare, KO_BARE_URL.sub(bare, URL.sub(scheme, text)))
 
     def numbers(self, text: str) -> str:
         text = RRN.sub(lambda m: self.put("주민", _digits(m.group()), _digits(m.group())), text)
@@ -321,12 +329,24 @@ def screen_text(text: str, redaction_map: dict) -> str:
     questions = rules.questions()
     shown = SCREEN_QID.sub(lambda m: f"“{questions[m.group()]['question']}”" if m.group() in questions else m.group(),
                            shown)
-    return SCREEN_URL.sub(_link, shown)
+    out, end = [], 0
+    for m in SCREEN_URL.finditer(shown):
+        url = m.group().rstrip(".,;:!?")  # 문장 끝의 마침표는 주소가 아님
+        out += [md_plain(shown[end:m.start()]), f"[{md_plain(url)}]({url})"]
+        end = m.start() + len(url)
+    return "".join(out) + md_plain(shown[end:])
 
 
-def _link(m: re.Match) -> str:
-    url = m.group().rstrip(".,;:!?")  # 문장 끝의 마침표는 주소가 아님
-    return f"[{url}]({url})" + m.group()[len(url):]
+# 받은 글과 Claude의 문장을 마크다운이 아닌 글자 그대로 (2026-12-06 검토: '10~18시, 월 250~300만원'이 취소선으로 보임,
+# '$'는 수식, '*'·'_'는 기울임). 줄 첫머리의 '-', '1.', '#', '>'는 목록·제목·인용이 되지 않게
+MD_INLINE = re.compile(r"([\\`*_~$\[\]<>|])")
+MD_LINE_START = re.compile(r"(?m)^(\s*)(?:([-+#>])|(\d+)([.)]))")
+
+
+def md_plain(text: str) -> str:
+    text = MD_INLINE.sub(r"\\\1", text)
+    return MD_LINE_START.sub(lambda m: m.group(1) + (f"\\{m.group(2)}" if m.group(2) else f"{m.group(3)}\\{m.group(4)}"),
+                             text)
 
 
 def check_links(links: list[str]) -> list[str]:

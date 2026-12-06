@@ -17,6 +17,8 @@ python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--s
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간, 구성마다 40초 넘은 건수 (명세 9.7)
 
 고정 결과가 없는 도구가 열리면 그 사례는 errors.jsonl에 적고 다음 사례로 갑니다 (조용히 넘어가지 않음).
+Claude API 오류(과부하, 한도, 연결)가 난 사례는 '확인 부족' 결과로 적지 않고 기다렸다 그 사례를 다시 돌리며,
+그래도 나면 errors.jsonl에 적고 다음 사례로 갑니다. 다시 돌리면 그 사례만 다시 합니다.
 """
 
 from __future__ import annotations
@@ -216,6 +218,34 @@ def done_keys(path: Path, last: str = "C") -> set[tuple[int, str]]:
     return keys
 
 
+# Claude API 오류(529 과부하, 429 한도, 연결 끊김)는 시스템의 답이 아니라 그때의 서버 사정 (2026-12-06 검토).
+# 기록에 '분석 실패 (API 오류 …)'의 '확인 부족'으로 남으면 지표가 흔들리므로 그 사례를 기다렸다 다시 돌림.
+# 시간 초과(시험 30초)와 모양 오류는 시스템이 그렇게 도는 것이므로 그대로 적음
+RETRY_WAITS = (30, 60)  # 초. 다시 돌리기 전 기다림 (두 번 다시, 그래도 나면 errors.jsonl)
+
+
+class ApiTrouble(Exception):
+    """다시 돌려도 Claude API 오류가 남은 사례."""
+
+
+def api_trouble(rows: list[dict]) -> str:
+    """기록 줄의 notes에서 API 오류 하나 ('B: 분석 실패 (API 오류 (OverloadedError))'). 없으면 빈 문자열."""
+    return next((f"{r['system']}: {n}" for r in rows for n in r.get("notes", []) if "(API 오류" in n), "")
+
+
+def with_retry(attempt, label: str) -> list[dict]:
+    """attempt(n)이 돌려준 기록 줄에 API 오류가 있으면 RETRY_WAITS만큼 기다렸다 다시. 끝까지 나면 ApiTrouble."""
+    for n, wait in enumerate((*RETRY_WAITS, None)):
+        rows = attempt(n)
+        trouble = api_trouble(rows)
+        if not trouble:
+            return rows
+        if wait is None:
+            raise ApiTrouble(f"{len(RETRY_WAITS)}번 다시 돌려도 {trouble}")
+        print(f"{label}: {trouble} → {wait}초 뒤 이 사례를 다시 돌림")
+        time.sleep(wait)
+
+
 def log_error(out_dir: Path, run: int, case_id: str, error: Exception) -> None:
     with open(out_dir / "errors.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"run": run, "case": case_id, "error": f"{type(error).__name__}: {error}"},
@@ -257,8 +287,9 @@ def run_all(cases: list[dict], runs: int, out_dir: Path, claude, kcelectra, tfid
             if (run, case["id"]) in skip:
                 continue
             try:
-                rows = run_case(case, run, claude, prob.get(case["id"]), threshold, systems)
-            except FixedResultMissing as e:  # 시나리오를 고친 뒤 다시 돌리면 이 사례만 다시 함
+                rows = with_retry(lambda n: run_case(case, run, claude, prob.get(case["id"]), threshold, systems),
+                                  f"회차 {run} {case['id']}")
+            except (FixedResultMissing, ApiTrouble) as e:  # 시나리오를 고치거나 API가 돌아온 뒤 다시 돌리면 이 사례만
                 log_error(out_dir, run, case["id"], e)
                 continue
             with open(records_path, "a", encoding="utf-8") as f:
@@ -318,20 +349,25 @@ def run_public(cases: list[dict], gold: dict[str, dict], out_dir: Path, claude, 
     threshold = kcelectra.threshold if kcelectra is not None else None
     skip = done_keys(records_path)
     graph = build(claude=claude, kcelectra=None, tools=Tools(mode="off", claude=claude), checkpointer=InMemorySaver())
-    for case in cases:
-        if (1, case["id"]) in skip:
-            continue
-        cfg = run_config(f"public-{case['id']}", live=False, threshold=threshold, pay_check=pay_check)
+    def attempt(case: dict, n: int) -> list[dict]:
+        # 다시 돌릴 때는 새 스레드 (같은 스레드면 앞 시도의 notes·counts에 덧붙음)
+        cfg = run_config(f"public-{case['id']}" + (f"-retry{n}" if n else ""), live=False, threshold=threshold,
+                         pay_check=pay_check)
         start = {"raw_text": case["text"], "inputs": case["inputs"], "situations": case["situations"],
                  "mode": "B", "choose_mode": "claude"}
         t0 = time.monotonic()
+        b = finish_graph(graph, start, cfg, case["answers"])
+        return [record(b, "B", case["id"], 1, prob.get(case["id"]), threshold, time.monotonic() - t0),
+                c_record(case, 1, claude)]
+
+    for case in cases:
+        if (1, case["id"]) in skip:
+            continue
         try:
-            b = finish_graph(graph, start, cfg, case["answers"])
-        except ValueError as e:  # 글 확인에 걸림 (너무 짧거나 김). 지표에서 빠지므로 적어 둠
+            rows = with_retry(lambda n: attempt(case, n), case["id"])
+        except (ValueError, ApiTrouble) as e:  # 글 확인에 걸림 (너무 짧거나 김), API 오류. 지표에서 빠지므로 적어 둠
             log_error(out_dir, 1, case["id"], e)
             continue
-        rows = [record(b, "B", case["id"], 1, prob.get(case["id"]), threshold, time.monotonic() - t0),
-                c_record(case, 1, claude)]
         with open(records_path, "a", encoding="utf-8") as f:
             for row in rows:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")

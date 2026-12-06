@@ -47,7 +47,7 @@ python -c "from dotenv import load_dotenv; load_dotenv(); from langchain_anthrop
 streamlit run app.py
 ```
 
-`SYSTEM_MODE`로 A (에이전트 + KcELECTRA), B (에이전트만), C (Claude만)를 바꿉니다. 화면 설정은 `.streamlit/config.toml`에 있고 파일 감시를 꺼 두었으므로, 코드를 고친 뒤에는 화면을 다시 띄웁니다. `TOOL_MODE=fixed`이면 예시 버튼의 정해진 조회 결과를 씁니다 (공공데이터포털 키 없이 시연).
+`SYSTEM_MODE`로 A (에이전트 + KcELECTRA), B (에이전트만), C (Claude만)를 바꿉니다. 화면 설정은 `.streamlit/config.toml`에 있고 파일 감시를 꺼 두었으므로, 코드를 고친 뒤에는 화면을 다시 띄웁니다. `TOOL_MODE=fixed`이면 예시 버튼의 정해진 조회 결과를 씁니다 (공공데이터포털 키 없이 시연). 예시가 아닌 글은 그 글만 실제로 조회합니다. `.env`에 `FAKE_MODELS`가 남아 있으면 화면 위에 '시험용 가짜 모델' 알림이 보입니다.
 
 시험 (시나리오는 `data/eval/scenarios.jsonl`, 8단계에서 팀이 씀):
 
@@ -58,10 +58,10 @@ python -m eval.fixed --dry-run                  # 실제로 조회해 채울 고
 FAKE_MODELS=kcelectra python -m eval.fixed      # 채움 (웹 검색은 진짜 Claude로. 원래 파일은 scenarios.jsonl.bak)
 python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
 python -m eval.run --set tune --runs 1          # 조정용 20건, B만 (위험도 규칙 맞추기, eval/out/{날짜}-tune. KcELECTRA 없이 돎)
-python -m eval.run --runs 3                     # T1 시험, eval/out/{날짜}/records.jsonl (.env의 FAKE_MODELS를 비운 뒤)
-python -m eval.run --runs 3 --no-a              # KcELECTRA가 12/6 12:00까지 없을 때: A를 빼고 (eval/out/{날짜}-noa, 최종은 B)
+python -m eval.run --runs 3 --out eval/out/2026-12-07   # T1 시험 (.env의 FAKE_MODELS를 비운 뒤). 폴더를 정해 두면 자정을 넘겨 이어 돌려도 같은 폴더
+python -m eval.run --runs 3 --no-a --out eval/out/2026-12-07-noa   # KcELECTRA가 없을 때: A를 빼고 (최종은 B)
 python -m eval.run --runs 3 --half             # 30건 대안 (팀이 쓰는 데이터가 늦을 때, 기획서 7.3)
-python -m eval.metrics eval/out/2026-12-07      # 비교표: 기획서 표 모양은 tables.md, 자세한 값은 metrics.json (실패한 사례는 errors.jsonl)
+python -m eval.metrics eval/out/2026-12-07      # 비교표: 기획서 표 모양은 tables.md, 자세한 값은 metrics.json (실패한 사례는 errors.jsonl, 회차가 3개가 아니면 경고)
 python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항)
 python -m eval.grading eval/out/2026-12-07 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2 (eval.metrics를 다시 돌리면 tables.md에도)
 python -m eval.metrics eval/out/2026-12-07-noa  # --no-a로 돌렸으면 -noa 폴더 (eval.grading도 같은 폴더)
@@ -77,6 +77,8 @@ python -m eval.capture                          # 캡처 5장 (data/eval/capture
 python -m agent.rag --fetch                     # 공식 안내 35개 (rules/guides.csv)의 본문을 data/rag/에 받음
 python -m eval.rag                              # 질문 20개 (data/eval/rag_questions.jsonl) 중 맞는 문서가 3위 안인 수 (--kind: 유형도 씀)
 ```
+
+Claude API 오류(과부하·한도·연결)가 난 사례는 30초, 60초 기다렸다 다시 돌리고, 그래도 나면 `errors.jsonl`에 적고 넘어갑니다. 같은 명령을 다시 돌리면 그 사례만 다시 합니다. 1회차가 끝나면 `errors.jsonl`을 먼저 봅니다.
 
 ## 학습 (RunPod만)
 

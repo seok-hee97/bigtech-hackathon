@@ -156,3 +156,23 @@ def test_input_company_name_is_not_masked():
     # 성씨로 시작하는 회사 이름도 따로 넣은 회사 이름이면 가리지 않음
     assert mask("김가네 대표 직접 면접", {"company": "김가네"})["masked_text"] == "김가네 대표 직접 면접"
     assert mask("김가네 대표 직접 면접")["masked_text"] == "[이름1] 대표 직접 면접"
+
+
+@pytest.mark.parametrize("raw, expected", [
+    # 'http://' 없이 쓴 한글 도메인 (2026-12-06 검토: 아이디가 든 경로가 그대로 Claude에 감)
+    ("지원은 국민채용공고.com/apply?id=hong12 에서", "지원은 [링크1: 국민채용공고.com] 에서"),
+    ("국민채용공고.com/apply?id=hong12에서 지원", "[링크1: 국민채용공고.com]에서 지원"),
+    ("주소: 고용노동부.한국 확인", "주소: [링크1: 고용노동부.한국] 확인"),
+    ("(www.국민채용.co.kr/x?y=1).", "([링크1: 국민채용.co.kr])."),
+    ("홈페이지국민채용.com 확인", "[링크1: 홈페이지국민채용.com] 확인"),  # 한글에 붙여 쓰면 낱말 전체
+    # 가리지 않음: 날짜, 모르는 접미사, 낱말 중간에서 시작하는 것
+    ("2024.12.05 공고", "2024.12.05 공고"),
+    ("회사.소개 참고", "회사.소개 참고"),
+    ("메일 a@국민.com", "메일 a@국민.com"),
+])
+def test_korean_domain_without_scheme(raw, expected):
+    out = mask(raw)
+    assert out["masked_text"] == expected
+    assert "hong12" not in out["masked_text"]
+    if "링크1" in expected:
+        assert out["redaction_map"]["[링크1]"] in raw  # 원래 주소(경로 포함)는 화면에서만 되살림

@@ -32,7 +32,11 @@ NOTES = {
     "branches_reference": "참고 값. A·B는 대응 표의 칸, C는 낱말(CELL_WORDS)로 셈. 본 값은 사람 채점 (부록 C.2)",
     "c_failed": "C가 답하지 못한 사례는 위험도가 없어 사기 아님으로 셈. 회차마다 건수 (shape_error는 그중 모양 오류)",
     "random_block": "p = n / total. total은 기록된 사례 수 (errors.jsonl의 사례는 빠짐)",
+    "analysis_failed": "Claude 분석이 실패해(시간 초과, 모양 오류 등) 위험 요소 없이 '확인 부족'이 된 사례. 회차마다 건수. "
+                       "API 오류는 eval.run이 다시 돌리거나 errors.jsonl로 빼므로 여기에 없음",
+    "stability": "모든 회차에 기록된 사례만 셈 (errors.jsonl로 한 회차에만 있는 사례는 뺌)",
 }
+T1_RUNS = 3  # 기획서 6.2: T1은 3회차 (평균·가장 나쁜 값·결정 규칙의 '3번 중 2번')
 
 
 def det(level: str | None, high_only: bool = False) -> bool:
@@ -314,12 +318,18 @@ def c_failures(per: list[dict[str, dict]]) -> dict:
             "reasons": [dict(c) for c in reasons]}
 
 
+def analysis_failed(per: list[dict[str, dict]]) -> list[int]:
+    """회차마다 분석 실패 사례 수 (nodes.analyze의 note '분석 실패 (까닭)')."""
+    return [sum(any(n.startswith("분석 실패 (") for n in r.get("notes", [])) for r in recs.values()) for recs in per]
+
+
 def stability(runs, system: str) -> float | None:
-    levels = defaultdict(set)
-    for systems in runs.values():
-        for case, rec in systems.get(system, {}).items():
-            levels[case].add(rec["level"])
-    return sum(len(v) == 1 for v in levels.values()) / len(levels) if levels else None
+    """위험도가 회차마다 모두 같은 사례의 비율. 모든 회차에 있는 사례만 (한 회차에만 있으면 늘 같다고 세지 않게)."""
+    per = [systems[system] for systems in runs.values() if systems.get(system)]
+    common = set.intersection(*(set(recs) for recs in per)) if per else set()
+    if not common:
+        return None
+    return sum(len({recs[c]["level"] for recs in per}) == 1 for c in common) / len(common)
 
 
 # ── 대응: 정확성의 자동 뽑기 (기획서 6.2, 부록 C.2) ──────
@@ -404,7 +414,8 @@ def report(records: list[dict], gold: dict[str, dict], prob: dict[str, float], t
     runs = by_run(known)
     out: dict = {"notes": NOTES, "not_in_gold": len(records) - len(known), "warnings": [], "detection": {},
                  "contact_only": {}, "high_only": {}, "c_failed": None, "factor_f1": {}, "factor_f1_other": {},
-                 "evidence": {}, "branches_reference": {}, "question_effect": {}, "stability": {}}
+                 "evidence": {}, "branches_reference": {}, "question_effect": {}, "stability": {},
+                 "analysis_failed": {}}
     if out["not_in_gold"]:
         out["warnings"].append(f"정답에 없는 사례의 기록 {out['not_in_gold']}줄은 뺌 (다른 묶음의 기록이 섞임)")
     records = known
@@ -428,6 +439,7 @@ def report(records: list[dict], gold: dict[str, dict], prob: dict[str, float], t
         else:
             out["factor_f1_other"][system] = factor_row(per, gold, text=False)
             out["question_effect"][system] = [question_effect(recs) for recs in per]
+            out["analysis_failed"][system] = analysis_failed(per)
     agents = bool(runs) and all(s in runs[min(runs)] for s in AGENTS)
     if agents:
         out["decision"] = decision(runs, gold, prob, threshold)
@@ -470,12 +482,15 @@ def report_public(records: list[dict], gold: dict[str, dict], local: dict[str, t
     """T2·T3: B(조사 끔), C, 로컬 모델만(T2). 비교표 1과 같은 모양의 참고 값 (기획서 6.2). 1번만 돌림."""
     runs = by_run(records)
     first = runs[min(runs)] if runs else {}
-    out: dict = {"notes": {"c_failed": NOTES["c_failed"]}, "detection": {}, "high_only": {}}
+    out: dict = {"notes": {k: NOTES[k] for k in ("c_failed", "analysis_failed")}, "detection": {}, "high_only": {},
+                 "analysis_failed": {}}
     for system in ("B", "C"):
         recs = first.get(system, {})
         if recs:
             out["detection"][system] = table_row([recs], gold, system)
             out["high_only"][system] = table_row([recs], gold, system, high_only=True)
+    if first.get("B"):
+        out["analysis_failed"]["B"] = analysis_failed([first["B"]])
     for name, (p, t) in local.items():
         out["detection"][f"local_{name}"] = {**local_only(p, t, gold), "threshold": t}
     out["c_failed"] = c_failures([first.get("C", {})])
@@ -592,6 +607,8 @@ def _others(result: dict) -> list[str]:
     if cf := result.get("c_failed"):
         out.append(f"- C가 답하지 못한 사례 (회차마다, 사기 아님으로 셈): {runs(cf['runs'])} "
                    f"(그중 모양 오류 {runs(cf['shape_error'])})")
+    if af := result.get("analysis_failed"):
+        out.append("- 분석이 실패해 '확인 부족'이 된 사례 (회차마다): " + ", ".join(f"{s} {runs(v)}" for s, v in af.items()))
     return out + [""]
 
 
@@ -610,7 +627,7 @@ def tables(result: dict, public: bool = False, grading: dict | None = None) -> s
     if public:
         lines += _table1(result.get("detection", {}), "탐지 (비교표 1과 같은 모양, 참고 값)")
         lines += _table1(result.get("high_only", {}), "'높음'만 사기로 센 값")
-        return "\n".join(lines + _others({"c_failed": result.get("c_failed")}))
+        return "\n".join(lines + _others({k: result.get(k) for k in ("c_failed", "analysis_failed")}))
     lines += _table1(result.get("detection", {}), "비교표 1: 탐지")
     if result.get("contact_only"):
         lines += _table1(result["contact_only"], "비교표 1: '연락만 받음'만")
@@ -618,6 +635,17 @@ def tables(result: dict, public: bool = False, grading: dict | None = None) -> s
     if result.get("without_written"):
         lines += _table1(result["without_written"], "비교표 1: 팀이 정한 조사 결과의 요소를 빼고 다시 계산")
     return "\n".join(lines + _table2(result, grading) + _others(result))
+
+
+def runs_warning(records: list[dict], meta: dict, public: bool) -> str:
+    """T1인데 회차가 3개가 아니면 (한 회차를 다른 폴더에 돌렸거나 덜 돌림). 평균·안정성·결정이 3회차 값이 아님."""
+    if public or meta.get("set", "t1") != "t1" or meta.get("fake"):
+        return ""
+    found = sorted({r["run"] for r in records})
+    if len(found) == T1_RUNS:
+        return ""
+    return (f"T1은 {T1_RUNS}회차인데 이 폴더의 회차는 {found} ({len(found)}개): 평균·가장 나쁜 값·안정성·결정 규칙이 "
+            f"{T1_RUNS}회차 값이 아님. 같은 --out 폴더로 이어 돌리세요")
 
 
 def read_meta(out_dir: Path) -> dict:
@@ -672,6 +700,8 @@ def main() -> None:
         prob = local.get("kcelectra", ({}, threshold))[0]
         result = report(records, gold, prob, threshold, sources, contact_only, local)
     result["meta"], result["errors"] = meta, errors_by_run(out_dir)
+    if warning := runs_warning(records, meta, public):
+        result.setdefault("warnings", []).append(warning)
     if not public and meta.get("set", "t1") == "t1" and "A" not in meta.get("systems", ["A"]):  # eval.run --no-a
         result.setdefault("warnings", []).append("A 없이 돌림 (KcELECTRA가 준비되지 않음): 최종 구성은 B (기획서 7.2)")
         result["decision"] = {"choice": "B", "passed": None, "reason": "A 없이 돌림 (--no-a)"}
