@@ -221,6 +221,36 @@ def test_c_mode_shows_readable_answer(monkeypatch):
     assert at.session_state.phase == "input"
 
 
+def test_c_mode_failure_shows_reason(monkeypatch):
+    # C가 실패하면 이유를 보이고, 시험과 같은 30초를 줌 (2026-12-06 코드 검토: 8초로는 T1 C 답 180개 중 106개가 넘었음)
+    import agent.baseline
+    from agent.models import FakeClaude
+
+    seen = {}
+
+    def failing():
+        claude = FakeClaude(fail=("baseline",))
+        original = claude.baseline
+
+        def baseline(prompt, timeout=30):
+            seen["timeout"] = timeout
+            return original(prompt, timeout)
+
+        claude.baseline = baseline
+        return claude
+
+    monkeypatch.setattr(agent.baseline, "load_claude", failing)
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    monkeypatch.setenv("SYSTEM_MODE", "C")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    submit(at, "tune_example_1")
+    assert not at.exception and at.session_state.phase == "baseline"
+    assert [e.value for e in at.error] == ["Claude가 답하지 못했습니다 (가짜 실패)."]
+    assert seen["timeout"] == 30
+
+
 def test_a_mode_names_local_model_data(monkeypatch):
     # A (에이전트 + 로컬 모델)일 때만 화면 아래에 KcELECTRA 학습 데이터를 적음
     monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra")

@@ -16,7 +16,7 @@ import streamlit as st
 from langgraph.types import Command
 
 from agent import rag, rules, score
-from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
+from agent.graph import build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, fake_names, load_claude, load_kcelectra
 from agent.nodes import answer_problem, first_steps
 from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, mask, md_plain, screen_result_line,
@@ -143,12 +143,16 @@ def advance(ss, value) -> None:
         ss.phase = "done"
 
 
+# C는 시험(EVAL_CONFIG)과 같이 한 번에 30초. 서비스의 8초(LIVE_CONFIG)로는 T1에서 C의 답 180개 중 106개가 8초를 넘어
+# 화면의 C가 대부분 실패했음 (2026-12-06 코드 검토). C는 비교용이라 40초 제한을 두지 않음
+C_TIMEOUT = 30
+
+
 def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
-    with st.spinner("Claude에게 바로 묻는 중입니다..."):
-        ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations},
-                                   timeout=LIVE_CONFIG["claude_timeout"])
+    with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."):
+        ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations}, timeout=C_TIMEOUT)
     ss.baseline_map = mask(text, inputs)["redaction_map"]  # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음)
     ss.phase = "baseline"
 
@@ -423,7 +427,9 @@ def baseline_view(ss) -> None:
     st.caption("비교용 C (Claude만): 조사와 규칙 없이 Claude가 위험도와 할 일을 바로 정한 답입니다. 근거 문장과 연락처는 "
                "확인하지 않았습니다.")
     if not b.get("parse_ok") or not answer:
-        st.error("Claude가 정해진 모양으로 답하지 못했습니다.")
+        # 이유(시간 초과, API 오류, 모양 오류)를 보임. 전에는 모두 '정해진 모양으로 답하지 못했습니다'였음 (2026-12-06 코드 검토)
+        why = (b.get("notes") or ["C 실패 (모름)"])[0].removeprefix("C 실패 (").removesuffix(")")
+        st.error(f"Claude가 답하지 못했습니다 ({why}).")
     else:
         level = answer["위험도"]
         st.markdown(

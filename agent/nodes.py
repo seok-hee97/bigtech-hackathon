@@ -270,19 +270,22 @@ def build_guidance(situations: list[dict], level: str, type_: str, missing: list
 
 
 def first_steps(guidance: list[dict], limit: int = 3) -> tuple[list[dict], str]:
-    """결과 화면 맨 위의 '먼저 할 일': 칸마다 첫 줄을 build_guidance의 순서(급한 것 먼저)대로 limit개까지.
+    """결과 화면 맨 위의 '먼저 할 일': 칸마다 첫 줄을 build_guidance의 순서(급한 것 먼저)대로 limit칸까지.
 
-    '낮음의 예방 조치' 안내는 할 일이 아니라 아래 긴급 대응을 읽는 법이라 따로 돌려주고, '확인하지 못한 것' 줄은 뺌.
-    전에는 할 일이 위험 요소·받은 글·조사 결과 아래에 있어 두세 화면을 내려야 보였음 (2026-12-06 화면 검토)."""
+    긴급 칸의 첫 줄에 연락처가 없으면 그 칸에서 연락처가 있는 첫 줄(112·은행 신고)도 함께 보임. '돈을 보냄 (일·수익)'의
+    첫 줄은 '추가 입금을 멈추기'이고 거래정지 요청은 둘째 줄이라, 첫 줄만 보이면 가장 급한 신고가 상자에서 빠졌음
+    (2026-12-06 코드 검토). '낮음의 예방 조치' 안내는 할 일이 아니라 아래 긴급 대응을 읽는 법이라 따로 돌려주고,
+    '확인하지 못한 것' 줄은 뺌. 전에는 할 일이 위험 요소·받은 글·조사 결과 아래에 있어 두세 화면을 내려야 보였음
+    (2026-12-06 화면 검토)."""
     note = next((r["step"] for r in guidance if r["cell"] == NOTE_LOW), "")
-    out, seen = [], set()
-    for r in guidance:
-        if r["cell"] == NOTE_LOW or r["cell"] in seen or r["step"].startswith("확인하지 못한 것: "):
-            continue
-        seen.add(r["cell"])
-        out.append(r)
-        if len(out) == limit:
-            break
+    rows = [r for r in guidance if r["cell"] != NOTE_LOW and not r["step"].startswith("확인하지 못한 것: ")]
+    cells = list(dict.fromkeys(r["cell"] for r in rows))[:limit]
+    out = []
+    for cell in cells:
+        in_cell = [r for r in rows if r["cell"] == cell]
+        out.append(in_cell[0])
+        if cell.startswith("긴급:") and not in_cell[0]["contacts"]:
+            out += [r for r in in_cell if r["contacts"]][:1]
     return out, note
 
 

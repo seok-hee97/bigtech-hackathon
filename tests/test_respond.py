@@ -104,9 +104,16 @@ def test_first_steps_take_the_first_row_of_each_cell():
     # 결과 화면 맨 위의 '먼저 할 일' (2026-12-06 화면 검토): 급한 칸부터 칸마다 첫 줄, 3개까지
     rows = build_guidance([{"name": "수거·전달 일을 함"}], "높음", "현금 수거·전달", [])
     steps, note = first_steps(rows)
-    assert [r["cell"] for r in steps] == ["긴급: 수거·전달 일을 함", "거래 중단 및 검증: 공통",
-                                          "거래 중단 및 검증: 현금 수거·전달"]
-    assert steps[0]["step"] == "바로 멈추기" and note == ""
+    assert [r["cell"] for r in steps] == ["긴급: 수거·전달 일을 함", "긴급: 수거·전달 일을 함",
+                                          "거래 중단 및 검증: 공통", "거래 중단 및 검증: 현금 수거·전달"]
+    # 긴급 칸의 첫 줄에 연락처가 없으면 연락처가 있는 첫 줄(112 신고)도 (2026-12-06 코드 검토)
+    assert steps[0]["step"] == "바로 멈추기" and "112" in steps[1]["step"] and note == ""
+    money = first_steps(build_guidance([{"name": "돈을 보냄", "reason": "일·수익"}], "높음", "선입금", []))[0]
+    assert [r["step"] for r in money][:2] == ["추가 입금을 멈추기", next(
+        r["step"] for r in money if "거래정지" in r["step"])]
+    # 첫 줄에 연락처가 있으면 그 줄만 (사칭으로 돈을 보냄: 지급정지 요청이 첫 줄)
+    imp = first_steps(build_guidance([{"name": "돈을 보냄", "reason": "대출·수사기관·가족 사칭 등"}], "높음", "모름", []))[0]
+    assert [r["cell"] for r in imp].count("긴급: 돈을 보냄 (대출·수사기관·가족 사칭 등)") == 1
     # 낮음 + 정상 채용에서도 생기는 상황: 예방 조치 안내는 할 일이 아니라 따로, '확인하지 못한 것' 줄은 뺌
     low = build_guidance([{"name": "개인정보를 보냄", "sent": ["계좌번호"]}], "낮음", "모름", ["웹 검색 (조회 실패)"])
     steps, note = first_steps(low)
