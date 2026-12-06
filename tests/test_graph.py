@@ -157,6 +157,8 @@ def test_system_mode_accepts_a2(monkeypatch):
     monkeypatch.setenv("SYSTEM_MODE", "D")
     with pytest.raises(ValueError, match="A, A2, B, C"):
         G.system_mode()
+    monkeypatch.delenv("SYSTEM_MODE")
+    assert G.system_mode() == "A2"  # 최종 구성 (12/7 팀 결정)
 
 
 def test_claude_failure_falls_back_to_fixed_order():

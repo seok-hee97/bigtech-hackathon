@@ -52,7 +52,7 @@ def run_config(thread_id: str, live: bool = True, **extra) -> dict:
 
 def system_mode() -> str:
     load_dotenv(ENV_FILE)
-    mode = os.getenv("SYSTEM_MODE", "B")
+    mode = os.getenv("SYSTEM_MODE", "A2")  # 최종 구성 A2 (12/7 팀 결정, 기획서 6.2)
     if mode not in ("A", "A2", "B", "C"):
         raise ValueError(f"SYSTEM_MODE는 A, A2, B, C 중 하나: {mode}")
     return mode
