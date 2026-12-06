@@ -14,7 +14,7 @@ langgraph==1.2.25
 # Claude API (claude-haiku-5-5, 웹 검색 도구)
 langchain-anthropic==1.7.13
 
-# 로컬 분류 모델: KcELECTRA (A 구성만). 이름 가리기 모델(bespin-global/klue-roberta-base-ner, LOCAL_NER)도 같은 transformers로 돎
+# 로컬 분류 모델: KcELECTRA (A·A2 구성만). 이름 가리기 모델(bespin-global/klue-roberta-base-ner, LOCAL_NER)도 같은 transformers로 돎
 transformers==5.17.0
 torch==2.14.1
 
