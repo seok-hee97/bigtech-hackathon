@@ -80,6 +80,43 @@ def test_gather_needs_both_labels_and_final_drops_t1_institution(tmp_path):
     assert removed["t1_inst"] == 1 and all(r["source"] != "jobalio" for r in sets["train"])
 
 
+
+def test_check_retrain_compares_training_texts_and_threshold(tmp_path):
+    """--check: 학습 쪽 글이 같고 기준값이 같으면 다시 학습하지 않음. 정상 50건이 바뀌면 기준값만 다름."""
+    rows = [{"id": "laworder:1", "source": "laworder", "label": 1, "text": "재택 부업 수당 당일 지급 카톡 문의"},
+            {"id": "jobalio:9", "source": "jobalio", "label": 0, "inst": "한국가상공단", "text": "한국가상공단 신입 채용 공고"},
+            {"id": "jobalio:10", "source": "jobalio", "label": 0, "inst": "가상진흥원", "text": "가상진흥원 경력 채용 안내"}]
+    write_jsonl(tmp_path / "processed" / "train.jsonl", rows)
+    write_jsonl(tmp_path / "processed" / "tune.jsonl", [{"id": "jobalio:3", "source": "jobalio", "label": 0, "text": "가"}])
+    write_jsonl(tmp_path / "processed" / "test.jsonl", [])
+    tune = {"id": "tune_s01", "set": "tune", "text": "보증금 입금 후 시작", "gold": {"scam": True},
+            "inputs": {"links": [], "company": "", "biz_no": "", "country": ""}}
+    write_jsonl(tmp_path / "eval" / "scenarios.jsonl", [tune])
+    write_jsonl(tmp_path / "eval" / "normal50.jsonl", [{"id": "n1", "text": "나"}, {"id": "n2", "text": "다"}])
+    kcelectra.prepare(tmp_path)
+    sets, removed = kcelectra.gather(final=True, data=tmp_path)
+    models = tmp_path / "models"
+    models.mkdir()
+    prob = {"가": 0.1, "나": 0.2, "다": 0.3, "라": 0.9}.get
+    th = kcelectra.threshold_for([[0.1], [0.2, 0.3]])
+    (models / "threshold.json").write_text(json.dumps({"kcelectra": th}), encoding="utf-8")
+    report = {"removed": removed, "counts": {k: len(v) for k, v in sets.items()}, "by_source": kcelectra.by_source(sets)}
+    (models / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    r = kcelectra.check_retrain(models, tmp_path, prob=prob)
+    assert r["same_train"] and r["compared_by"] == "건수" and r["same_threshold"]
+
+    (models / "report.json").write_text(json.dumps({**report, "train_ids": kcelectra.train_ids(sets)}), encoding="utf-8")
+    write_jsonl(tmp_path / "eval" / "normal50.jsonl", [{"id": "n1", "text": "나"}, {"id": "n2", "text": "라"}])
+    kcelectra.prepare(tmp_path)
+    r = kcelectra.check_retrain(models, tmp_path, prob=prob)
+    assert r["same_train"] and r["compared_by"] == "학습 글 ID" and not r["same_threshold"]
+
+    write_jsonl(tmp_path / "eval" / "scenarios.jsonl", [tune, {  # T1 정상 기관이 되면 그 기관의 공고가 학습에서 빠짐
+        "id": "t1_n01", "set": "t1", "text": "한국가상공단 채용", "gold": {"scam": False},
+        "inputs": {"links": [], "company": "한국가상공단", "biz_no": "", "country": ""}}])
+    kcelectra.prepare(tmp_path)
+    assert not kcelectra.check_retrain(models, tmp_path, prob=prob)["same_train"]
+
 def test_prepare_masks_team_texts_before_upload(tmp_path):
     # 기준값을 정하는 정상 50건도 서비스와 같은 mask로 가린 글이어야 함 (5장 전처리 4, 부록 D.1)
     write_jsonl(tmp_path / "eval" / "normal50.jsonl",

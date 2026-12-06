@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import statistics
 import random
@@ -168,6 +169,39 @@ def dist(probs: list[float]) -> dict | None:
             "p95": round(ranked[min(len(ranked) - 1, int(0.95 * len(ranked)))], 4), "max": round(ranked[-1], 4)}
 
 
+def train_ids(sets: dict[str, list[dict]]) -> str:
+    """학습 쪽 글 ID의 지문. report.json에 적어 두고 --check가 비교함 (같으면 같은 글로 학습)."""
+    return hashlib.sha256("\n".join(sorted(r["id"] for r in sets["train"])).encode()).hexdigest()
+
+
+def check_retrain(models: Path = MODELS, data: Path = DATA, prob=None) -> dict:
+    """노트북: 팀 확인으로 시나리오·정상 50건을 고치고 --prepare를 다시 한 뒤, 최종 학습을 다시 해야 하는지.
+
+    학습 쪽 글(85% 이상 비슷한 글, T1 정상 기관의 잡알리오 공고를 뺀 뒤)이 학습 때와 같으면 같은 모델이 나오므로
+    다시 학습하지 않아도 됨. 기준값은 정상 50건에 따라 바뀌므로 지금 모델로 노트북에서 다시 계산해 저장된 값과 비교
+    (노트북 CPU의 확률은 RunPod 값과 2.7e-8 안에서 같음, 2026-12-06). report.json에 train_ids가 없으면(그 전에 학습)
+    빠진 건수·출처별 건수로 비교."""
+    from agent.models import load_threshold
+
+    report = json.loads((models / "report.json").read_text(encoding="utf-8"))
+    sets, removed = gather(True, data)
+    if "train_ids" in report:
+        same_train, by = report["train_ids"] == train_ids(sets), "학습 글 ID"
+    else:
+        same_train = (report.get("removed") == removed and report.get("by_source") == by_source(sets)
+                      and report.get("counts") == {k: len(v) for k, v in sets.items()})
+        by = "건수"
+    if prob is None:
+        from agent.models import KcElectra
+
+        prob = KcElectra(models / "kcelectra").prob
+    tune_normal = [prob(r["text"]) for r in sets["tune"] if r["label"] == 0]
+    now = threshold_for([tune_normal, [prob(r["text"]) for r in sets["normal50"]]])
+    saved = load_threshold(models / "threshold.json")
+    return {"same_train": same_train, "compared_by": by, "removed": removed, "threshold": now,
+            "saved_threshold": saved, "same_threshold": abs(now - saved) < 1e-6}
+
+
 def by_source(sets: dict[str, list[dict]]) -> dict[str, dict[str, int]]:
     """쪽마다 '출처:라벨' 건수 (사람 말투 글이 한쪽 라벨에 몰렸는지 보려고)."""
     return {side: dict(sorted(Counter(f"{r.get('source', '?')}:{r['label']}" for r in rows).items()))
@@ -283,6 +317,8 @@ def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--prepare", action="store_true", help="노트북: 팀이 쓴 글을 가려 data/upload/에 (학습 안 함)")
+    parser.add_argument("--check", action="store_true",
+                        help="노트북: --prepare 뒤 최종 학습을 다시 해야 하는지 (학습 글과 기준값을 학습 때와 비교)")
     parser.add_argument("--final", action="store_true")
     parser.add_argument("--base", default=BASE_MODEL)
     parser.add_argument("--out", type=Path, default=MODELS)
@@ -290,6 +326,18 @@ def main() -> None:
     if args.prepare:
         print(f"가려서 적음 (data/upload/): {prepare()}")
         return
+    if args.check:
+        r = check_retrain(args.out)
+        print(f"학습 쪽 글 ({r['compared_by']}로 비교): {'학습 때와 같음' if r['same_train'] else '학습 때와 다름'} {r['removed']}")
+        print(f"기준값: 지금 정상 글로 {r['threshold']:.10f}, 저장된 값 {r['saved_threshold']:.10f}"
+              f" ({'같음' if r['same_threshold'] else '다름'})")
+        if r["same_train"] and r["same_threshold"]:
+            print("다시 학습하지 않아도 됩니다")
+            return
+        raise SystemExit("RunPod에서 final을 다시 합니다 (README '학습': --prepare 뒤 bundle을 올리고 final, back)"
+                         if not r["same_train"] else
+                         "학습 글은 같고 기준값만 다릅니다 (정상 50건이 바뀜). RunPod에서 final을 다시 하거나, "
+                         "팀이 정해 models/threshold.json의 kcelectra를 위 값으로 바꿉니다")
 
     sets, removed = gather(args.final)
     tune_normal = [r for r in sets["tune"] if r["label"] == 0]
@@ -304,7 +352,8 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     t2 = t2_ids()
     report = {"base": args.base, "config": CONFIG, "final": args.final, "removed": removed,
-              "counts": {k: len(v) for k, v in sets.items()}, "by_source": by_source(sets), "models": {}}
+              "counts": {k: len(v) for k, v in sets.items()}, "by_source": by_source(sets), "train_ids": train_ids(sets),
+              "models": {}}
     print(json.dumps({"removed": removed, "by_source": report["by_source"]}, ensure_ascii=False))
 
     t0 = time.time()
