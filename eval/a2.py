@@ -10,6 +10,10 @@ A2 = A의 기록 + score.local_floor ('회사 정보 숨김'이고 '낮음'이�
 채택 규칙 (재기 전에 정함, 기획서 6.2): 1) T2(참고)에서 A2가 B보다 사기를 더 찾고 오경보가 늘지 않음
 2) 새 시험 글에서 A2의 오경보가 B보다 1건 넘게 늘지 않음 3) T1 세 회차 모두 A2의 오경보가 B보다 많지 않음.
 폴더마다 a2/a2.json과 a2/a2.md(넘긴 모든 폴더의 표)를 남기고 표를 출력합니다.
+
+참고 (2026-12-07, A2 결과를 본 뒤. 판단에 쓰지 않음): 같은 자리·같은 규칙에 KcELECTRA 대신 Claude Haiku를 넣은 값.
+  --claude-slot    (가) 같은 글·같은 회차의 C 답이 '주의' 이상이면 신호 (API 호출 없음, 근사)
+  --claude-score   (나) Claude에 '구직 사기 문자일 확률'만 묻고 KcELECTRA와 같은 규칙의 기준값 (eval/claude_score.py가 먼저)
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from pathlib import Path
 from agent.privacy import mask
 from agent.score import local_floor
 from eval.metrics import (
+    DETECTED,
     by_run,
     detection,
     load_records,
@@ -69,8 +74,13 @@ def factor_names(rec: dict) -> set[str]:
     return {f["name"] if isinstance(f, dict) else f for f in rec.get("factors", [])}
 
 
-def a2_levels(recs: dict[str, dict], prob: dict[str, float], threshold: float) -> dict[str, str | None]:
+def a2_levels(recs: dict[str, dict], prob: dict[str, float | None], threshold: float) -> dict[str, str | None]:
     return {c: local_floor(r["level"], factor_names(r), prob.get(c), threshold) for c, r in recs.items()}
+
+
+def c_signal(c_recs: dict[str, dict]) -> dict[str, float]:
+    """(가) C의 답이 '주의' 이상이면 1.0, 아니면 0.0 (기준값 0.5로 local_floor에 넣음). 답하지 못한 C는 0.0."""
+    return {k: 1.0 if r.get("level") in DETECTED else 0.0 for k, r in c_recs.items()}
 
 
 def changed(before: dict[str, str | None], after: dict[str, str | None], gold: dict[str, dict]) -> list[list]:
@@ -107,7 +117,9 @@ def check(set_: str, runs: list[dict]) -> dict | None:
     return None
 
 
-def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None) -> dict:
+def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, claude_slot: bool = False,
+        claude_score: dict | None = None) -> dict:
+    """claude_score: (나)의 {"prob": {사례: 0~1 또는 None}, "threshold": float, "seconds": [초], "calls": [번]}."""
     meta = read_meta(out_dir)
     set_ = meta.get("set", "t1")
     if cases is None:
@@ -133,12 +145,26 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None) -
                "calls": {"B": calls(b), "C": calls(c)}, "median_s": {"B": median_s(b), "C": median_s(c)}}
         if base == "A":
             row["A"] = detection(before, gold)
+        if claude_slot:
+            after_c = a2_levels(a, c_signal(c), 0.5)
+            row["A2-C"], row["changed_C"] = detection(after_c, gold), changed(before, after_c, gold)
+        if claude_score is not None:
+            after_s = a2_levels(a, claude_score["prob"], claude_score["threshold"])
+            row["A2-score"], row["changed_score"] = detection(after_s, gold), changed(before, after_s, gold)
         runs.append(row)
     if not runs:
         raise SystemExit(f"{out_dir}에 B·{base}·C의 기록이 없습니다")
-    return {"folder": str(out_dir), "set": set_, "base": base, "threshold": kcelectra.threshold,
-            "tfidf_threshold": getattr(tfidf, "threshold", None), "fake": bool(meta.get("fake")),
-            "runs": runs, "local": local, "check": check(set_, runs)}
+    out = {"folder": str(out_dir), "set": set_, "base": base, "threshold": kcelectra.threshold,
+           "tfidf_threshold": getattr(tfidf, "threshold", None), "fake": bool(meta.get("fake")),
+           "runs": runs, "local": local, "check": check(set_, runs)}
+    if claude_score is not None:
+        sc = claude_score
+        out["claude_score"] = {
+            "threshold": sc["threshold"], "failed": sorted(k for k in gold if sc["prob"].get(k) is None),
+            "median_s": statistics.median(sc["seconds"]) if sc["seconds"] else None,
+            "calls": mean(sc["calls"]),
+            "only": local_only({k: v for k, v in sc["prob"].items() if v is not None}, sc["threshold"], gold)}
+    return out
 
 
 def local_seconds(model, cases: list[dict], n: int = 20) -> float | None:
@@ -201,10 +227,20 @@ def table(results: list[dict], local_s: float | None = None) -> str:
         a2_cost = "B와 같음 + 로컬 추론" + (f" {local_s:.2f}초" if local_s is not None else "")
         lines.append(_row("", "**A2: A + '회사 정보 숨김'의 낮음을 로컬 모델로 주의**", [r["A2"] for r in runs],
                           a2_cost))
+        if "A2-C" in runs[0]:
+            lines.append(_row("", "참고 (가): A2의 자리에 Claude (같은 글의 C 답이 '주의' 이상)", [r["A2-C"] for r in runs],
+                              "B + Claude 1번 · " + _num(mean([r["median_s"]["C"] for r in runs]), ".1f") + "초 (C)"))
+        if "A2-score" in runs[0]:
+            sc = res["claude_score"]
+            lines.append(_row("", f"참고 (나): A2의 자리에 Claude (사기 확률 질문, 기준값 {sc['threshold']:.2f})",
+                              [r["A2-score"] for r in runs],
+                              f"B + Claude {_num(sc['calls'], '.2f')}번 · {_num(sc['median_s'], '.1f')}초"))
         lines.append(_row("", "C: Claude만", [r["C"] for r in runs], _cost(runs, "C")))
         lines.append(_row("", "참고: KcELECTRA만 (지금 모델)", [res["local"]["kcelectra"]]))
         if "tfidf" in res["local"]:
             lines.append(_row("", "참고: TF-IDF만 (지금 모델)", [res["local"]["tfidf"]]))
+        if "claude_score" in res:
+            lines.append(_row("", "참고: Claude 사기 확률만 (나)", [res["claude_score"]["only"]]))
     lines.append("")
     for res in results:
         ups = {c: scam for r in res["runs"] for c, scam, _ in r["changed"]}
@@ -215,11 +251,22 @@ def table(results: list[dict], local_s: float | None = None) -> str:
         if res["check"]:
             line += f". 조건 '{res['check']['rule']}': {res['check']['value']} → {'맞음' if res['check']['ok'] else '안 맞음'}"
         lines.append(line)
+        for key, label in (("changed_C", "(가) Claude 자리 (C 답)"), ("changed_score", "(나) Claude 자리 (사기 확률)")):
+            if key in res["runs"][0]:
+                ups = {c: scam for r in res["runs"] for c, scam, _ in r[key]}
+                alarms = sorted(c for c, scam in ups.items() if not scam)
+                lines.append(f"  - {label}: 올린 사기 {sum(ups.values())}건, 새 오경보 {len(alarms)}건"
+                             + (f" ({', '.join(alarms)})" if alarms else ""))
+        if res.get("claude_score", {}).get("failed"):
+            lines.append(f"  - (나) Claude가 답하지 못한 글 {len(res['claude_score']['failed'])}건 (신호 없음으로 셈)")
     lines.append(f"- 판단: {decide(results)}")
     lines.append("- A2는 Claude를 더 부르지 않습니다. A2의 걸린 시간은 B에 로컬 추론을 더한 것입니다. "
                  "T1의 걸린 시간은 고정 결과로 잰 것이라 실제와 다릅니다 (실제 API 값은 기획서 6.2).")
     lines.append("- T2는 KcELECTRA 학습과 같은 출처이고, T1·T2는 A2의 규칙을 정할 때 본 글이라 참고입니다. "
                  "새 시험 글은 Claude 초안이고 추가 학습한 모델을 고를 때 쓴 글입니다 (기획서 6.2 'A2').")
+    if any("A2-C" in r["runs"][0] or "A2-score" in r["runs"][0] for r in results):
+        lines.append("- 참고 (가)·(나)는 A2 결과를 본 뒤의 비교라 판단에 쓰지 않습니다. (가)는 C의 답(대응까지 쓰는 질문)을 신호로 "
+                     "빌려 쓴 근사이고, (나)는 사기 확률만 묻는 Claude 호출에 KcELECTRA와 같은 규칙의 기준값입니다.")
     return "\n".join(lines) + "\n"
 
 
@@ -231,12 +278,20 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("out_dirs", type=Path, nargs="+")
+    parser.add_argument("--claude-slot", action="store_true", help="참고 (가): A2의 자리에 같은 글의 C 답")
+    parser.add_argument("--claude-score", action="store_true",
+                        help="참고 (나): A2의 자리에 Claude 사기 확률 (먼저 python -m eval.claude_score)")
     args = parser.parse_args()
     check_fake(False, {"kcelectra"})
     kcelectra, tfidf = load_kcelectra(), load_tfidf()
     results = []
     for d in args.out_dirs:
-        results.append(run(d, kcelectra, tfidf))
+        score = None
+        if args.claude_score:
+            from eval import claude_score
+
+            score = claude_score.load(d)
+        results.append(run(d, kcelectra, tfidf, claude_slot=args.claude_slot, claude_score=score))
     hard = next((d for d, r in zip(args.out_dirs, results) if r["set"] == "hard"), args.out_dirs[0])
     local_s = local_seconds(kcelectra, cases_for(read_meta(hard).get("set", "t1")))
     text = table(results, local_s)

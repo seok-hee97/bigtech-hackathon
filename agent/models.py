@@ -33,6 +33,7 @@ CALLS = {
     "summarize": ("low", 4000),  # 1,000은 생각만으로 다 써서 잘림 (2026-12-06, 검색 결과 18개)
     "baseline": ("medium", 6000),
     "transcribe": ("low", 4000),
+    "score": ("low", 2000),  # 시험만: A2 자리에 Claude를 넣은 참고 비교 (eval/claude_score.py, 2026-12-07)
 }
 # 캡처 이미지 (12단계): Claude가 받는 형식과 한 장의 크기 한도
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")

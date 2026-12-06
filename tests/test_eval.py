@@ -1371,3 +1371,104 @@ def test_a2_on_t1_uses_a_records(tmp_path):
     assert [r["changed"] for r in res["runs"]] == [[["n1", False, "낮음"], ["s1", True, "낮음"]]] * 3  # n2는 회사 정보 있음
     assert not res["check"]["ok"] and res["check"]["value"] == "오경보 B 0·0·0, A2 1·1·1"
     assert res["runs"][0]["calls"] == {"B": 3, "C": 1}
+
+
+# ── 참고: A2의 자리에 Claude (기획서 6.2 'A2', 2026-12-07) ─
+
+
+def write_t1_folder(out, c_levels):
+    out.mkdir()
+    (out / "run.json").write_text(json.dumps({"set": "t1", "fake": False}), encoding="utf-8")
+    gold = {"s1": {"scam": True}, "n1": {"scam": False}, "n2": {"scam": False}}
+    (out / "gold.json").write_text(json.dumps(gold), encoding="utf-8")
+    rows = []
+    for run in (1, 2, 3):
+        for c in gold:
+            for s in ("B", "A", "C"):
+                level = c_levels.get(c, "낮음") if s == "C" else "낮음"
+                rows.append({"run": run, "system": s, "case": c, "level": level, "counts": {"claude": 1},
+                             "factors": [{"name": "회사 정보 숨김"}], "elapsed_s": 2.0 if s == "C" else 1.0})
+    (out / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return [{"id": c, "text": f"글 {c} 재택", "inputs": {}} for c in gold]
+
+
+class NoLocal:  # 로컬 모델은 아무것도 의심하지 않음 (Claude 자리만 보이게)
+    threshold = 0.5
+
+    def prob(self, text):
+        return 0.1
+
+
+def test_a2_claude_slot_uses_c_answer(tmp_path):
+    from eval import a2
+
+    out = tmp_path / "t1"
+    cases = write_t1_folder(out, {"s1": "높음", "n1": "주의", "n2": None})  # n2: C가 답하지 못함
+    res = a2.run(out, NoLocal(), cases=cases, claude_slot=True)
+    r = res["runs"][0]
+    assert r["changed"] == [] and r["changed_C"] == [["n1", False, "낮음"], ["s1", True, "낮음"]]
+    assert (r["A2-C"]["TP"], r["A2-C"]["FP"]) == (1, 1) and res["check"]["ok"]  # 판단은 KcELECTRA의 A2로만
+    text = a2.table([res])
+    assert "참고 (가): A2의 자리에 Claude" in text and "(가) Claude 자리 (C 답): 올린 사기 1건, 새 오경보 1건 (n1)" in text
+
+
+def test_claude_score_threshold_cache_and_a2(tmp_path):
+    from eval import a2
+    from eval import claude_score as CS
+
+    data = tmp_path / "data"
+    (data / "processed").mkdir(parents=True)
+    (data / "eval").mkdir()
+    tune = [{"id": f"t{i}", "label": 0, "text": f"공고 {i}번 채용 안내"} for i in range(20)]
+    tune.append({"id": "ts", "label": 1, "text": "사기 글"})
+    (data / "processed" / "tune.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in tune),
+                                                    encoding="utf-8")
+    n50 = [{"id": f"n{i}", "text": f"면접 안내 {i}"} for i in range(20)]
+    (data / "eval" / "normal50.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in n50),
+                                                  encoding="utf-8")
+    seen = []
+
+    def scorer(text):
+        seen.append(text)
+        if "실패" in text:
+            return None, 0.1, 2
+        return (0.9 if "재택" in text or "19" in text else 0.1), 0.5, 1
+
+    score_dir = tmp_path / "claude-score"
+    th = CS.set_threshold(scorer, score_dir, data)
+    assert th["counts"] == {"tune": 20, "normal50": 20}  # 사기 글은 기준값에 쓰지 않음
+    # 두 묶음 모두 '19'가 든 1건만 0.9: 20건의 5% = 1건까지 의심하므로 기준값은 0.1 바로 위
+    assert 0.1 < th["threshold"] < 0.11 and th["over"] == {"tune": 1, "normal50": 1}
+    n = len(seen)
+    CS.set_threshold(scorer, score_dir, data)
+    assert len(seen) == n  # 같은 글은 다시 부르지 않음
+
+    out = tmp_path / "t1"
+    cases = write_t1_folder(out, {})
+    items = [(c["id"], c["text"]) for c in cases]
+    items[1] = ("n1", "실패할 글")
+    CS.score_texts(items, scorer, out / "a2" / "prob_claude.json")
+    loaded = CS.load(out, score_dir)
+    assert loaded["prob"]["n1"] is None and loaded["calls"] == [1, 2, 1] and loaded["seconds"] == [0.5, 0.5]
+    loaded["threshold"] = 0.5
+    res = a2.run(out, NoLocal(), cases=cases, claude_score=loaded)
+    assert res["runs"][0]["changed_score"] == [["n2", False, "낮음"], ["s1", True, "낮음"]]
+    assert res["claude_score"]["failed"] == ["n1"] and res["claude_score"]["median_s"] == 0.5
+    assert "(나) Claude가 답하지 못한 글 1건" in a2.table([res])
+    CS.score_texts([("n1", "다시 고친 글")], scorer, out / "a2" / "prob_claude.json")  # None은 다시 부름
+    assert seen[-1] == "다시 고친 글"
+
+
+def test_claude_score_sends_masked_text_only(monkeypatch):
+    from agent.models import Reply
+    from eval import claude_score as CS
+
+    class Spy:
+        def _structured(self, call, schema, system, user, timeout):
+            self.args = (call, schema, user)
+            return Reply({"확률": 87}, 1)
+
+    spy = Spy()
+    prob, _, calls = CS.ClaudeScore(spy)("연락 주세요 [전화1]")
+    assert prob == 0.87 and calls == 1 and spy.args[0] == "score" and spy.args[1] is CS.SpamScore
+    assert "[전화1]" in spy.args[2] and "확률" not in spy.args[2]
