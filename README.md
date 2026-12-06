@@ -69,21 +69,22 @@ FAKE_MODELS=kcelectra python -m eval.fixed      # 채움 (웹 검색은 진짜 C
 python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-limit5-fake)
 python -m eval.run --runs 1 --limit 5           # 실제 API로 건당 시간 어림 (기획서 C.3. eval/out/{날짜}-limit5, T1 폴더와 섞이지 않음)
 python -m eval.run --set tune --runs 1          # 조정용 20건, B만 (위험도 규칙 맞추기, eval/out/{날짜}-tune. KcELECTRA 없이 돎)
-FAKE_MODELS= python -m eval.run --runs 3 --out eval/out/2026-12-07   # T1 시험 (실제 모델). 폴더를 정해 두면 자정을 넘겨 이어 돌려도 같은 폴더
-python -m eval.run --runs 3 --no-a --out eval/out/2026-12-07-noa   # KcELECTRA가 없을 때: A를 빼고 (최종은 B)
+FAKE_MODELS= python -m eval.run --runs 3 --out eval/out/2026-12-06   # T1 시험 (실제 모델, 12/6의 폴더). 폴더를 정해 두면 자정을 넘겨 이어 돌려도 같은 폴더. 팀 확인 뒤 다시 돌리면 새 폴더로
+python -m eval.run --runs 3 --no-a --out eval/out/2026-12-06-noa   # KcELECTRA가 없을 때: A를 빼고 (최종은 B)
 python -m eval.run --runs 3 --half             # 30건 대안 (팀이 쓰는 데이터가 늦을 때, 기획서 7.3)
-python -m eval.metrics eval/out/2026-12-07      # 비교표: 기획서 표 모양은 tables.md, 자세한 값은 metrics.json (실패한 사례는 errors.jsonl, 회차가 3개가 아니면 경고)
-python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항. 점수를 채운 뒤에는 다시 만들지 않음)
-python -m eval.grading eval/out/2026-12-07 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2 (eval.metrics를 다시 돌리면 tables.md에도)
-python -m eval.metrics eval/out/2026-12-07-noa  # --no-a로 돌렸으면 -noa 폴더 (eval.grading도 같은 폴더)
+python -m eval.metrics eval/out/2026-12-06      # 비교표: 기획서 표 모양은 tables.md, 자세한 값은 metrics.json (실패한 사례는 errors.jsonl, 회차가 3개가 아니면 경고)
+python -m eval.grading eval/out/2026-12-06      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항. 점수를 채운 뒤에는 다시 만들지 않음)
+python -m eval.grading eval/out/2026-12-06 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2 (eval.metrics를 다시 돌리면 tables.md에도)
+python -m eval.metrics eval/out/2026-12-06-noa  # --no-a로 돌렸으면 -noa 폴더 (eval.grading도 같은 폴더)
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2
 python -m eval.run --set t2 --no-a              # KcELECTRA가 없을 때 T2: B·C만 (eval/out/{날짜}-t2-noa)
-python -m eval.metrics eval/out/2026-12-07-t2 --public   # T2·T3 폴더는 --public이 없어도 같음
+python -m eval.metrics eval/out/2026-12-06-t2 --public   # T2·T3 폴더는 --public이 없어도 같음
+python -m eval.posthoc eval/out/2026-12-06 eval/out/2026-12-06-t2   # 사후 계산 '최소 주의' (API를 부르지 않음, 결정 규칙에 쓰지 않음. 기획서 6.2)
 python -m eval.t3 --download                    # SCAMBENCH 전체, T3는 Employment만 (.env의 HF_TOKEN, 이용 조건 동의 뒤)
 python -m eval.run --set t3                     # T3: 사기·정상 각 200건 (--source emscad, --rewrite: 단서를 지운 글이 있는 사기만)
-python -m eval.metrics eval/out/2026-12-07-t3-scambench --public
-python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서의 시간 (구성마다 40초 넘은 건수, A 먼저)
-python -m eval.run --timing 5 --base eval/out/2026-12-07-noa --no-a   # A 없이 돌린 T1이면: B·B-정해진 순서만
+python -m eval.metrics eval/out/2026-12-06-t3-scambench --public
+python -m eval.run --timing 5 --base eval/out/2026-12-06   # 실제 API로 A·B·B-정해진 순서의 시간 (구성마다 40초 넘은 건수, A 먼저)
+python -m eval.run --timing 5 --base eval/out/2026-12-06-noa --no-a   # A 없이 돌린 T1이면: B·B-정해진 순서만
 python -m eval.capture                          # 캡처 5장 (data/eval/captures/c01.png + c01.txt)의 글이 맞게 나오는지 (FAKE_MODELS에 claude가 없어야 함)
 python -m agent.rag --fetch                     # 공식 안내 35개 (rules/guides.csv)의 본문을 data/rag/에 받음
 python -m eval.rag                              # 질문 20개 (data/eval/rag_questions.jsonl) 중 맞는 문서가 3위 안인 수 (--kind: 유형도 씀)
@@ -138,7 +139,7 @@ agent/            서비스 코드 (노트북에서 돎)
   models.py       Claude (분석·고르기·웹 검색·캡처 옮기기), KcELECTRA, TF-IDF, 가짜 모델
   prompts.py      Claude 분석 문장, C의 문장
   tools.py        회사·링크·해외 확인, 고정 결과 모드
-  privacy.py      가리기(mask), Claude에 보낼 입력(analysis_input, outbound, search_query, summary_input, baseline_prompt)
+  privacy.py      가리기(mask), Claude에 보낼 입력(analysis_input, outbound, search_query, summary_input, baseline_prompt), 화면의 결과 줄(screen_text, screen_result_line)
   rules.py        rules/ 표 읽기
   rag.py          공식 안내 찾기 (선택, 노트북 안에서만)
   baseline.py     C: Claude만

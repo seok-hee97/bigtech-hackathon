@@ -9,7 +9,7 @@
 - **EMSCAD는 시험에만 쓰고 다시 배포하지 않습니다.** 원본에 라이선스 표시가 없습니다.
 - **RunPod에는 가린 학습 데이터만 올리고, 학습이 끝나면 지웁니다.**
 - **시나리오 시험 글(`data/eval/`)은 어떤 학습에도 넣지 않습니다.**
-- 발표 자료와 화면 아래에 출처 표시를 적습니다.
+- 출처 표시는 발표 자료에 모두 적습니다. 화면 아래에는 조회에 쓰는 데이터만 적고, Law&Order·잡알리오(KcELECTRA 학습)는 A 구성일 때만 적습니다 (구현 상세 명세 3.2).
 
 ## 한눈에 보기
 
@@ -127,7 +127,7 @@ curl -L -o laworder/LawOrder_Dataset.zip \
 
 ## 출처 표시
 
-발표 자료와 화면 아래에 적습니다. '바꾼 점'은 우리가 원본에서 바꾼 내용입니다.
+발표 자료에 적습니다 (화면 아래에는 위의 '먼저 지킬 것'처럼 일부만). Hugging Face에 올린 모델·데이터·평가 결과의 소개 문서에도 적었습니다. '바꾼 점'은 우리가 원본에서 바꾼 내용입니다.
 
 - Law&Order, Heedou (GitHub Heedou/policingai), CC BY-NC 4.0. 바꾼 점: 구인구직 문자만 고름, 개인정보 가림, 같은 글 제거, 다시 나눔
 - SCAMBENCH, Hugging Face Shouninger/ScamBench (EMNLP 2026 Findings), CC BY-NC 4.0. 바꾼 점: Employment만 고름
