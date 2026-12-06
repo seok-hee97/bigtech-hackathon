@@ -145,6 +145,26 @@ def test_example_3_first_contact_asks_only(app, monkeypatch):
     assert not values.get("results") and not values.get("local_raised")  # 회사·링크·국가가 없어 조사하지 않음
 
 
+def test_fixed_mode_example_runs_tool_without_fixed_result(app, monkeypatch):
+    # 2026-12-07 최종 검토: 고정 결과 모드의 예시에서 실제 Claude가 국가·회사를 찾으면 고정 결과가 없는 조사가 열려
+    # '실행 중 오류'로 멈췄음 → 그 조사만 실제로 조회 (여기서는 네트워크를 막아 조회 실패로 끝남)
+    import requests
+
+    from agent.models import EXAMPLES
+
+    def offline(*args, **kwargs):
+        raise requests.ConnectionError("시험: 네트워크 없음")
+
+    monkeypatch.setattr(requests.Session, "request", offline)
+    monkeypatch.setitem(EXAMPLES["demo_example_3"], "analysis", {**EXAMPLES["demo_example_3"]["analysis"], "국가": "캄보디아"})
+    submit(app, "demo_example_3")
+    while app.session_state.phase == "question":
+        app.button(key="skip").click().run()
+    assert app.session_state.phase == "done" and not app.error and not app.exception
+    values = app.session_state.graph.get_state(app.session_state.config).values
+    assert values["results"]["check_overseas"]["mode"] == "live"
+
+
 def test_text_is_kept_after_error(app, monkeypatch):
     # 질문에 답한 뒤 실행 중 오류로 입력 화면에 돌아오면 글 칸이 비어 있었음 (2026-12-06 검토) → 넣었던 글을 다시 채움
     import agent.nodes
@@ -164,6 +184,60 @@ def test_text_is_kept_after_error(app, monkeypatch):
     # 2026-12-07 검토: 회사 칸과 상황도 다시 채움 (전에는 글만, 상황이 '연락만 받음'으로 돌아갔음)
     assert app.text_input(key="company").value == EXAMPLES["tune_example_1"]["inputs"]["company"]
     assert app.multiselect(key="situations").value == ["연락만 받음"]
+
+
+def interrupted_spinner(*args, **kwargs):
+    """기다리는 동안 버튼을 한 번 더 누른 것처럼: 스피너를 닫을 때 Streamlit의 실행 제어 예외(BaseException)를 냄."""
+    from contextlib import contextmanager
+
+    from streamlit.runtime.scriptrunner_utils.exceptions import StopException
+
+    @contextmanager
+    def spin():
+        try:
+            yield
+        finally:
+            raise StopException()
+
+    return spin()
+
+
+def test_error_survives_second_click_during_wait(app, monkeypatch):
+    # 2026-12-07 최종 검토: 오류를 스피너 밖에서 잡아, 스피너를 닫을 때 난 실행 제어 예외가 오류를 덮었음
+    # (알림·단계·넣었던 값이 모두 사라지고 빈 입력 화면으로 돌아감)
+    import streamlit
+
+    import agent.nodes
+
+    submit(app, "tune_example_1")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("시험 오류")
+
+    monkeypatch.setattr(agent.nodes, "parse_answer", broken)
+    monkeypatch.setattr(streamlit, "spinner", interrupted_spinner)
+    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "input" and app.session_state.restore_text
+    assert "시험 오류" in app.session_state.error
+
+
+def test_c_error_survives_second_click_during_wait(app, monkeypatch):
+    import streamlit
+
+    import agent.baseline
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("C 시험 오류")
+
+    monkeypatch.setenv("SYSTEM_MODE", "C")
+    monkeypatch.setattr(agent.baseline, "run", broken)
+    app.run()
+    app.button(key="example_tune_example_1").click().run()
+    app.checkbox(key="agree").check().run()
+    monkeypatch.setattr(streamlit, "spinner", interrupted_spinner)
+    app.button(key="go").click().run()
+    assert app.session_state.phase == "input" and "C 시험 오류" in app.session_state.error
 
 
 def test_situations_are_restored_after_error(app, monkeypatch):
@@ -301,6 +375,10 @@ def test_long_source_list_is_cut_to_three(app, monkeypatch):
     app.button(key="answer").click().run()
     line = next(c.value for c in app.caption if "news0.example.com" in c.value)
     assert "news2.example.com" in line and "news3.example.com" not in line and line.endswith("외 2건")
+    # 2026-12-07 최종 검토: 웹 검색이 찾은 주소는 누를 수 없는 코드 글자 (공식 출처만 링크)
+    assert "`https://news0.example.com/a`" in line and "](https://news" not in line
+    captions = " ".join(c.value for c in app.caption)
+    assert "](https://" in captions  # 링크 확인(KISA·RDAP) 같은 공식 출처는 그대로 링크
 
 
 def test_previous_text_is_not_put_back_after_other_errors(app):

@@ -187,8 +187,11 @@ def url_key(url: str) -> str:
 
 class Tools:
     def __init__(self, mode: str | None = None, claude=None, http=None, data_dir: Path = DATA,
-                 today: date | None = None):
+                 today: date | None = None, fallback_live: bool = False):
         self.mode = mode or tool_mode()
+        # 시연 화면(app)만 True: 고정 결과 모드에서 예시에 고정 결과가 없는 조사는 실제로 조회 (2026-12-07 최종 검토: 실제
+        # Claude가 예시 글에서 회사·국가를 찾으면 고정 결과가 없는 조사가 열려 '실행 중 오류'로 멈췄음). 시험은 False로 멈춤
+        self.fallback_live = fallback_live
         self.claude = claude
         self.http = http or requests.Session()
         self.data_dir = Path(data_dir)
@@ -203,10 +206,10 @@ class Tools:
     def run(self, name: str, state: dict, config: dict | None = None) -> dict:
         """도구 하나를 돌리고 State에 쓸 값을 돌려줍니다: results, counts, notes."""
         conf = (config or {}).get("configurable") or {}
-        if self.mode == "fixed":
-            fixed = conf.get("fixed_results") or {}
-            if name not in fixed:
-                raise FixedResultMissing(f"{name}의 고정 결과가 시나리오에 없음")
+        fixed = (conf.get("fixed_results") or {}) if self.mode == "fixed" else {}
+        if self.mode == "fixed" and name not in fixed and not self.fallback_live:
+            raise FixedResultMissing(f"{name}의 고정 결과가 시나리오에 없음")
+        if name in fixed:
             result = fixed[name]
             sources = FIXED_SOURCES.get(name) or [{"name": "웹 검색", "url": u} for u in (result or {}).get("출처", [])]
             if name == "check_overseas":  # 시연에서도 0404의 그 나라 페이지로
@@ -405,10 +408,18 @@ class Tools:
             try:
                 r = self.http.get(IANA_RDAP, timeout=budget(TIMEOUT))
                 r.raise_for_status()
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(r.text, encoding="utf-8")
-                RDAP_REFRESH_FAILED.pop(str(path), None)
-            except (requests.RequestException, OSError):
+                # 받은 것이 RDAP 목록인지 보고 나서 바꿔 씀 (2026-12-07 최종 검토: 와이파이 로그인 페이지처럼 200으로 온
+                # HTML을 그대로 저장해, 갖고 있던 목록을 잃고 하루 동안 모든 링크의 등록일이 '조회 실패'가 될 수 있었음)
+                listing = r.json()
+                if isinstance(listing, dict) and isinstance(listing.get("services"), list):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    part = path.with_name(path.name + ".part")
+                    part.write_text(r.text, encoding="utf-8")
+                    os.replace(part, path)  # 쓰다 멈춰도 갖고 있던 목록은 그대로
+                    RDAP_REFRESH_FAILED.pop(str(path), None)
+                else:
+                    RDAP_REFRESH_FAILED[str(path)] = time.time()
+            except (requests.RequestException, OSError, ValueError):  # JSON이 아니면 ValueError
                 RDAP_REFRESH_FAILED[str(path)] = time.time()
         if not path.exists():
             return None

@@ -92,6 +92,20 @@ def test_fixed_mode_no_network(monkeypatch):
     assert kh["results"]["check_overseas"]["sources"][0]["url"] == "https://www.0404.go.kr/ntnSafetyInfo/259/detail"
 
 
+def test_fixed_mode_falls_back_to_live_only_for_the_app(tmp_path):
+    # 2026-12-07 최종 검토: 시연 화면은 예시에 고정 결과가 없는 조사를 실제로 조회 (시험은 그대로 FixedResultMissing)
+    state = make_state(EX2["text"], analysis=EX2["analysis"])
+    config = {"configurable": {"fixed_results": EX2["fixed_results"]}}
+    strict = T.Tools(mode="fixed", http=Http({}), data_dir=tmp_path, today=TODAY)
+    with pytest.raises(T.FixedResultMissing):
+        strict.run("check_overseas", state, config)
+    app_tools = T.Tools(mode="fixed", http=Http({}), data_dir=tmp_path, today=TODAY, fallback_live=True)
+    app_tools.check_overseas = lambda state, conf: ({"국가": "캄보디아", "단계": 3}, [], {}, [])  # 실제 조회 대신
+    out = app_tools.run("check_overseas", state, config)
+    assert out["results"]["check_overseas"]["mode"] == "live" and out["results"]["check_overseas"]["queried_at"]
+    assert app_tools.run("check_url", state, config)["results"]["check_url"]["mode"] == "fixed"  # 있으면 고정 결과
+
+
 def test_off_mode_never_runs():
     with pytest.raises(RuntimeError):
         T.Tools(mode="off").run("check_url", make_state(EX2["text"]), {})
@@ -628,6 +642,25 @@ def test_lookups_use_masked_company_field(tmp_path):
     assert "가나물류" in sent[0] and "123" not in sent[0] and "[전화" not in sent[0]
     analysis_only = make_state("○○상사 채용", analysis={"회사": ["○○상사"]})
     assert T.company_name(analysis_only) == "○○상사"  # 회사 칸이 비면 분석의 회사
+
+
+def test_rdap_list_refresh_keeps_old_list_on_bad_page(tmp_path, monkeypatch):
+    # 2026-12-07 최종 검토: 와이파이 로그인 페이지(200, HTML)가 갖고 있던 RDAP 목록을 덮어썼음
+    import os
+    import time
+
+    monkeypatch.setattr(T, "RDAP_REFRESH_FAILED", {})
+    rdap_file(tmp_path)
+    path = tmp_path / "rdap" / "dns.json"
+    before = path.read_text(encoding="utf-8")
+    old = time.time() - 2 * 86400
+    for page in (Resp(text="<html>로그인</html>"), Resp({"없는": "모양"})):
+        os.utime(path, (old, old))
+        T.RDAP_REFRESH_FAILED.clear()
+        t = tools(tmp_path, {"data.iana.org": page})
+        assert t.rdap_servers()["com"]  # 갖고 있던 목록을 씀
+        assert path.read_text(encoding="utf-8") == before and str(path) in T.RDAP_REFRESH_FAILED
+    assert not list(path.parent.glob("*.part"))
 
 
 def test_rdap_list_refresh_failure_is_remembered(tmp_path, monkeypatch):

@@ -68,7 +68,9 @@ def guide_index(path: str):
 def new_graph(tools_mode: str | None = None):
     claude = load_claude()
     model = kcelectra() if system_mode() in LOCAL_MODES else None
-    return build(claude=claude, kcelectra=model, tools=Tools(mode=tools_mode, claude=claude), ner=name_model())
+    # 시연 화면은 고정 결과가 없는 조사를 실제로 조회 (fallback_live, 2026-12-07 최종 검토)
+    return build(claude=claude, kcelectra=model, tools=Tools(mode=tools_mode, claude=claude, fallback_live=True),
+                 ner=name_model())
 
 
 def state():
@@ -143,20 +145,21 @@ def advance(ss, value) -> None:
     # 분석과 조사는 20~40초 걸림. 안내가 없으면 시연에서 화면이 멈춘 것처럼 보였음 (2026-12-06 화면 검토)
     wait = ("답을 반영해 다시 판단하는 중입니다..." if isinstance(value, Command)
             else "받은 글을 분석하고 회사·링크·근무지를 확인하는 중입니다 (최대 40초)...")
-    try:
-        with st.spinner(wait), tracing_context(enabled=False):  # LangSmith에 보내지 않음 (아래 TRACING_KEYS)
+    with st.spinner(wait), tracing_context(enabled=False):  # LangSmith에 보내지 않음 (아래 TRACING_KEYS)
+        # 다음 단계와 오류 알림을 모두 스피너 안에서 정함 (2026-12-07 검토): 기다리는 동안 버튼을 한 번 더 누르면 Streamlit이
+        # 스피너를 닫을 때 다시 실행하라는 예외(BaseException)를 내어, 그 뒤의 줄이 돌지 않고 단계가 '질문'에 남았음.
+        # 최종 검토: 오류를 스피너 밖에서 잡으면 그 예외가 오류를 덮어 알림·단계·넣었던 값이 모두 사라졌음
+        try:
             ss.graph.invoke(value, ss.config)
-            # 다음 단계를 스피너 안에서 정함 (2026-12-07 검토): 기다리는 동안 버튼을 한 번 더 누르면 Streamlit이 스피너를
-            # 닫을 때 다시 실행하라는 예외(BaseException)를 내어, 그 뒤의 줄이 돌지 않고 단계가 '질문'에 남았음
             snap = ss.graph.get_state(ss.config)
             if snap.next:
                 ss.phase, ss.shown_at = "question", time.monotonic()
             else:
                 ss.phase = "done"
-    except Exception as e:  # 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
-        ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
-        ss.phase = "input"
-        ss.restore_text = True  # 질문 화면을 거치면 입력 칸이 비므로 넣었던 값을 다시 채움
+        except Exception as e:  # noqa: BLE001 - 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
+            ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
+            ss.phase = "input"
+            ss.restore_text = True  # 질문 화면을 거치면 입력 칸이 비므로 넣었던 값을 다시 채움
 
 
 # C는 시험(EVAL_CONFIG)과 같이 한 번에 30초. 서비스의 8초(LIVE_CONFIG)로는 T1에서 C의 답 180개 중 106개가 8초를 넘어
@@ -168,19 +171,19 @@ def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
     redaction: dict = {}
-    try:
-        with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."), tracing_context(enabled=False):
+    with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."), tracing_context(enabled=False):
+        # 스피너 안에서 정함 (2026-12-07 검토, advance와 같은 까닭: 기다리는 동안 버튼을 한 번 더 누르면 스피너를 닫을 때
+        # 다시 실행하라는 예외가 나 아래 줄이 돌지 않고, 입력 화면에 남아 C를 한 번 더 불렀음). 오류 알림도 안에서 (최종 검토)
+        try:
             ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations},
                                        timeout=C_TIMEOUT, ner=name_model(), redaction=redaction)
-            # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C가 가린 번호표 그대로 (2026-12-07 세 번째 검토: 전에는 한 번 더 가려 만듦).
-            # 스피너 안에서 정함 (2026-12-07 검토, advance와 같은 까닭: 기다리는 동안 버튼을 한 번 더 누르면 스피너를 닫을 때
-            # 다시 실행하라는 예외가 나 아래 줄이 돌지 않고, 입력 화면에 남아 C를 한 번 더 불렀음)
+            # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C가 가린 번호표 그대로 (2026-12-07 세 번째 검토: 전에는 한 번 더 가려 만듦)
             ss.baseline_map = redaction
             ss.phase = "baseline"
-    except Exception as e:  # noqa: BLE001 - 화면에서는 멈추지 않고 알림 (advance와 같음, 2026-12-07 세 번째 검토: C 화면만 오류 화면으로 멈췄음)
-        ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
-        ss.phase = "input"
-        ss.restore_text = True
+        except Exception as e:  # noqa: BLE001 - 화면에서는 멈추지 않고 알림 (advance와 같음, 2026-12-07 세 번째 검토: C 화면만 오류 화면으로 멈췄음)
+            ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
+            ss.phase = "input"
+            ss.restore_text = True
 
 
 def capture_view(ss) -> None:
@@ -355,11 +358,21 @@ def html_text(text: str) -> str:
 SHOWN_SOURCES = 3  # 실제 웹 검색은 결과 URL을 15개까지 돌려줘 한 줄이 길어짐 (실제 Claude 시연, 2026-12-06)
 
 
-def source_links(sources: list[dict], limit: int | None = None) -> str:
+def source_links(sources: list[dict], limit: int | None = None, link: bool = True) -> str:
+    """공식 출처는 링크로. link=False(웹 검색이 찾은 주소)는 누를 수 없는 코드 글자로 (2026-12-07 최종 검토: 사기 회사를
+    검색하면 그 회사의 사이트나 가짜 공고가 출처로 나와 화면에서 눌릴 수 있었음. 명세 3.2 '공식 출처만 링크')."""
     shown = sources if limit is None else sources[:limit]
-    # 웹 검색 결과의 제목에 든 '[', '*' 같은 기호가 링크를 깨지 않게 글자 그대로, 주소의 괄호·빈칸은 부호로 (2026-12-06 코드 검토)
-    out = " · ".join(f"[{md_plain(s['name'])}]({s['url'].replace('(', '%28').replace(')', '%29').replace(' ', '%20')})"
-                     if s["url"].startswith("http") else md_plain(s["name"]) for s in shown)
+
+    def one(s: dict) -> str:
+        if not s["url"].startswith("http"):
+            return md_plain(s["name"])
+        if not link:
+            name = "" if s["name"] == "웹 검색" else md_plain(s["name"]) + " "
+            return f"{name}`{s['url'].replace('`', '')}`"
+        # 웹 검색 결과의 제목에 든 '[', '*' 같은 기호가 링크를 깨지 않게 글자 그대로, 주소의 괄호·빈칸은 부호로 (2026-12-06 코드 검토)
+        return f"[{md_plain(s['name'])}]({s['url'].replace('(', '%28').replace(')', '%29').replace(' ', '%20')})"
+
+    out = " · ".join(one(s) for s in shown)
     return out + (f" 외 {len(sources) - len(shown)}건" if len(sources) > len(shown) else "")
 
 
@@ -415,7 +428,8 @@ def result_view(ss) -> None:
             envelope = v.get("results", {}).get(d["action"])
             if envelope:
                 when = envelope["queried_at"] or "정해진 결과 (시연용)"
-                st.caption(f"조회 시각: {when} · 출처: {source_links(envelope['sources'], SHOWN_SOURCES) or '없음'}")
+                found = source_links(envelope["sources"], SHOWN_SOURCES, link=d["action"] != "search_web")
+                st.caption(f"조회 시각: {when} · 출처: {found or '없음'}")
     company = (v.get("results", {}).get("check_company") or {}).get("result") or {}
     if found := confirmed_line(company):
         st.info(f"확인된 것: {found}. 회사는 있지만 연락한 사람이 그 회사 직원인지는 모릅니다. "

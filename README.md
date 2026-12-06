@@ -261,9 +261,9 @@ git에 넣지 않는 데이터, 학습한 모델, 시험 글과 평가 결과를
 |---|---|---|
 | [cycloevan/youth-job-scam-kcelectra](https://huggingface.co/cycloevan/youth-job-scam-kcelectra) | `models/` | 최종 구성 A2가 쓰는 추가 학습 KcELECTRA (기준값 0.98451. 1차 모델은 태그 `v1-2026-12-06`), 기준값(`threshold.json`), 학습 기록(`report.json`), 참고용 TF-IDF(`tfidf.joblib`) |
 | [cycloevan/youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | `data/processed/`, `data/synthetic/`, `data/split/`, `data/cards.jsonl`, `data/laworder/Law&Order Dataset/Deceptive Message Analysis/`, `data/jobalio/` | 가린 Law&Order·잡알리오 글(학습 1,611 / 조정 202 / 시험 202), 합성 글 600건과 사람이 본 `check.csv`, 추가 학습의 헷갈리는 정상 100건과 표시, 수법 카드 30개, 추가 학습 2의 Law&Order 글(쓰지 않음), 나눈 글 ID, 원본(`raw/`): Law&Order '문자 종류' 과제 파일 3개 그대로, 잡알리오 API 응답 10쪽과 `postings.jsonl` (전화·이메일 가림) |
-| [cycloevan/youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | `data/eval/`, `eval/out/2026-12-06`, `-t2`, `-t3-scambench`, `2026-12-07-hard`, `claude-score` | 시험 글(`inputs/`: 시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건, 캡처 5장, 공식 안내 찾기 질문 20개), T1·T2·T3·새 시험 글의 결과 표, 지표, 사례별 기록, A2와 '같은 자리에 Claude' 비교, 사후 계산 '최소 주의', T2 사례 글 |
+| [cycloevan/youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | `data/eval/`, `eval/out/2026-12-06`, `-t2`, `-t3-scambench`, `2026-12-07-hard`, `claude-score`, `2026-12-07-compare` (`compare/`) | 시험 글(`inputs/`: 시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건, 캡처 5장, 공식 안내 찾기 질문 20개), T1·T2·T3·새 시험 글의 결과 표, 지표, 사례별 기록, A2와 '같은 자리에 Claude' 비교, 사후 계산 '최소 주의', T2 사례 글, KcELECTRA 모델 비교(`compare/`: 1차 → 추가 학습, 추가 학습 → 후보. 글 ID와 확률만) |
 
-`eval/out/`은 git에 넣지 않는 로컬 폴더입니다. 위 표의 폴더만 Hugging Face(비공개)에 있고, 문서가 가리키는 추가 학습 비교 `eval/out/2026-12-07-compare/`(`backup-vs-models.json`, `models-vs-candidate.json`)와 `models/compare.json`은 아직 올리지 않아 노트북에만 있습니다 (12/7 세 번째 검토).
+`eval/out/`은 git에 넣지 않는 로컬 폴더입니다. 위 표의 폴더만 Hugging Face(비공개)에 있습니다. 문서가 가리키는 추가 학습 비교 `eval/out/2026-12-07-compare/`(`backup-vs-models.json`, `models-vs-candidate.json`)는 12/7에 평가 저장소의 `compare/`로 올렸습니다. `models/compare.json`은 12/6에 같은 비교(1차 → 추가 학습)를 처음 잰 파일이라 노트북에만 둡니다 (안에 노트북의 경로가 있음).
 
 올리면서 바꾼 것 (12/7, 프로젝트 파일은 그대로):
 
