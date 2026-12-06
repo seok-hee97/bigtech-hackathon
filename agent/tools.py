@@ -121,8 +121,13 @@ def company_name(state: dict) -> str:
     2026-12-07 검토: 전에는 가리기 전의 회사 칸을 써서, 회사 칸에 넣은 사람 이름·전화번호가 Claude 웹 검색·국민연금·
     월드잡플러스로 나갔음 (가린 회사 칸은 사람 이름을 빼고 번호를 가린 값, privacy.mask)."""
     given = (state.get("masked_inputs") or {}).get("company", "")
-    for name in [given, *state["targets"].get("companies", [])]:
-        name = " ".join(privacy.LABEL.sub(" ", name or "").split())
+    for value in [given, *state["targets"].get("companies", [])]:
+        # 첫 가린 표시 앞까지를 회사 이름으로 ('가나물류 [이름1] 과장 카톡 [메신저1]' → '가나물류', 2026-12-07 세 번째 검토:
+        # 회사 칸도 이름·메신저를 가리게 되어, 표시만 지우면 '가나물류 과장 카톡'으로 조회했음). 앞이 비면 표시만 지운 전체
+        value = value or ""
+        first = privacy.LABEL.search(value)
+        name = " ".join(value[:first.start()].split()).rstrip("([{（·,:;/- ") if first else ""  # '가나물류 ([링크1: …])'
+        name = name or " ".join(privacy.LABEL.sub(" ", value).split())
         if name:
             return name
     return ""

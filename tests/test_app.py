@@ -188,9 +188,16 @@ def test_broken_rules_table_is_reported_before_analysis(monkeypatch):
 def test_langsmith_tracing_is_forced_off(app, monkeypatch):
     import os
 
+    from langsmith.utils import tracing_is_enabled
+
     monkeypatch.setenv("LANGSMITH_TRACING", "true")  # 셸에 켜 둔 값 (.env의 false보다 앞섬)
+    # langsmith가 가장 먼저 보는 이름 (2026-12-07 세 번째 검토: 두 이름만 꺼서 이 값이 앞섰음)
+    monkeypatch.setenv("LANGSMITH_TRACING_V2", "true")
+    monkeypatch.setenv("LANGCHAIN_TRACING", "true")
     app.run()
-    assert os.environ["LANGSMITH_TRACING"] == "false" and os.environ["LANGCHAIN_TRACING_V2"] == "false"
+    for key in ("LANGSMITH_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING"):
+        assert os.environ[key] == "false"
+    assert tracing_is_enabled() is False
 
 
 def test_needs_consent_and_text(app):

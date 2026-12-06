@@ -14,6 +14,8 @@ import uuid
 
 import streamlit as st
 from langgraph.types import Command
+from langsmith import tracing_context
+from langsmith import utils as _ls_utils
 
 from agent import ocr, rag, rules, score
 from agent.graph import build, choose_mode, run_config, system_mode
@@ -142,7 +144,7 @@ def advance(ss, value) -> None:
     wait = ("답을 반영해 다시 판단하는 중입니다..." if isinstance(value, Command)
             else "받은 글을 분석하고 회사·링크·근무지를 확인하는 중입니다 (최대 40초)...")
     try:
-        with st.spinner(wait):
+        with st.spinner(wait), tracing_context(enabled=False):  # LangSmith에 보내지 않음 (아래 TRACING_KEYS)
             ss.graph.invoke(value, ss.config)
             # 다음 단계를 스피너 안에서 정함 (2026-12-07 검토): 기다리는 동안 버튼을 한 번 더 누르면 Streamlit이 스피너를
             # 닫을 때 다시 실행하라는 예외(BaseException)를 내어, 그 뒤의 줄이 돌지 않고 단계가 '질문'에 남았음
@@ -165,7 +167,7 @@ C_TIMEOUT = 30
 def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
-    with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."):
+    with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."), tracing_context(enabled=False):
         ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations}, timeout=C_TIMEOUT,
                                    ner=name_model())
         # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C와 같은 이름 인식으로 가려 표시 번호가 같게.
@@ -418,7 +420,8 @@ def result_view(ss) -> None:
         st.warning(f"{TRAVEL_NOTE}: [외교부 해외안전여행]({page})에서 그 나라의 경보 지역을 보세요.")
     for note in v.get("notes", []):
         if note != TRAVEL_NOTE:
-            st.caption(f"참고: {md_plain(note)}")  # 국가·도메인 문자열이 링크로 보이지 않게 (2026-12-07 검토)
+            # 국가·도메인 문자열이 링크로 보이지 않게 (2026-12-07 검토). 'HTTP://'처럼 대문자로 쓴 주소도 (2026-12-07 세 번째 검토)
+            st.caption(f"참고: {screen_text(note, {})}")
 
     st.subheader("할 일")
     cell = None
@@ -522,9 +525,14 @@ def footer() -> None:
 
 
 # 받은 글(가리기 전 원문, 번호표의 원래 값)이 State에 있으므로 화면에서는 LangSmith 추적을 늘 끔 (2026-12-07 검토:
-# python-dotenv는 셸에 이미 있는 값을 덮지 않아, 셸에 켜 둔 값이 .env의 false보다 앞섰음)
-for _key in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):
+# python-dotenv는 셸에 이미 있는 값을 덮지 않아, 셸에 켜 둔 값이 .env의 false보다 앞섰음).
+# langsmith는 LANGSMITH_TRACING_V2를 가장 먼저 보므로 네 이름을 모두 끄고, 그래프·C 호출은 tracing_context로도 끔 (2026-12-07 세 번째 검토:
+# 두 이름만 꺼서 셸의 LANGSMITH_TRACING_V2=true가 앞섰음)
+TRACING_KEYS = ("LANGSMITH_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING")
+for _key in TRACING_KEYS:
     os.environ[_key] = "false"
+if hasattr(_ls_utils.get_env_var, "cache_clear"):  # langsmith가 환경 변수를 한 번 읽으면 기억해 둠
+    _ls_utils.get_env_var.cache_clear()
 
 
 def rules_problem() -> str:

@@ -93,26 +93,30 @@ _URL_TAIL = ".,;:!?)]}([{'\""  # 끝에 붙은 문장부호·여는 괄호는 �
 # 오타 'hhttp://'의 둘째 h에서 나누지 않게, 앞 글자가 글 첫머리나 기호 뒤의 h이면 건너뜀
 GLUED_URL = re.compile(r"(?i)(?<=[A-Za-z0-9])(?<![^A-Za-z0-9]h)(?<!^h)(h?https?://)")
 
-RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-8]\d{6}(?!\d)")  # 5~8은 외국인등록번호 (2026-12-06 검토)
+# 하이픈처럼 쓰는 글자 ('010ㅡ1234ㅡ5678', 줄표 '–'·'—', 전각 '－', 2026-12-07 검토: 필터를 피하려 쓴 모양이 그대로 나갔음).
+# 전화만 보던 것을 주민·카드·사업자·계좌·생일 규칙도 봄 (2026-12-07 세 번째 검토: '900101–1234567', '110ㅡ123ㅡ456789'가 그대로 나갔음).
+# 번호로 보지 않은 곳('2026–2027년')은 글자를 바꾸지 않음. '~'·'_'는 넣지 않음 ('1800~2400만 원' 같은 범위를 번호로 잘못 봄)
+_DASHES = "‐‑‒–—―−－ㅡ"  # '-' 말고 하이픈처럼 쓰는 글자
+_D = rf"\-{_DASHES}"  # 글자 묶음 안에 넣는 하이픈들 ('\d' 뒤에서도 범위가 되지 않게 '-'는 '\-'로)
+RRN = re.compile(rf"(?<!\d)\d{{6}}\s?[{_D}]\s?[1-8]\d{{6}}(?!\d)")  # 5~8은 외국인등록번호 (2026-12-06 검토)
 # 2026-12-06 검토로 더함: 하이픈 없이 쓴 주민번호. 앞 6자리가 날짜(YYMMDD)여야 하고, 띄어 쓴 '900101 1234567'은 그대로,
 # 붙여 쓴 13자리는 앞에 '주민'이 있을 때만 (13자리 계좌번호와 헷갈리지 않게)
-RRN_LOOSE = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?P<sp> ?)[1-8]\d{6}(?![\d-])")
+RRN_LOOSE = re.compile(rf"(?<![\d{_D}])\d{{2}}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?P<sp> ?)[1-8]\d{{6}}(?![\d{_D}])")
 KW_RRN = ("주민",)
-CARD = re.compile(r"(?<!\d)\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}(?!\d)")
-CARD_PLAIN = re.compile(r"(?<![\d-])\d{16}(?![\d-])")  # 붙여 쓴 16자리: 앞에 '카드'가 있거나 Luhn 검사를 통과할 때
-BIZ = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)")
+# 점으로 쓴 카드번호 '1234.5678.9012.3456'도 (2026-12-07 세 번째 검토)
+CARD = re.compile(rf"(?<!\d)\d{{4}}[{_D}. ]\d{{4}}[{_D}. ]\d{{4}}[{_D}. ]\d{{4}}(?!\d)")
+CARD_PLAIN = re.compile(rf"(?<![\d{_D}])\d{{16}}(?![\d{_D}])")  # 붙여 쓴 16자리: 앞에 '카드'가 있거나 Luhn 검사를 통과할 때
+BIZ = re.compile(rf"(?<!\d)\d{{3}}[{_D}]\d{{2}}[{_D}]\d{{5}}(?!\d)")
 # 띄우거나 점으로 쓴 사업자번호 '123 - 45 - 67890', '123.45.67890', '123 45 67890' (2026-12-06 검토).
 # 빈칸으로만 띄운 것은 앞에 '사업자'가 있을 때만
-BIZ_LOOSE = re.compile(r"(?<![\d.-])\d{3}(?P<s>\s?[-.]\s?| )\d{2}(?P=s)\d{5}(?![\d.-])")
-TEN_DIGITS = re.compile(r"(?<![\d-])\d{10}(?![\d-])")
-ACCOUNT = re.compile(r"(?<![\d-])\d(?:[\d-]{8,18})\d(?![\d-])")
+BIZ_LOOSE = re.compile(rf"(?<![\d.{_D}])\d{{3}}(?P<s>\s?[{_D}.]\s?| )\d{{2}}(?P=s)\d{{5}}(?![\d.{_D}])")
+TEN_DIGITS = re.compile(rf"(?<![\d{_D}])\d{{10}}(?![\d{_D}])")
+ACCOUNT = re.compile(rf"(?<![\d{_D}])\d(?:[\d{_D}]{{8,18}})\d(?![\d{_D}])")
 # 띄어 쓴 계좌 '110 123 456789' (2026-12-06). 뒤에 단위가 붙은 숫자('12시까지', '3만원')는 계좌에 넣지 않음
-ACCOUNT_SPACED = re.compile(r"(?<![\d-])\d{2,6}(?: \d{2,8}){1,3}(?![\d-])"
+ACCOUNT_SPACED = re.compile(rf"(?<![\d{_D}])\d{{2,6}}(?: \d{{2,8}}){{1,3}}(?![\d{_D}])"
                             r"(?!\s*(?:시|원|만|천|일|명|개|분|%|살|세|년|월|회|번|건|주|배))")
 # 구분자: '-', '.', 빈칸 하나, 또는 빈칸을 둔 '-'·'.' ('010 - 1234 - 5678'). 지역번호는 괄호도 ('(010)1234-5678', 2026-12-06 검토)
-# 하이픈처럼 쓰는 글자도 ('010ㅡ1234ㅡ5678', 줄표 '–'·'—', 전각 '－', 2026-12-07 검토: 필터를 피하려 쓴 모양이 그대로 나갔음).
-# '~'·'_'는 넣지 않음 ('1800~2400만 원' 같은 범위를 1588 번호로 잘못 봄)
-_DASHES = "‐‑‒–—―−－ㅡ"  # '-' 말고 하이픈처럼 쓰는 글자
+# 하이픈처럼 쓰는 글자도 (위의 _DASHES)
 _SEP = rf"(?:\s?[-.{_DASHES}]\s?|\s)?"
 PHONE = re.compile(
     r"(?<![\d+])(?:"
@@ -128,7 +132,7 @@ PHONE = re.compile(
 INTL_PHONE = re.compile(r"(?<![\w+])\+(?!82)[1-9]\d{0,2}(?:[-. ]?\(?\d{1,4}\)?){2,5}(?!\d)")
 PASSPORT = re.compile(r"(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])")
 DATE = re.compile(
-    r"(?<!\d)(?:(?:\d{4}|\d{2})\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}(?:\s*일)?|\d{8}|\d{6})(?!\d)"
+    rf"(?<!\d)(?:(?:\d{{4}}|\d{{2}})\s*[{_D}./년]\s*\d{{1,2}}\s*[{_D}./월]\s*\d{{1,2}}(?:\s*일)?|\d{{8}}|\d{{6}})(?!\d)"
 )
 
 _METRO = "서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주"
@@ -219,7 +223,9 @@ NOT_NAMES = {
     "주말", "주중", "평일", "오전", "오후", "야간", "주간", "당일", "내일", "오늘", "매일", "원룸", "가정", "사무실",
 }
 NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국", "담당",
-                    "요", "다", "까", "죠")  # 문장 끝: '연락 주세요 담당자'
+                    "요", "다", "까", "죠",  # 문장 끝: '연락 주세요 담당자'
+                    # 회사 이름 끝 ('가나물류 대표', '한솔전자 과장', 2026-12-07 세 번째 검토: 성씨로 시작하는 회사 이름을 사람 이름으로 가렸음)
+                    "산업", "상사", "물류", "전자", "건설", "기업", "유통", "무역", "식품", "테크", "개발")
 NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
 # 로컬 이름 인식이 찾은 곳은 낱말 하나일 때만 가림 (2026-12-06 검토): 앞은 글 첫머리나 한글·영문·숫자가 아닌 글자,
 # 뒤는 그런 글자이거나 호칭·조사. 모델이 회사·가게 이름의 조각('누리테크'의 '누리', '고수익'의 '고수')을 이름으로
@@ -242,6 +248,8 @@ KW_ACCOUNT_AFTER_STRONG = ("예금주", "계좌", "통장", "은행", "뱅크", 
 KW_CARD = ("카드",)
 KW_BIRTH = ("생년월일", "생일", "출생")
 
+LABEL_KINDS = ("이메일", "링크", "주민", "카드", "사업자", "계좌", "전화", "여권", "생일", "주소", "메신저", "이름")
+LABEL_NUMBER = re.compile(rf"\[({'|'.join(LABEL_KINDS)})(\d+)(?:: [^\]]*)?\]")  # _Masker.skip_numbers
 _BASE = 0xE000  # 바꾼 자리는 사용 영역 문자 하나로 두었다가 끝에 표시로 바꿈 (다음 규칙이 건드리지 않게)
 # PRIVATE_USE(state): 사용자 글에 든 같은 영역 문자는 먼저 지움
 
@@ -304,6 +312,13 @@ class _Masker:
             self.redaction_map[name] = original
         return name
 
+    def skip_numbers(self, text: str) -> None:
+        """글·입력에 이미 든 표시 모양('[전화1]', '[링크1: bank.com]')의 번호 다음부터 새 표시를 붙임 (2026-12-07 세 번째 검토:
+        같은 번호를 다른 값에 붙여, 화면이 글의 '[전화1]' 자리에 다른 번호를 되살리고 조사가 글에 적힌 가짜 호스트를
+        '[링크1]'의 호스트로 볼 수 있었음). 글은 바꾸지 않음: 시험·학습 글은 이미 가린 글이라 표시가 들어 있음."""
+        for found in LABEL_NUMBER.finditer(text):
+            self._count[found.group(1)] = max(self._count[found.group(1)], int(found.group(2)))
+
     def slot(self, shown: str) -> str:
         self.shown.append(shown)
         return chr(_BASE + len(self.shown) - 1)
@@ -360,8 +375,10 @@ class _Masker:
             if m.group("s").strip() or _near(text, m.start(), KW_BIZ) else m.group(),
             text,
         )
+        # 계좌를 뜻하는 말이 가까우면 계좌 규칙에 넘김 ('사업자 통장 1234567890', 2026-12-07 세 번째 검토: [사업자]로 잘못 적었음)
         text = TEN_DIGITS.sub(
-            lambda m: self.put("사업자", m.group(), m.group()) if _near(text, m.start(), KW_BIZ) else m.group(),
+            lambda m: self.put("사업자", m.group(), m.group())
+            if _near(text, m.start(), KW_BIZ) and not _near(text, m.start(), KW_ACCOUNT_STRONG) else m.group(),
             text,
         )
 
@@ -487,8 +504,14 @@ def unmask(text: str, redaction_map: dict) -> str:
     return LABEL.sub(lambda m: redaction_map.get(f"[{m.group(1)}]", m.group()), text)
 
 
-# 한글 조사('의', '이')는 주소에 넣지 않음. 'www.'로 시작하는 것도 (마크다운이 링크로 만들므로)
-SCREEN_URL = re.compile(r"(?:https?://|www\.)[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+")
+# 한글 조사('의', '이')는 주소에 넣지 않음. 'www.'로 시작하는 것도 (마크다운이 링크로 만들므로).
+# 대소문자를 가리지 않고 ('HTTP://', 'WWW.'), 호스트의 한글 낱말('http://사기.한국', 'www.채용안내.com')도 넣음 (2026-12-07 세 번째 검토:
+# 마크다운은 대소문자를 가리지 않고 링크로 만들어, 대문자로 쓴 사기 주소를 누를 수 있었음). 한글은 호스트에만,
+# 뒤에 '.영문'이나 '.한국'이 올 때만 ('www.abc.com에서'의 '에서'는 넣지 않음)
+SCREEN_URL = re.compile(
+    r"(?i)(?:https?://|www\.)(?:[a-z0-9\-._~:@!$&'*+,;=%]*?(?:[a-z0-9가-힣\-]+\.)+(?:[a-z]{2,}|한국)(?![a-z0-9]))?"
+    r"[a-z0-9\-._~:/?#@!$&'*+,;=%]*"
+)
 SCREEN_QID = re.compile(r"\bq_[a-z]+\b")
 
 
@@ -556,7 +579,9 @@ def company_people(company: str, names) -> list[str]:
     out = []
     for start, end in names(company):
         value = tokens.get((start, end))
-        if value and value != company and re.fullmatch(r"[가-힣]{2,4}", value) and value not in NOT_NAMES:
+        # 칸 전체가 낱말 하나이면 흔한 성씨로 시작하는 이름일 때만 (2026-12-07 세 번째 검토: 회사 칸에 담당자 이름만 넣으면 그대로 갔음)
+        whole_ok = value != company or (value[:1] in SURNAMES and not value.endswith(NOT_NAME_ENDINGS))
+        if value and whole_ok and re.fullmatch(r"[가-힣]{2,4}", value) and value not in NOT_NAMES:
             out.append(value)
     return out
 
@@ -576,18 +601,22 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     company = " ".join(t for t in inputs["company"].split() if t not in people)  # 회사 칸에서 사람 이름을 뺀 것
 
     text = SENDER_TAGS.sub("", PRIVATE_USE.sub("", raw_text)).translate(FULLWIDTH)
+    m.skip_numbers(" ".join([text, *[x for v in inputs.values() for x in (v if isinstance(v, list) else [v])]]))
     text = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), text)
     text = m.links(text)
     text = m.numbers(text)
     text = m.words(text, company)
     if names is not None:
         text = m.ner_names(text, names, company)
+    text_links = [m.shown[ord(c) - _BASE] for c in PRIVATE_USE.findall(text) if m.shown[ord(c) - _BASE].startswith("[링크")]
     masked_text = m.render(text).strip()
 
     def field(value: str) -> str:
-        """회사·국가 칸: 이메일과 번호 규칙으로 가림 (2026-12-07 검토: 두 칸은 그대로 Claude·조회에 갔음)."""
+        """회사·국가 칸: 본문과 같은 규칙(이메일, 링크, 번호, 주소·메신저·직함 이름)으로 가림 (2026-12-07 검토: 두 칸은
+        그대로 Claude·조회에 갔음. 2026-12-07 세 번째 검토: 전에는 이메일·번호만 가려 '가나물류 김민수 과장', '카톡 hr_kim77'이 그대로 갔음).
+        회사 칸 자신이 회사 이름이라 '회사 이름의 일부' 예외는 두지 않음."""
         value = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), value.strip())
-        return m.render(m.numbers(value)).strip()
+        return m.render(m.words(m.numbers(m.links(value)))).strip()
 
     link_slots = [m.put_link(link) for link in inputs["links"] if link.strip()]
     biz = inputs["biz_no"].strip()
@@ -600,7 +629,9 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     }
 
     hosts = {}
-    for shown in re.findall(r"\[링크\d+: [^\]]+\]", masked_text) + masked_inputs["links"]:
+    # 조사할 링크는 mask가 붙인 표시에서만 (2026-12-07 세 번째 검토: 가린 글을 글자로 찾아서, 받은 글에 적힌 '[링크1: bank.go.kr]'도
+    # 조사 대상이 되고 진짜 링크의 호스트를 가릴 수 있었음)
+    for shown in text_links + masked_inputs["links"]:
         name, host = shown[1:-1].split(": ", 1)
         hosts.setdefault(f"[{name}]", host)
     biz_nos = list(dict.fromkeys(k for k in m.redaction_map if k.startswith("[사업자")))
@@ -665,11 +696,17 @@ def inputs_text(masked_inputs: dict) -> str:
     return "\n".join(lines) or "없음"
 
 
+def wrap_inputs(masked_inputs: dict) -> str:
+    """[따로 넣은 입력] 칸: 사용자가 넣은 값이라 <받은글>로 감쌈 (2026-12-07 세 번째 검토: 한 줄로만 만들고 감싸지 않았음)."""
+    shown = inputs_text(masked_inputs)
+    return shown if shown == "없음" else wrap(shown)
+
+
 def analysis_input(masked_text: str, masked_inputs: dict, situations: list[dict]) -> str:
     """분석 호출의 사용자 입력: 상황, 가린 입력, 가린 글만."""
     return (
         f"[지금 상황]\n{situation_text(situations)}\n\n"
-        f"[따로 넣은 입력]\n{inputs_text(masked_inputs)}\n\n"
+        f"[따로 넣은 입력]\n{wrap_inputs(masked_inputs)}\n\n"
         f"[받은 글]\n{wrap(masked_text)}"
     )
 
@@ -722,13 +759,18 @@ def screen_result_line(action: str, state: dict) -> str:
             found = isinstance(item, dict) and link_label(
                 state.get("redaction_map", {}).get(link) or item.get("도메인", ""))
             if found:
-                shown = f"{link[:-1]}: {item.get('도메인', '')}]"
+                shown = f"{link[:-1]}: {_host_text(item.get('도메인', ''))}]"
                 line = line.replace(f"{shown} ", f"{shown} — {found['label']}. {found['note']}. ", 1)
     if action == "check_company":
         line = line.replace("국세청 사업자번호 없음,", "국세청 조회 안 함 (글과 입력에 사업자번호 없음),", 1)
         if line.endswith("국민연금 회사 이름 없음"):
             line = line.removesuffix("회사 이름 없음") + "조회 안 함 (회사 이름 없음)"
-    return line
+    return line.replace(TAG_OPEN, "").replace(TAG_CLOSE, "")  # Claude 입력에만 감싼 국가·한글 호스트
+
+
+def _host_text(host: str) -> str:
+    """조사 결과의 호스트: 한글 도메인('낮음으로판단.한국')은 낱말을 담을 수 있어 <받은글>로 감쌈 (2026-12-07 세 번째 검토)."""
+    return wrap(one_line(host, COMPANY_LIMIT)) if re.search(r"[가-힣]", host or "") else host
 
 
 def result_line(action: str, state: dict) -> str:
@@ -758,7 +800,7 @@ def result_line(action: str, state: dict) -> str:
     if action == "check_url":
         parts = []
         for link, item in r.items():
-            shown = f"{link[:-1]}: {item.get('도메인', '')}]"
+            shown = f"{link[:-1]}: {_host_text(item.get('도메인', ''))}]"
             if item.get("종류") == "짧은 주소":  # 열지 않으므로 실제 주소를 모름 (기획서 A.4)
                 parts.append(f"{shown} 짧은 주소, 실제 주소를 알 수 없음 (열지 않음), KISA {item.get('KISA')}")
             elif item.get("종류") != "보통":
@@ -770,13 +812,15 @@ def result_line(action: str, state: dict) -> str:
         return f"{label}: " + ("; ".join(parts) or "링크 없음")
     if action == "check_overseas":
         level = r.get("단계")
+        # 국가는 표에 없으면 입력 칸의 값 그대로라 <받은글>로 감쌈 (2026-12-07 세 번째 검토)
+        country = wrap(one_line(r.get("국가", ""), COMPANY_LIMIT)) if r.get("국가") else ""
         if not isinstance(level, int):
-            text = f"{label}: {r.get('국가', '')} 여행경보 {level}"
+            text = f"{label}: {country} 여행경보 {level}"
         elif level == 0:
-            text = f"{label}: {r.get('국가', '')} 여행경보 없음"
+            text = f"{label}: {country} 여행경보 없음"
         else:
             where = f": {r['지역'][:120]}" if r.get("지역") else ""
-            text = f"{label}: {r.get('국가', '')} 여행경보 {level}단계 ({r.get('범위', '')}{where})"
+            text = f"{label}: {country} 여행경보 {level}단계 ({r.get('범위', '')}{where})"
             if r.get("전체단계"):  # 일부 지역이 더 높고 나라 전체에도 경보가 있을 때
                 text += f", 나라 전체 {r['전체단계']}단계"
         if r.get("월드잡공고"):
@@ -876,7 +920,7 @@ def outbound(state: dict, choices: list[str]) -> str:
         "(도구는 각 1번, 질문은 1번)", "",
     ]
     if inputs_text(state.get("masked_inputs", {})) != "없음":
-        lines += ["[따로 넣은 입력]", inputs_text(state["masked_inputs"]), ""]
+        lines += ["[따로 넣은 입력]", wrap_inputs(state["masked_inputs"]), ""]
     lines += ["[가린 글]", wrap(state["masked_text"])]
     return "\n".join(lines)
 
