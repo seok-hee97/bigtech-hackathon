@@ -305,6 +305,30 @@ def unmask(text: str, redaction_map: dict) -> str:
     return LABEL.sub(lambda m: redaction_map.get(f"[{m.group(1)}]", m.group()), text)
 
 
+SCREEN_URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+")  # 한글 조사('의', '이')는 주소에 넣지 않음
+SCREEN_QID = re.compile(r"\bq_[a-z]+\b")
+
+
+def screen_text(text: str, redaction_map: dict) -> str:
+    """화면에 보일 문장 (2026-12-06 화면 검토). Claude 입력과 기록은 그대로 두고 화면에서만 바꿈:
+    가린 표시를 되살리고 (Claude가 '[링크1: …]' 대신 '링크1(도메인)'처럼 쓴 것도),
+    질문 이름(q_courier)은 질문 문장으로, 주소는 마크다운 링크로 (뒤에 붙은 조사가 주소에 섞이지 않게)."""
+    shown = unmask(text, redaction_map)
+    for key, original in redaction_map.items():
+        shown = re.sub(rf"(?<![\[\w]){re.escape(key[1:-1])}(?!\d)(?:\s*\(([^)]*)\))?",
+                       lambda m, o=original: o if not m.group(1) or m.group(1) in o else f"{o} ({m.group(1)})",
+                       shown)
+    questions = rules.questions()
+    shown = SCREEN_QID.sub(lambda m: f"“{questions[m.group()]['question']}”" if m.group() in questions else m.group(),
+                           shown)
+    return SCREEN_URL.sub(_link, shown)
+
+
+def _link(m: re.Match) -> str:
+    url = m.group().rstrip(".,;:!?")  # 문장 끝의 마침표는 주소가 아님
+    return f"[{url}]({url})" + m.group()[len(url):]
+
+
 def check_links(links: list[str]) -> list[str]:
     """따로 넣은 링크가 주소 모양인지 (도메인 또는 IP). 아니면 ValueError (전화번호 등이 [링크N: …]로 나가지 않게)."""
     import ipaddress

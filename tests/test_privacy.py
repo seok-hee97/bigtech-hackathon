@@ -168,3 +168,18 @@ def test_result_lines_use_plan_wording():
     assert "실제 주소를 알 수 없음 (열지 않음)" in short
     web = line("search_web", {"회사찾음": "있음", "공식도메인": ["oo.co.kr"], "공식공고": "없음", "사기보도": [], "출처": []})
     assert web == "웹 검색: 회사 찾음, 공식 도메인 oo.co.kr (검색으로 추정), 공식 채용 페이지에 같은 공고 없음, 사기 보도 없음"
+
+
+def test_screen_text_for_result_screen():
+    # 화면에서만 (2026-12-06 화면 검토): 조사가 주소에 섞이지 않고, Claude가 풀어 쓴 표시도 되살리고, 질문 이름은 문장으로
+    from agent.privacy import screen_text
+
+    url = "https://oo-recruit-hr.com/apply?id=7"
+    rmap = {"[링크1]": url, "[메신저1]": "oo_hr77"}
+    assert screen_text("[링크1: oo-recruit-hr.com]의 도메인 ≠ 공식 도메인", rmap) == f"[{url}]({url})의 도메인 ≠ 공식 도메인"
+    reason = screen_text("링크1(oo-recruit-hr.com)이 회사 것인지 확인. 카톡 메신저1로 연락.", rmap)
+    assert reason == f"[{url}]({url})이 회사 것인지 확인. 카톡 oo_hr77로 연락."
+    assert screen_text("링크10은 다른 것", rmap) == "링크10은 다른 것"  # 없는 표시는 그대로
+    answer = screen_text("질문 q_courier: 현금·물건 전달", rmap)
+    assert "q_courier" not in answer and answer.startswith("질문 “모르는 사람에게서") and answer.endswith(": 현금·물건 전달")
+    assert screen_text("자세히는 https://www.fss.or.kr/a.", {}) == "자세히는 [https://www.fss.or.kr/a](https://www.fss.or.kr/a)."

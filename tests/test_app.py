@@ -37,6 +37,7 @@ def test_example_1_question_then_result(app):
     assert "위험도: 높음" in page
     assert "강한 요소 '현금 수거·전달' (사용자 답) → 높음" in page  # 기획서 4.1의 예시 1
     assert "거래 중단 및 검증: 현금 수거·전달" in page
+    assert "q_courier" not in page and "근거: 질문 “모르는 사람에게서" in page  # 내부 질문 이름은 보이지 않음
     assert "법률 자문이 아닙니다" in " ".join(c.value for c in app.caption)
 
 
@@ -48,8 +49,10 @@ def test_example_2_reaches_question_after_tools(app):
     page = " ".join(m.value for m in app.markdown)
     assert app.session_state.phase == "done" and "위험도: 주의" in page  # 답으로 요소가 생기지 않음 → 2점
     # 화면에서만 원래 값을 되살림 (기획서 4.2 ⑦)
-    assert "링크 확인: https://oo-recruit-hr.com/apply?id=7 KISA 없음, 등록 9일 전" in page
-    assert "[링크1" not in page
+    url = "https://oo-recruit-hr.com/apply?id=7"
+    assert f"링크 확인: [{url}]({url}) KISA 없음, 등록 9일 전" in page  # 주소는 링크로 (조사가 붙어도 안 깨지게)
+    assert "[링크1" not in page and "q_fake" not in page
+    assert "질문: “이 채용 연락에서 있었던 일을 모두 고르세요” → 해당 없음" in page  # 질문 이름 대신 문장
     captions = " ".join(c.value for c in app.caption)
     assert "정해진 결과 (시연용)" in captions and "KISA 피싱사이트 목록" in captions
 

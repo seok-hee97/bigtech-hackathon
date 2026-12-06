@@ -20,7 +20,8 @@ from agent import rag, rules, score
 from agent.graph import LIVE_CONFIG, build, choose_mode, run_config, system_mode
 from agent.models import EXAMPLES, ClaudeFailed, load_claude, load_kcelectra
 from agent.nodes import answer_problem
-from agent.privacy import TOOL_LABELS, check_links, confirmed_line, level_line, result_line, unmask, unsure_line
+from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, result_line, screen_text, unmask,
+                           unsure_line)
 from agent.score import TRAVEL_NOTE
 from agent.state import Handed, Reason, Sent, Situation, SituationIn, check_situations, check_text
 from agent.tools import Tools, mofa_page
@@ -63,20 +64,25 @@ def state():
 # ── 입력 ─────────────────────────────────────────────────
 
 
+# 여러 개 고르는 칸: 영어 'Select all'과 'Choose options'가 보이지 않게 (2026-12-06 화면 검토).
+# 'Select all'은 '해당 없음'처럼 함께 못 고르는 답까지 한 번에 고르게 함
+PICK = {"select_all": False, "placeholder": "고르세요"}
+
+
 def read_situations() -> list[dict]:
     names = st.multiselect(
         "지금 상황 (여러 개 고를 수 있음)", [s.value for s in Situation], default=[Situation.CONTACT_ONLY.value],
-        key="situations",
+        key="situations", **PICK,
     )
     out = []
     for name in names:
         item = {"name": name}
         if name == Situation.SENT_INFO:
-            item["sent"] = st.multiselect("보낸 것", [s.value for s in Sent], key="sent")
+            item["sent"] = st.multiselect("보낸 것", [s.value for s in Sent], key="sent", **PICK)
         elif name == Situation.SENT_MONEY:
             item["reason"] = st.radio("돈을 보낸 이유", [r.value for r in Reason], key="reason", index=None)
         elif name == Situation.HANDED:
-            item["handed"] = st.multiselect("넘긴 것", [h.value for h in Handed], key="handed")
+            item["handed"] = st.multiselect("넘긴 것", [h.value for h in Handed], key="handed", **PICK)
         out.append({k: v for k, v in item.items() if v})
     return out
 
@@ -186,9 +192,9 @@ def question_view(ss) -> None:
     st.subheader("하나만 더 물어볼게요")
     st.write(q["question"])
     if q["multi"]:
-        picked = st.multiselect("해당하는 것을 고르세요", q["buttons"], key="answer_multi")
+        picked = st.multiselect("답 (여러 개 고를 수 있음)", q["buttons"], key="answer_multi", **PICK)
     else:
-        one = st.radio("하나를 고르세요", q["buttons"], index=None, key="answer_one")
+        one = st.radio("답 (하나만)", q["buttons"], index=None, key="answer_one")
         picked = [one] if one else []
     problem = answer_problem(picked, q)
     if problem:
@@ -245,7 +251,7 @@ def result_view(ss) -> None:
         unsafe_allow_html=True,
     )
     if v.get("level_reason"):
-        st.write(level_line(v))
+        st.write(screen_text(level_line(v), v["redaction_map"]))
     if line := unsure_line(v):  # '확인 부족'이면 무엇을 확인하지 못했는지 위험도 바로 아래에
         st.write(line)
     if v.get("analysis"):
@@ -259,9 +265,9 @@ def result_view(ss) -> None:
         with st.container(border=True):
             st.markdown(f"**{name}** ({f['grade']}, 찾은 곳: {'·'.join(f['sources'])})")
             for ev in f["evidence"]:
-                st.write(f"근거: {unmask(ev, v['redaction_map'])}")
+                st.write(f"근거: {screen_text(ev, v['redaction_map'])}")
             if f.get("detail"):
-                st.write(f["detail"])
+                st.write(screen_text(f["detail"], v["redaction_map"]))
             st.caption(f"{table[name]['meaning']} — 공식 근거: {source_links(table[name]['sources'])}")
             if table[name].get("quote"):  # 법령·공식 안내 문구는 바꾸지 않고 그대로 인용 (기획서 A.2, A.6)
                 st.caption(f"“{table[name]['quote']}”")
@@ -274,8 +280,9 @@ def result_view(ss) -> None:
         st.write("조사를 하지 않았습니다.")
     for d in actions:
         with st.container(border=True):
-            st.write(unmask(result_line(d["action"], v), v["redaction_map"]))
-            st.caption(f"고른 이유: {d['reason']} · 위험도 {d['level_before']} → {d['level_after']}")
+            st.write(screen_text(result_line(d["action"], v), v["redaction_map"]))
+            reason = screen_text(d["reason"], v["redaction_map"])
+            st.caption(f"고른 이유: {reason} · 위험도 {d['level_before']} → {d['level_after']}")
             envelope = v.get("results", {}).get(d["action"])
             if envelope:
                 when = envelope["queried_at"] or "정해진 결과 (시연용)"

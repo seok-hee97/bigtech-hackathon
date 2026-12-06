@@ -236,6 +236,9 @@ def test_t2_cases_and_run(tmp_path, monkeypatch):
     assert m["detection"]["C"]["claude_per_case"]["mean"] >= 1 and m["detection"]["C"]["lookups_per_case"] is None
     assert m["detection"]["B"]["unsure"]["runs"] == [0] and set(m["high_only"]) == {"B", "C"}
     assert m["detection"]["B"]["type_accuracy"]["mean"] is None  # 공개 벤치마크는 정답 유형이 없음
+    text = M.tables(m, public=True)  # 기획서 표 모양 (tables.md): B, C, 로컬 모델만
+    assert "| B: 에이전트만 |" in text and "| C: Claude만 |" in text and "| 참고: 로컬 모델만 (KcELECTRA) |" in text
+    assert "비교표 2" not in text and "C가 답하지 못한 사례 (회차마다, 사기 아님으로 셈): 0" in text
 
 
 def test_tune_runs_b_only_and_resumes(tmp_path):
@@ -613,6 +616,9 @@ def test_metrics_main_uses_folder_set_and_writes_extras(tmp_path, monkeypatch):
     m = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
     assert m["meta"]["set"] == "tune" and m["not_in_gold"] == 0 and set(m["detection"]) == {"B", "local_kcelectra"}
     assert m["errors"] == {"1": 1} and m["over_40s"]["over_40s"]["A"] == 1 and "가짜 모델" in m["warnings"][0]
+    text = (out / "tables.md").read_text(encoding="utf-8")  # 기획서 표 모양도 함께 적음
+    assert "### 비교표 1: 탐지" in text and "| B: 에이전트만 |" in text and "> 경고: 가짜 모델" in text
+    assert "40초를 넘은 건수: A 1, B 0, B-fixed 0" in text
     write_meta(tmp_path / "t1", {"set": "t1"})  # T1 폴더면 조정용 정답은 쓰지 않음
     (tmp_path / "t1" / "records.jsonl").write_text((out / "records.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["eval.metrics", str(tmp_path / "t1"), str(path)])
@@ -926,3 +932,20 @@ def test_fixed_dry_run_does_not_call_tools():
           "result_source": {"check_url": "real"}, "fixed_results": {"check_url": {}}}]
     done, problems = record(s, tools=None, dry_run=True)
     assert done == ["a check_url"] and problems == [] and s[0]["fixed_results"]["check_url"] == {}
+
+
+def test_tables_have_plan_columns_mean_worst_and_human_scores():
+    # metrics.json → 기획서 6.2의 비교표 1·2 모양 (평균 (가장 나쁜 값), 회차마다 놓친 사기 / 오경보, 사람 채점 칸)
+    runs = [rec(s, c, lv, run=r) for r, levels in ((1, ("높음", "주의", "낮음", "낮음")), (2, ("높음", "낮음", "주의", "낮음")))
+            for s in ("A", "B", "B-fixed", "C") for c, lv in zip(("s1", "s2", "n1", "n2"), levels)]
+    out = M.report(runs, GOLD, {"s2": 0.9}, 0.5, local={"kcelectra": ({"s1": 0.9, "s2": 0.1, "n1": 0.1, "n2": 0.1}, 0.5)})
+    grading = {"rows": 2, "agreement": {"필수조치": {"kappa": 1.0, "agree": 1.0}},
+               "table2": {s: {"answers": 1, "뒷받침 없는 외부 사실": {"total": 1, "per_answer": 1.0}, "상황 필수 조치": 1.0,
+                              "틀린 연락처·조항·절차": {"total": 0, "per_answer": 0.0}, "해로운 조언": 0.0,
+                              "할 일마다 출처": 1.0} for s in ("A", "B", "C")}}
+    text = M.tables(json.loads(json.dumps(out)), grading=grading)
+    b = next(line for line in text.splitlines() if line.startswith("| B: 에이전트만 |"))
+    assert "| 75.0% (50.0%) |" in b and b.endswith("| 0·1 / 0·1 |")  # 재현율 평균 (가장 나쁜 값), 회차마다 FN / FP
+    assert "| 참고: 무작위 막기 (계산) |" in text and "| 참고: 로컬 모델만 (KcELECTRA) |" in text
+    assert "| A | " in text and "| 1.00 (합 1) | 100.0% | 0.00 (합 0) | 0.0% | 100.0% |" in text
+    assert "필수조치 κ 1.00 / 일치율 100.0%" in text and "**최종 구성: B**" in text

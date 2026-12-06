@@ -1,0 +1,16 @@
+# streamlit run app.py를 저장소 루트에서 돌릴 때 읽힘 (2026-12-06 화면 검토)
+
+[server]
+# 캡처는 5MB까지 (agent/models.py의 MAX_IMAGE_BYTES). 기본값이면 업로드 칸에 '200MB per file'로 보임
+maxUploadSize = 5
+# A 구성에서 KcELECTRA(transformers)를 불러오면 Streamlit의 파일 감시가 모듈마다 오류를 찍어 터미널 로그가 수천 줄이 됨.
+# 끄면 코드를 고친 뒤 화면을 다시 띄워야 함
+fileWatcherType = "none"
+
+[client]
+# 오른쪽 위의 Deploy 메뉴와 개발 메뉴를 숨김 (시연 화면)
+toolbarMode = "viewer"
+
+[browser]
+# Streamlit 사용 통계를 보내지 않음 (기획서 5장 개인정보 처리)
+gatherUsageStats = false

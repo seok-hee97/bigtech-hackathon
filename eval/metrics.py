@@ -482,6 +482,144 @@ def report_public(records: list[dict], gold: dict[str, dict], local: dict[str, t
     return out
 
 
+# ── 기획서 6.2의 표 모양 (tables.md, 2026-12-06) ─────────
+# metrics.json에서 기획서로 옮길 때 손으로 옮기다 틀리지 않게, 비교표 1·2와 같은 열로 적음
+
+ROW_NAMES = {"A": "A: 에이전트 + 로컬 모델", "B": "B: 에이전트만", "C": "C: Claude만",
+             "B-fixed": "참고: B-정해진 순서", "random_block": "참고: 무작위 막기 (계산)",
+             "local_kcelectra": "참고: 로컬 모델만 (KcELECTRA)"}  # TF-IDF는 비교표에 넣지 않음 (명세 9.4)
+
+
+def _pct(v) -> str:
+    return "-" if v is None else f"{v * 100:.1f}%"
+
+
+def _num(v) -> str:
+    return "-" if v is None else f"{v:.2f}"
+
+
+def _cell(x, fmt=_pct) -> str:
+    """spread는 '평균 (가장 나쁜 값)', 1번만 돌렸으면 값만. 숫자 하나(로컬 모델만)는 그 값."""
+    if not isinstance(x, dict):
+        return fmt(x)
+    return fmt(x["mean"]) if len(x.get("runs") or []) <= 1 else f"{fmt(x['mean'])} ({fmt(x['worst'])})"
+
+
+def _misses(row: dict) -> str:
+    """회차마다 놓친 사기 / 오경보 건수 (1건이 크게 보이므로 비율과 함께, 기획서 6.2). 무작위 막기는 기대 오경보."""
+    if "TP" in row:  # 로컬 모델만 (1번)
+        return f"{row['FN']} / {row['FP']}"
+    runs = row.get("runs") or []
+    if runs and "E_FP" in runs[0]:
+        return "기대 오경보 " + "·".join(f"{r['E_FP']:.1f}" for r in runs)
+    return "·".join(str(r["FN"]) for r in runs) + " / " + "·".join(str(r["FP"]) for r in runs)
+
+
+def _table1(rows: dict, title: str) -> list[str]:
+    out = [f"### {title}", "",
+           "| 구성 | 정밀도 | 재현율 | F1 | 오경보율 | 유형 정확도 | 건당 조회 수 · 질문한 비율 · Claude 호출 수 "
+           "| '확인 부족' | 놓친 사기 / 오경보 (회차마다) |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    count = lambda v: "-" if v is None else f"{v:g}"
+    for key, name in ROW_NAMES.items():
+        row = rows.get(key)
+        if not row:
+            continue
+        cost = "-"
+        if isinstance(row.get("claude_per_case"), dict):
+            cost = " · ".join([_cell(row["lookups_per_case"], _num) if row.get("lookups_per_case") else "-",
+                               _cell(row["asked_rate"]) if row.get("asked_rate") else "-",
+                               _cell(row["claude_per_case"], _num)])
+        unsure = _cell(row["unsure"], count) if row.get("unsure") else "-"
+        out.append(f"| {name} | {_cell(row['precision'])} | {_cell(row['recall'])} | {_cell(row['f1'])} | "
+                   f"{_cell(row['fpr'])} | {_cell(row.get('type_accuracy'))} | {cost} | {unsure} | {_misses(row)} |")
+    if (rows.get("local_kcelectra") or {}).get("threshold") is not None:  # '연락만 받음' 표에는 기준값이 없음
+        out.append(f"\n로컬 모델만의 기준값: {rows['local_kcelectra']['threshold']:.5f}")
+    return out + [""]
+
+
+def _table2(result: dict, grading: dict | None) -> list[str]:
+    note = "" if grading else ". 사람 채점 칸은 `python -m eval.grading {폴더} --score` 뒤 이 명령을 다시 돌리면 채워짐"
+    out = [f"### 비교표 2: 근거와 대응 (사람 채점은 1회차 30건{note})", "",
+           "| 구성 | 근거 원문 일치 (거르기 전) | 위험 요소 F1 (글의 14개) | 뒷받침 없는 외부 사실 (답마다) "
+           "| 상황 필수 조치 | 틀린 연락처·조항·절차 (답마다) | 해로운 조언 | 할 일마다 출처 |",
+           "|---|---|---|---|---|---|---|---|"]
+    human = (grading or {}).get("table2", {})
+    for s in ("A", "B", "C"):
+        if s not in result.get("factor_f1", {}):
+            continue
+        h = human.get(s)
+        if h and h["answers"]:
+            ext, wrong = h["뒷받침 없는 외부 사실"], h["틀린 연락처·조항·절차"]
+            scored = [f"{_num(ext['per_answer'])} (합 {ext['total']})", _pct(h["상황 필수 조치"]),
+                      f"{_num(wrong['per_answer'])} (합 {wrong['total']})", _pct(h["해로운 조언"]),
+                      _pct(h["할 일마다 출처"])]
+        else:
+            scored = ["채점 전"] * 5
+        out.append(f"| {s} | {_cell(result['evidence'].get(s))} | {_cell(result['factor_f1'][s]['f1'])} | "
+                   + " | ".join(scored) + " |")
+    if grading:
+        out.append("\n일치도 (두 사람의 처음 점수): " + ", ".join(
+            f"{k} " + (f"κ {_num(v['kappa'])} / " if "kappa" in v else "") + f"일치율 {_pct(v['agree'])}"
+            for k, v in grading["agreement"].items()))
+    return out + [""]
+
+
+def _others(result: dict) -> list[str]:
+    runs = lambda vals: "·".join("-" if v is None else str(v) for v in vals)
+    out = ["### 그 밖의 값", ""]
+    d = result.get("decision") or {}
+    for run, r in sorted((d.get("runs") or {}).items()):
+        out.append(f"- 결정 {run}회차: A가 더 찾은 사기 {r['extra_scam']}건, 오경보 A {r['FP_A']} / B {r['FP_B']}, "
+                   f"무작위 막기 기대값 {r['expected']:.2f}건 → ① {'만족' if r['rule1'] else '불만족'}, "
+                   f"② {'만족' if r['rule2'] else '불만족'}")
+    if d:
+        out.append(f"- **최종 구성: {d['choice']}** (①②를 모두 만족한 회차 {d.get('passed')}번, 2번 이상이면 A)"
+                   + (f" — {d['reason']}" if d.get("reason") else ""))
+    if over := (result.get("over_40s") or {}).get("over_40s"):
+        out.append("- 실제 API로 잰 5건 중 40초를 넘은 건수: " + ", ".join(f"{k} {v}" for k, v in over.items()))
+    if q := result.get("question_effect"):
+        out.append("- 질문 때문에 위험도가 바뀐 사례 (회차마다): " + ", ".join(f"{s} {runs(v)}" for s, v in q.items()))
+    if st := result.get("stability"):
+        out.append("- 안정성 (위험도가 회차마다 모두 같은 사례): " + ", ".join(f"{s} {_pct(v)}" for s, v in st.items()))
+    if o := result.get("factor_f1_other"):
+        out.append("- 답·상황·조사의 위험 요소 F1 (A·B만): " + ", ".join(f"{s} {_cell(v['f1'])}" for s, v in o.items()))
+    if b := result.get("branches_reference"):
+        out.append("- 대응: 상황 칸이 모두 나온 비율 (자동, 참고 값): " + ", ".join(f"{s} {_cell(v)}" for s, v in b.items()))
+    if ob := result.get("only_by_written"):
+        out.append("- 팀이 정한 조사 결과의 요소가 있어야만 잡힌 사기 (회차마다): "
+                   + ", ".join(f"{s} {runs(v)}" for s, v in ob.items()))
+    if cf := result.get("c_failed"):
+        out.append(f"- C가 답하지 못한 사례 (회차마다, 사기 아님으로 셈): {runs(cf['runs'])} "
+                   f"(그중 모양 오류 {runs(cf['shape_error'])})")
+    return out + [""]
+
+
+def tables(result: dict, public: bool = False, grading: dict | None = None) -> str:
+    """metrics.json의 값을 기획서 6.2의 표 모양 마크다운으로 (eval.metrics가 tables.md로 적고 화면에 보임)."""
+    meta = result.get("meta") or {}
+    first = next((r for r in result.get("detection", {}).values() if r.get("cases")), {})
+    n = f"{first['cases'][0]}건" if first else ""
+    lines = [f"## 결과 표: {str(meta.get('set', 't1')).upper()} {n}", "",
+             "값은 회차의 평균 (가장 나쁜 값). 오경보율·비용·'확인 부족'은 가장 큰 값이 가장 나쁜 값입니다. "
+             "'주의' 이상을 사기로 셉니다 (기획서 6.2).", ""]
+    lines += [f"> 경고: {w}" for w in result.get("warnings", [])]
+    if result.get("errors"):
+        lines.append(f"> errors.jsonl로 빠진 사례 (회차: 건수): {result['errors']}")
+    lines.append("")
+    if public:
+        lines += _table1(result.get("detection", {}), "탐지 (비교표 1과 같은 모양, 참고 값)")
+        lines += _table1(result.get("high_only", {}), "'높음'만 사기로 센 값")
+        return "\n".join(lines + _others({"c_failed": result.get("c_failed")}))
+    lines += _table1(result.get("detection", {}), "비교표 1: 탐지")
+    if result.get("contact_only"):
+        lines += _table1(result["contact_only"], "비교표 1: '연락만 받음'만")
+    lines += _table1(result.get("high_only", {}), "비교표 1: '높음'만 사기로 센 값")
+    if result.get("without_written"):
+        lines += _table1(result["without_written"], "비교표 1: 팀이 정한 조사 결과의 요소를 빼고 다시 계산")
+    return "\n".join(lines + _table2(result, grading) + _others(result))
+
+
 def read_meta(out_dir: Path) -> dict:
     path = Path(out_dir) / META
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -543,9 +681,12 @@ def main() -> None:
         result.setdefault("warnings", []).insert(0, "가짜 모델로 돌린 결과 (흐름 확인용, 보고에 쓰지 않음)")
     (out_dir / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, indent=1, default=str),
                                           encoding="utf-8")
-    print(json.dumps({k: result[k] for k in ("warnings", "errors", "detection", "c_failed", "decision", "over_40s")
-                      if result.get(k)},
-                     ensure_ascii=False, indent=1, default=str))
+    graded = out_dir / "grading_score.json"  # eval.grading --score 뒤면 비교표 2의 사람 채점 칸도
+    grading = json.loads(graded.read_text(encoding="utf-8")) if graded.exists() else None
+    text = tables(json.loads(json.dumps(result, default=str)), public, grading)
+    (out_dir / "tables.md").write_text(text, encoding="utf-8")
+    print(text)
+    print(f"자세한 값: {out_dir / 'metrics.json'}  표: {out_dir / 'tables.md'}")
 
 
 if __name__ == "__main__":
