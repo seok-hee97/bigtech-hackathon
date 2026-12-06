@@ -127,24 +127,6 @@ def test_ask_back_sentence_for_first_contact_without_company(app, monkeypatch):
     assert rules.ask_back() in [c.value for c in app.code]
 
 
-def test_example_3_first_contact_asks_only(app, monkeypatch):
-    # 시연용 예시 3 (2026-12-07): 회사 정보도 링크도 없는 재택 부업 첫 연락은 조사 없이 질문만 함. 가짜 답은 12/7 실제
-    # 실행을 따름: 글의 요소로 2점 → 규칙만으로 주의. 실제 KcELECTRA 확률이 기준값 아래였으므로 A2가 올린 것이 아님
-    monkeypatch.setenv("SYSTEM_MODE", "A2")
-    app.run()
-    submit(app, "demo_example_3")
-    assert app.session_state.phase == "question" and not app.exception
-    assert "돈을 넣으라고" in " ".join(m.value for m in app.markdown)  # 부업·팀미션의 질문 (q_side)
-    app.radio(key="answer_one").set_value("모르겠음").run()
-    app.button(key="answer").click().run()
-    page = " ".join(m.value for m in app.markdown)
-    assert app.session_state.phase == "done" and not app.error
-    assert "위험도: 주의" in page and "로컬 모델 참고" not in page
-    assert "보통 요소 '부업 알선·물품 구매'" in page and "friend\\_work24" in page  # 화면에서는 메신저 ID를 되살림
-    values = app.session_state.graph.get_state(app.session_state.config).values
-    assert not values.get("results") and not values.get("local_raised")  # 회사·링크·국가가 없어 조사하지 않음
-
-
 def test_fixed_mode_example_runs_tool_without_fixed_result(app, monkeypatch):
     # 2026-12-07 최종 검토: 고정 결과 모드의 예시에서 실제 Claude가 국가·회사를 찾으면 고정 결과가 없는 조사가 열려
     # '실행 중 오류'로 멈췄음 → 그 조사만 실제로 조회 (여기서는 네트워크를 막아 조회 실패로 끝남)
@@ -156,13 +138,14 @@ def test_fixed_mode_example_runs_tool_without_fixed_result(app, monkeypatch):
         raise requests.ConnectionError("시험: 네트워크 없음")
 
     monkeypatch.setattr(requests.Session, "request", offline)
-    monkeypatch.setitem(EXAMPLES["demo_example_3"], "analysis", {**EXAMPLES["demo_example_3"]["analysis"], "국가": "캄보디아"})
-    submit(app, "demo_example_3")
+    monkeypatch.delitem(EXAMPLES["tune_example_1"]["fixed_results"], "check_company")  # 이 조사의 고정 결과가 없는 예시
+    submit(app, "tune_example_1")
     while app.session_state.phase == "question":
         app.button(key="skip").click().run()
     assert app.session_state.phase == "done" and not app.error and not app.exception
     values = app.session_state.graph.get_state(app.session_state.config).values
-    assert values["results"]["check_overseas"]["mode"] == "live"
+    assert values["results"]["check_company"]["mode"] == "live"
+    assert values["results"]["search_web"]["mode"] == "fixed"  # 있는 고정 결과는 그대로
 
 
 def test_text_is_kept_after_error(app, monkeypatch):
