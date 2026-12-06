@@ -28,13 +28,15 @@
 | `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 37 / T1 쪽 35. 12/6에 카드와 같은 사건을 다룬 T1 쪽 1건을 카드 쪽으로 옮김) | Claude 초안 (팀 확인 전) | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
 | `cards.jsonl` | 수법 카드 ('카드' 쪽 보도로만) | 한국어 | 30개 | Claude 초안 (팀 확인 전) | 합성 글 (부록 B.3) |
 | `eval/normal50.jsonl` | 정상 제안 `{"id", "text"}` (원래 글, 노트북에만) | 한국어 | 50건 | Claude 초안 (팀 확인 전) | KcELECTRA 기준값만 (학습에 넣지 않음) |
-| `eval/hard_eval.jsonl` | 추가 학습의 새 시험 글 `{"id", "label", "kind", "text", "writer", "checker"}` (원래 글, 노트북에만) | 한국어 | 60건 (정상 40 / 사기 20) | Claude 초안 (2026-12-06), 팀 확인 전 | `train.compare`에만 (학습·기준값에 넣지 않음. `--prepare`가 가려 비슷한 학습 글을 빼는 데 씀) |
+| `eval/hard_eval.jsonl` | 추가 학습의 새 시험 글 `{"id", "label", "kind", "text", "writer", "checker"}` (원래 글, 노트북에만) | 한국어 | 60건 (정상 40 / 사기 20) | Claude 초안 (2026-12-06), 팀 확인 전 | `train.compare`와 B·C·A2 보조 시험 (`python -m eval.run --set hard`, `eval/out/2026-12-07-hard`, 기획서 6.2 'A2'). 학습·기준값에는 넣지 않음 (`--prepare`가 가려 비슷한 학습 글을 빼는 데 씀) |
 | `eval/team.jsonl` | 팀이 Claude 없이 쓴 시험 글 `{"id", "scam", "text", "source", "writer"}` (원래 글, 노트북에만) | 한국어 | 10건 (사기와 정상 모두) | 팀이 실제 보도·공식 안내·공고를 보고 씀 (`python -m eval.team --template`으로 만든 빈 줄 10개만 있음) | `eval.run --set team`에만 (학습·기준값·규칙 조정에 쓰지 않음) |
 | `rag/` | 공식 예방 안내 본문 `docs.jsonl` (`python -m agent.rag --fetch`, 목록은 `rules/guides.csv`) | 한국어 | 35개 | 표시 없음 20, 공공누리 4유형 13, 1유형 2. git에 올리지 않음 | 공식 안내 찾기 (선택, 12단계) |
 | `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | Claude 초안 (팀 확인 전) | 캡처 확인 (`python -m eval.capture`, 12단계) |
 | `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | Claude 초안 (팀 확인 전) | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
 | `upload/` | `normal50.jsonl`, `refs.json`: 팀이 쓴 정상 50건과 시나리오를 서비스의 `mask`로 가린 것 (`python -m train.kcelectra --prepare`) | 한국어 | - | Claude 초안 (팀 확인 전) | RunPod에 올림 (기준값, `--final`의 비슷한 글 빼기) |
 | `bundle/` | RunPod에 올리는 묶음 `runpod_upload.tar.gz`와 받는 묶음 `runpod_back.tar.gz` (`python -m train.bundle`, `--back`) | - | - | - | 원래 글과 `.env`는 넣지 않음 (`train/bundle.py`가 확인) |
+
+**Claude 검토 (LLM-as-judge, 12/7), 사람 확인 아님:** 위에서 'Claude 초안 (팀 확인 전)'인 시험 글(시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건), 보도 목록 72건, 수법 카드 30개, RAG 질문 20개, 캡처 5장을 사용자 요청으로 Claude 하위 에이전트가 다시 읽고 통과 / 고칠 것 / 라벨 의심으로 판정했습니다. 사기·정상 라벨을 뒤집자는 시험 글은 없었고, 이미 잰 결과가 있어 글과 정답은 고치지 않았습니다. `checker` 칸은 그대로 '팀 확인 전'입니다. 요약과 한계는 기획서 부록 B.4, 판정 파일은 Hugging Face 평가 저장소(`cycloevan/youth-job-scam-eval`, 비공개)의 `judge/`에 있습니다.
 
 ## 데이터별 설명
 
@@ -136,4 +138,6 @@ curl -L -o laworder/LawOrder_Dataset.zip \
 - SCAMBENCH, Hugging Face Shouninger/ScamBench (EMNLP 2026 Findings), CC BY-NC 4.0. 바꾼 점: Employment만 고름
 - EMSCAD, Vidros 외 2017 (시험에만 씀)
 - 이름 가리기 모델: bespin-global/klue-roberta-base-ner (Hugging Face, KLUE 개체명으로 학습), CC BY-NC 4.0. 바꾼 점: 없음 (그대로 씀, 사람 이름만 고름)
+- 기반 모델: beomi/KcELECTRA-base-v2022 (Hugging Face), MIT. 바꾼 점: 구직 사기 분류로 학습 (`models/`)
+- 합성 글을 만든 모델: Gemma 4 31B (Google, Ollama로 돌림), Apache-2.0. 바꾼 점: 없음 (만든 글만 학습에 씀)
 - 한국인터넷진흥원 피싱사이트 URL, 국민연금 가입 사업장 내역, 공공기관 채용정보 (공공데이터포털)

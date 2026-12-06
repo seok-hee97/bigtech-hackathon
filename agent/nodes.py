@@ -373,7 +373,7 @@ def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]
         else:
             out += guide_rows(CELL_EMERGENCY[Situation(s["name"])])
     if not low:
-        # A2가 올린 '주의'(2026-12-07 세 번째 검토): 찾은 위험 요소는 없고 회사 정보만 숨긴 글이라, 회사 정보를 되묻는 것이 먼저.
+        # A2가 올린 '주의'(2026-12-07 세 번째 검토): 규칙 점수로는 '낮음'(위험 요소가 없거나 약함)이고 회사 정보도 숨긴 글이라, 회사 정보를 되묻는 것이 먼저.
         # 되묻기와 맞지 않는 '더 답하거나 보내지 않기'는 빼고 (되묻기 줄에 '신분증·계좌번호는 보내지 않기'가 있음)
         # 대표번호 확인·신고 줄은 둠. 전에는 되묻기 칸이 낮음·확인 부족에만 있어, A2가 올리면 가장 쓸모 있는 할 일이 빠졌음
         if ask_back:
@@ -382,7 +382,7 @@ def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]
         if type_ in CELL_STOP_TYPE:
             out += guide_rows(CELL_STOP_TYPE[type_])
     else:
-        # 되묻기는 낮음·확인 부족에서만: 주의 이상은 '더 답하거나 보내지 않기'가 먼저라 답장을 권하지 않음
+        # 낮음·확인 부족의 되묻기. 그 밖의 주의 이상(위의 A2가 올린 것 빼고)은 '더 답하거나 보내지 않기'가 먼저라 답장을 권하지 않음
         if no_company:
             out += guide_rows(CELL_ASK_BACK)
         out += guide_rows(CELL_EXTRA)
