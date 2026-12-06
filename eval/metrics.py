@@ -653,10 +653,17 @@ def read_meta(out_dir: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def errors_by_run(out_dir: Path) -> dict[str, int]:
-    """errors.jsonl의 회차마다 건수 (그 사례는 지표에서 빠짐)."""
+def errors_by_run(out_dir: Path, records: list[dict]) -> dict[str, int]:
+    """지표에서 빠진 사례의 회차마다 건수: errors.jsonl에 있고 아직 기록이 없는 (회차, 사례).
+
+    다시 돌려 기록이 생긴 사례와 같은 사례의 거듭된 실패는 세지 않음 (전에는 줄 수를 그대로 세어, 고정 결과를 채워
+    다시 돌린 뒤에도 '빠진 사례'로 표에 남았음. 2026-12-06 검토)."""
     path = Path(out_dir) / "errors.jsonl"
-    return dict(Counter(str(r["run"]) for r in load_records(path))) if path.exists() else {}
+    if not path.exists():
+        return {}
+    recorded = {(r["run"], r["case"]) for r in records}
+    missing = {(r["run"], r["case"]) for r in load_records(path)} - recorded
+    return dict(Counter(str(run) for run, _ in sorted(missing)))
 
 
 def read_local(out_dir: Path, threshold: float) -> dict[str, tuple[dict, float]]:
@@ -699,7 +706,7 @@ def main() -> None:
         contact_only = {k for k, s in scenarios.items() if [x.name for x in s.situations] == ["연락만 받음"]}
         prob = local.get("kcelectra", ({}, threshold))[0]
         result = report(records, gold, prob, threshold, sources, contact_only, local)
-    result["meta"], result["errors"] = meta, errors_by_run(out_dir)
+    result["meta"], result["errors"] = meta, errors_by_run(out_dir, records)
     if warning := runs_warning(records, meta, public):
         result.setdefault("warnings", []).append(warning)
     if not public and meta.get("set", "t1") == "t1" and "A" not in meta.get("systems", ["A"]):  # eval.run --no-a

@@ -54,11 +54,31 @@ def pick_cases(scenarios: dict, rng: random.Random, n_other: int = 10) -> list[s
     return sorted(damage) + sorted(rng.sample(other, min(n_other, len(other))))
 
 
+def filled_rows(path: Path) -> int:
+    """채점 칸에 하나라도 값이 있는 줄 수."""
+    if not path.exists():
+        return 0
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return sum(any((v or "").strip() for k, v in row.items() if k and k.rsplit("_", 1)[0] in ITEMS)
+                   for row in csv.DictReader(f))
+
+
 def make(out_dir: Path, scenarios: dict, run: int = 1) -> tuple[Path, Path]:
+    """채점 파일을 만듦. 이미 점수를 채운 파일이 있으면 멈춤: 다시 만들면 줄 수에 따라 섞는 순서가 바뀌어
+    g### ↔ (구성, 사례)가 거의 다 달라지므로, 옛 점수를 옮겨 붙이면 다른 답에 붙음 (2026-12-06 검토)."""
+    grading, key = out_dir / "grading.csv", out_dir / "grading_key.csv"
+    if n := filled_rows(grading):
+        raise SystemExit(f"{grading}에 점수를 채운 줄이 {n}개 있습니다. 다시 만들면 id와 답의 짝이 바뀝니다. "
+                         "정말 새로 만들려면 grading.csv와 grading_key.csv를 다른 이름으로 옮긴 뒤 다시 돌리세요")
     rng = random.Random(SEED)
     recs = {(r["system"], r["case"]): r for r in load_records(out_dir / "records.jsonl") if r["run"] == run}
+    picked = pick_cases(scenarios, rng)
+    missing = [c for c in picked if not any((s, c) in recs for s in SYSTEMS)]
+    if missing:  # errors.jsonl로 빠진 사례. 그대로 만들면 채점할 답이 줄어듦 (비교표 2의 분모)
+        print(f"경고: 고른 {len(picked)}건 중 {run}회차 기록이 없는 사례 {len(missing)}건은 채점 파일에서 빠집니다: "
+              f"{missing}. 그 사례를 다시 돌린 뒤 만들면 모두 들어갑니다")
     rows = []
-    for case in pick_cases(scenarios, rng):
+    for case in picked:
         s = scenarios[case]
         same = recs.get(("A", case), {}).get("same_as_b", False)
         for system in SYSTEMS:
@@ -68,7 +88,6 @@ def make(out_dir: Path, scenarios: dict, run: int = 1) -> tuple[Path, Path]:
             rec = recs[(system, case)]
             rows.append((name, case, s, answer_lines(rec), claim_lines(rec)))
     rng.shuffle(rows)
-    grading, key = out_dir / "grading.csv", out_dir / "grading_key.csv"
     with open(grading, "w", encoding="utf-8-sig", newline="") as f, open(key, "w", encoding="utf-8-sig", newline="") as k:
         g, kw = csv.writer(f), csv.writer(k)
         g.writerow(["id", "가린 글", "상황", "must_steps", "할 일 / 연락처 / 근거", CLAIMS, EXTRACTED]
@@ -190,7 +209,7 @@ def main() -> None:
         return
     from eval.scenarios import load
 
-    # 개수는 확인하지 않음: 기획서 7.2의 30건 대안(eval.run --limit 30)으로 돌린 폴더도 채점 파일을 만듦 (줄 확인은 그대로)
+    # 개수는 확인하지 않음: 기획서 7.2의 30건 대안(eval.run --limit 30, 폴더는 {날짜}-limit30)으로 돌린 폴더도 채점 파일을 만듦
     t1 = {s.id: s for s in load(strict=False) if s.set == "t1"}
     print(*make(args.out_dir, t1))
 

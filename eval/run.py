@@ -11,7 +11,8 @@ python -m eval.run --runs 3 --no-a               # KcELECTRA가 12/6 12:00까지
 python -m eval.run --set t2 --no-a               # 같은 때 T2: B·C만 ('로컬 모델만' 행 없음)
 python -m eval.run --timing 5 --base eval/out/2026-12-07-noa --no-a   # 같은 때 시간: B·B-정해진 순서만
 python -m eval.run --runs 3 --half               # 30건 대안 (T1 30, 개수를 절반으로 확인, 기획서 7.3)
-python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
+python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-limit5-fake)
+python -m eval.run --runs 1 --limit 5            # 실제 API로 건당 시간 어림 (eval/out/{날짜}-limit5, T1 폴더와 따로)
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
 python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간, 구성마다 40초 넘은 건수 (명세 9.7)
@@ -48,11 +49,19 @@ NO_A_SYSTEMS = ("B", "B-fixed", "C")  # --no-a: KcELECTRA가 준비되지 않았
 
 
 def out_name(day: str, set_: str, fake: bool = False, source: str = "scambench", rewrite: bool = False,
-             no_a: bool = False) -> str:
-    """묶음마다 다른 폴더 (조정용·가짜·A 없는 결과가 T1 비교표에 섞이지 않게)."""
+             no_a: bool = False, limit: int = 0) -> str:
+    """묶음마다 다른 폴더 (조정용·가짜·A 없는 결과·앞 n건만 돌린 결과가 T1 비교표에 섞이지 않게).
+
+    --limit은 -limit{n} 폴더: 기획서 C.3의 '--runs 1 --limit 5'(건당 시간 어림)가 실제 T1 폴더에 적히면, T1이 그 사례의
+    1회차를 이미 한 것으로 보고 건너뜀 (2026-12-06 검토)."""
     name = {"t1": day, "tune": f"{day}-tune", "t2": f"{day}-t2"}.get(set_) or (
         f"{day}-t3-{source}" + ("-rewrite" if rewrite else ""))
-    return name + ("-noa" if no_a else "") + ("-fake" if fake else "")
+    return name + ("-noa" if no_a else "") + (f"-limit{limit}" if limit else "") + ("-fake" if fake else "")
+
+
+def with_limit(meta: dict, limit: int) -> dict:
+    """--limit이면 run.json에도 적음 (--out으로 같은 폴더를 골라도 전체 실행과 섞이면 write_meta가 멈추게)."""
+    return {**meta, "limit": limit} if limit else meta
 
 
 def write_meta(out_dir: Path, meta: dict) -> None:
@@ -145,7 +154,7 @@ def run_case(case: dict, run: int, claude, prob: float | None, threshold: float 
             out.append({**b_rec, "system": "B-fixed", "same_as_b": True})
         else:
             t0 = time.monotonic()
-            fork = graph.update_state(first.config, {"choose_mode": "fixed"}, as_node="score")
+            fork = fork_at(graph, first, cfg, {"choose_mode": "fixed"})
             bf = _continue(graph, fork, cfg, case)
             out.append(record(bf, "B-fixed", case["id"], run, prob, threshold, time.monotonic() - t0))
 
@@ -153,7 +162,7 @@ def run_case(case: dict, run: int, claude, prob: float | None, threshold: float 
         b_finished = bool(b.get("done")) and b["done"][-1]["action"] == "finish"
         if prob is not None and threshold is not None and prob >= threshold and b_finished and last is not None:
             t0 = time.monotonic()
-            fork = graph.update_state(last.config, {"mode": "A", "prob": prob}, as_node="score")
+            fork = fork_at(graph, last, cfg, {"mode": "A", "prob": prob})
             a = _continue(graph, fork, cfg, case)
             out.append(record(a, "A", case["id"], run, prob, threshold, time.monotonic() - t0))
         else:
@@ -162,6 +171,16 @@ def run_case(case: dict, run: int, claude, prob: float | None, threshold: float 
     if "C" in systems:
         out.append(c_record(case, run, claude))
     return out
+
+
+def fork_at(graph, point, cfg: dict, values: dict) -> dict:
+    """체크포인트 point에서 갈라짐 (B-정해진 순서는 첫 choose, A는 마지막 choose).
+
+    update_state(as_node="score")는 그 자리에서 after_score를 다시 돌리므로 실행 설정을 같이 넘김. 넘기지 않으면
+    time_limit이 기본 40초가 되어, B가 시작한 지 40초가 지난 사례는 갈라지자마자 respond로 가서 조사 없이 B와 같게 끝났음
+    (기록은 갈라진 것처럼 남음. 2026-12-06 검토)."""
+    return graph.update_state({"configurable": {**cfg["configurable"], **point.config["configurable"]}}, values,
+                              as_node="score")
 
 
 def _continue(graph, fork: dict, cfg: dict, case: dict) -> dict:
@@ -465,8 +484,9 @@ def main() -> None:
 
         cases, gold, summary = t3.emscad() if args.source == "emscad" else t3.scambench(rewrite=args.rewrite)
         cases = cases[: args.limit or None]
-        out = args.out or OUT_DIR / out_name(day, "t3", args.fake, args.source, args.rewrite)
-        write_meta(out, {"set": "t3", "source": args.source, "rewrite": args.rewrite, "fake": args.fake})
+        out = args.out or OUT_DIR / out_name(day, "t3", args.fake, args.source, args.rewrite, limit=args.limit)
+        write_meta(out, with_limit({"set": "t3", "source": args.source, "rewrite": args.rewrite, "fake": args.fake},
+                                   args.limit))
         print(run_public(cases, gold, out, claude, pay_check=False, summary=summary))
         return
     kcelectra = (FakeKcElectra() if args.fake else load_kcelectra()) if local else None
@@ -478,8 +498,8 @@ def main() -> None:
         if not any(not g["scam"] for g in gold.values()):  # 오경보율을 잴 수 없음 (기획서 6.2: 정상도 같은 수)
             raise SystemExit("T2에 정상 글이 없습니다 (잡알리오 공고를 받아 python -m train.split을 다시 돌린 뒤)")
         cases = t2_cases()[: args.limit or None]
-        out = args.out or OUT_DIR / out_name(day, "t2", args.fake, no_a=args.no_a)
-        write_meta(out, {"set": "t2", "fake": args.fake, "thresholds": thresholds})
+        out = args.out or OUT_DIR / out_name(day, "t2", args.fake, no_a=args.no_a, limit=args.limit)
+        write_meta(out, with_limit({"set": "t2", "fake": args.fake, "thresholds": thresholds}, args.limit))
         print(run_public(cases, gold, out, claude, kcelectra, tfidf))
         return
     # 개수 확인은 돌리는 묶음만 (조정용을 돌릴 때 T1이 덜 써져도 됨). --limit·--fake·--timing이면 하지 않음
@@ -499,8 +519,9 @@ def main() -> None:
     if args.limit:
         cases = cases[: args.limit]
     systems = NO_A_SYSTEMS if args.no_a else SET_SYSTEMS[args.set]
-    out = args.out or OUT_DIR / out_name(day, args.set, args.fake, no_a=args.no_a)
-    write_meta(out, {"set": args.set, "fake": args.fake, "thresholds": thresholds, "systems": list(systems)})
+    out = args.out or OUT_DIR / out_name(day, args.set, args.fake, no_a=args.no_a, limit=args.limit)
+    write_meta(out, with_limit({"set": args.set, "fake": args.fake, "thresholds": thresholds,
+                                "systems": list(systems)}, args.limit))
     print(run_all(cases, args.runs, out, claude, kcelectra, tfidf, systems))
 
 

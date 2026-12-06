@@ -56,13 +56,14 @@ python -m eval.scenarios                        # 시나리오 파일 확인 (�
 python -m eval.scenarios --half                 # 30건 대안일 때 (T1 30, 조정용 10)
 python -m eval.fixed --dry-run                  # 실제로 조회해 채울 고정 결과 (real인데 빈 것)
 FAKE_MODELS=kcelectra python -m eval.fixed      # 채움 (웹 검색은 진짜 Claude로. 원래 파일은 scenarios.jsonl.bak)
-python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-fake)
+python -m eval.run --runs 1 --limit 5 --fake    # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-limit5-fake)
+python -m eval.run --runs 1 --limit 5           # 실제 API로 건당 시간 어림 (기획서 C.3. eval/out/{날짜}-limit5, T1 폴더와 섞이지 않음)
 python -m eval.run --set tune --runs 1          # 조정용 20건, B만 (위험도 규칙 맞추기, eval/out/{날짜}-tune. KcELECTRA 없이 돎)
 python -m eval.run --runs 3 --out eval/out/2026-12-07   # T1 시험 (.env의 FAKE_MODELS를 비운 뒤). 폴더를 정해 두면 자정을 넘겨 이어 돌려도 같은 폴더
 python -m eval.run --runs 3 --no-a --out eval/out/2026-12-07-noa   # KcELECTRA가 없을 때: A를 빼고 (최종은 B)
 python -m eval.run --runs 3 --half             # 30건 대안 (팀이 쓰는 데이터가 늦을 때, 기획서 7.3)
 python -m eval.metrics eval/out/2026-12-07      # 비교표: 기획서 표 모양은 tables.md, 자세한 값은 metrics.json (실패한 사례는 errors.jsonl, 회차가 3개가 아니면 경고)
-python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항)
+python -m eval.grading eval/out/2026-12-07      # 사람 채점 파일 (구성 이름 가림, 답에서 뽑은 번호·주소·조항. 점수를 채운 뒤에는 다시 만들지 않음)
 python -m eval.grading eval/out/2026-12-07 --score   # 두 사람이 채운 뒤: 일치도(κ)와 비교표 2 (eval.metrics를 다시 돌리면 tables.md에도)
 python -m eval.metrics eval/out/2026-12-07-noa  # --no-a로 돌렸으면 -noa 폴더 (eval.grading도 같은 폴더)
 python -m eval.run --set t2                     # T2: B(조사·질문 끔)와 C 1번, eval/out/{날짜}-t2

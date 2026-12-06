@@ -58,6 +58,7 @@ def state():
     ss.setdefault("shown_at", 0.0)
     ss.setdefault("error", "")
     ss.setdefault("last_text", "")
+    ss.setdefault("restore_text", False)
     return ss
 
 
@@ -116,6 +117,7 @@ def advance(ss, value) -> None:
     except Exception as e:  # 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
         ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
         ss.phase = "input"
+        ss.restore_text = True  # 질문 화면을 거치면 글 칸이 비므로 넣었던 글을 다시 채움
         return
     snap = ss.graph.get_state(ss.config)
     if snap.next:
@@ -165,8 +167,12 @@ def input_view(ss) -> None:
     if line := mode_line():
         st.caption(line)
     capture_view(ss)
-    if ss.error and not st.session_state.get("text"):  # 질문 뒤에 오류가 나면 글 칸이 비어 있었음 (2026-12-06 검토)
-        st.session_state.text = ss.last_text
+    # 실행 중 오류로 돌아왔을 때만 넣었던 글을 다시 채움 (2026-12-06 검토: 질문 뒤 오류면 글 칸이 비었음).
+    # 캡처 옮기기 실패나 글 확인 오류 같은 다른 알림에는 채우지 않음 (앞 검사의 글이 다시 들어가 그대로 분석될 수 있음)
+    if ss.restore_text:
+        if not st.session_state.get("text"):
+            st.session_state.text = ss.last_text
+        ss.restore_text = False
     text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160)
     st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가립니다. 사람 이름은 모두 가릴 수 없으니 "
                "**이름은 지우고 넣어 주세요.**")

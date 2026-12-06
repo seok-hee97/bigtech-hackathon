@@ -329,10 +329,16 @@ def test_out_folders_and_meta(tmp_path):
     assert out_name(day, "t3", source="emscad") == f"{day}-t3-emscad"
     assert out_name(day, "t3", rewrite=True) == f"{day}-t3-scambench-rewrite"
     assert out_name(day, "t1", True, no_a=True) == f"{day}-noa-fake"
+    # 앞 n건만 돌린 시험(건당 시간 어림)은 T1 폴더에 섞이지 않음 (2026-12-06 검토)
+    assert out_name(day, "t1", limit=5) == f"{day}-limit5" and out_name(day, "t1", True, limit=5) == f"{day}-limit5-fake"
     meta = {"set": "t1", "fake": False, "thresholds": {"kcelectra": 0.61, "tfidf": 0.55}}
     write_meta(tmp_path / "o", meta)
     write_meta(tmp_path / "o", meta)  # 같은 설정이면 이어 돌림
-    for other in ({**meta, "fake": True}, {**meta, "set": "tune"}, {**meta, "thresholds": {"kcelectra": 0.7, "tfidf": 0.55}}):
+    from eval.run import with_limit
+
+    assert with_limit(meta, 0) == meta  # 예전 폴더의 run.json과 같음 (이어 돌릴 수 있음)
+    for other in ({**meta, "fake": True}, {**meta, "set": "tune"}, {**meta, "thresholds": {"kcelectra": 0.7, "tfidf": 0.55}},
+                  with_limit(meta, 5)):  # --out으로 T1 폴더를 골라도 앞 n건 시험은 멈춤
         with pytest.raises(SystemExit, match="다른 설정"):
             write_meta(tmp_path / "o", other)
 
@@ -648,6 +654,7 @@ def test_grading_files(tmp_path):
     out = tmp_path / "out"
     run_all([s.case() for s in scenarios.values()], 1, out, FakeClaude(), FakeKcElectra())
     grading, key = make(out, scenarios)
+    assert make(out, scenarios) == (grading, key)  # 아직 채우지 않았으면 다시 만들 수 있음
     rows = list(csv.DictReader(open(grading, encoding="utf-8-sig")))
     keys = list(csv.DictReader(open(key, encoding="utf-8-sig")))
     recs = [json.loads(line) for line in (out / "records.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -1026,3 +1033,54 @@ def test_analysis_failed_stability_and_runs_warning():
     assert M.runs_warning(three, {"set": "t1"}, False) == ""
     assert M.runs_warning(records, {"set": "tune"}, False) == "" and M.runs_warning(records, {"set": "t2"}, True) == ""
     assert M.runs_warning(records, {"set": "t1", "fake": True}, False) == ""
+
+
+def test_forks_ignore_time_limit_when_b_was_slow(tmp_path, monkeypatch):
+    # 시험은 시간 한도가 없음. 갈라질 때 실행 설정을 넘기지 않으면 기본 40초가 쓰여, B가 40초를 넘긴 사례는
+    # B-정해진 순서·A가 갈라지자마자 끝났음 (2026-12-06 검토). B의 시작 시각을 100초 앞으로 당겨 확인
+    import time
+    import types
+
+    import agent.nodes
+
+    monkeypatch.setattr(agent.nodes, "time", types.SimpleNamespace(monotonic=lambda: time.monotonic() - 100))
+    rows = run_case(cases(tmp_path)["tune_example_1"], 1, FinishFirst(), prob=0.9, threshold=0.5)
+    b, bf, a, _ = rows
+    assert b["actions"][-1]["action"] == "finish"
+    assert not a["same_as_b"] and a["level"] == "높음" and "finish" not in [x["action"] for x in a["actions"]]
+    assert bf["level"] == "높음" and bf["actions"][0]["action"] != "finish"
+
+
+def test_errors_count_only_cases_still_missing(tmp_path):
+    # 고정 결과를 채워 다시 돌린 사례와 거듭된 실패는 '빠진 사례'로 세지 않음 (2026-12-06 검토)
+    lines = [{"run": 1, "case": "s1", "error": "FixedResultMissing: x"}, {"run": 1, "case": "s1", "error": "또"},
+             {"run": 2, "case": "s1", "error": "FixedResultMissing: x"}, {"run": 1, "case": "s2", "error": "ApiTrouble: y"}]
+    (tmp_path / "errors.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+    records = [rec("B", "s1", "높음", 1), rec("C", "s1", "높음", 1), rec("B", "s1", "높음", 2)]
+    assert M.errors_by_run(tmp_path, records) == {"1": 1}  # s2의 1회차만 아직 빠짐
+    assert M.errors_by_run(tmp_path, records + [rec("B", "s2", "주의", 1)]) == {}
+    assert M.errors_by_run(tmp_path / "none", records) == {}
+
+
+def test_grading_file_with_scores_is_not_overwritten(tmp_path, capsys):
+    # 점수를 채운 뒤 다시 만들면 id와 답의 짝이 바뀌어 점수가 다른 답에 붙음 (2026-12-06 검토)
+    import csv
+
+    from agent.models import FakeKcElectra
+    from eval.grading import make
+
+    scenarios = {s.id: s for s in load(write(tmp_path, S1, S2, S3), strict=False)}
+    out = tmp_path / "out"
+    run_all([s.case() for s in scenarios.values()][:2], 1, out, FakeClaude(), FakeKcElectra())  # 한 사례는 기록 없음
+    grading, _ = make(out, scenarios)
+    assert "1회차 기록이 없는 사례 1건" in capsys.readouterr().out
+    rows = list(csv.DictReader(open(grading, encoding="utf-8-sig")))
+    rows[0]["필수조치_1"] = "1"
+    with open(grading, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    before = grading.read_text(encoding="utf-8-sig")
+    with pytest.raises(SystemExit, match="점수를 채운 줄이 1개"):
+        make(out, scenarios)
+    assert grading.read_text(encoding="utf-8-sig") == before

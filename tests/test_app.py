@@ -181,3 +181,16 @@ def test_long_source_list_is_cut_to_three(app, monkeypatch):
     app.button(key="answer").click().run()
     line = next(c.value for c in app.caption if "news0.example.com" in c.value)
     assert "news2.example.com" in line and "news3.example.com" not in line and line.endswith("외 2건")
+
+
+def test_previous_text_is_not_put_back_after_other_errors(app):
+    # 결과 뒤 '다른 글 확인하기'로 빈 칸이 된 다음, 실행 오류가 아닌 알림(캡처 옮기기 실패, 글 확인)에는
+    # 앞 검사의 글을 다시 채우지 않음 (2026-12-06 검토: 그대로 '확인하기'를 누르면 앞 글을 다시 분석함)
+    submit(app, "tune_example_1")
+    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    app.button(key="again").click().run()
+    assert app.session_state.phase == "input" and not app.text_area(key="text").value
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()  # 빈 글 → 글 확인 오류
+    assert app.error and not app.text_area(key="text").value
