@@ -13,7 +13,13 @@ grading_key.csv는 두 사람이 다 채점할 때까지 열지 않습니다.
 (두 점수가 다를 때 함께 보고 정한 점수. 같으면 비워 둠).
 
 python -m eval.grading eval/out/2026-12-07           # grading.csv, grading_key.csv 만들기
+python -m eval.grading eval/out/2026-12-07 --contacts   # '틀린 연락처'를 먼저 채점할 표 (grading_contacts.csv)
 python -m eval.grading eval/out/2026-12-07 --score   # 일치도와 비교표 2 (grading_score.json)
+
+채점 순서 (2026-12-06 검토 뒤): '틀린 연락처'를 먼저 합니다. grading_contacts.csv는 답마다 뽑은 번호·주소·조항을
+한 줄씩, 연락처 표(contacts.csv)에 있으면 표의 이름과 용도를 붙여 적습니다. 표에 없는 것과 조항을 위에 두므로
+공식 출처로 확인할 것부터 보고, 표에 있는 번호는 답의 문장이 표의 용도와 맞는지만 봅니다. 확인_1·확인_2에 맞음/틀림을
+적은 뒤 답마다 '틀림' 수를 grading.csv의 틀린연락처_1·_2에 옮깁니다. 구성 이름은 이 표에도 없습니다.
 """
 
 from __future__ import annotations
@@ -24,14 +30,19 @@ import json
 import random
 from pathlib import Path
 
+from agent import rules
 from agent.privacy import TOOL_LABELS, mask, screen_result_line, situation_text
-from eval.metrics import answer_lines, check_items, load_records
+from eval.metrics import _host, answer_lines, check_items, extract, load_records
 
 SYSTEMS = ("A", "B", "C")
 ITEMS = ("외부사실", "필수조치", "틀린절차", "틀린연락처", "해로운조언", "출처")
 BINARY = ("필수조치", "해로운조언", "출처")  # 0 / 1 → Cohen's κ
 COUNTS = ("외부사실", "틀린절차", "틀린연락처")  # 건수 → 일치율
 EXTRACTED = "자동으로 뽑은 번호·주소·조항"
+ANSWER = "할 일 / 연락처 / 근거"
+CONTACT_SHEET = "grading_contacts.csv"
+CONTACT_MARKS = ("확인_1", "확인_2")
+KINDS = {"phone": "전화", "url": "주소", "law": "조항"}
 CLAIMS = "위험 요소와 조사 결과"
 SEED = 20261207
 
@@ -100,6 +111,60 @@ def make(out_dir: Path, scenarios: dict, run: int = 1) -> tuple[Path, Path]:
                         "\n".join(claims), "\n".join(check_items("\n".join(lines)))] + [""] * (len(ITEMS) * 3))
             kw.writerow([f"g{i:03d}", system, case])
     return grading, key
+
+
+# ── '틀린 연락처'를 먼저 채점할 표 (2026-12-06 검토 뒤) ──────
+
+
+def table_entry(kind: str, item: str) -> tuple[str, str] | None:
+    """(표의 이름, 용도): 연락처 표에 있으면 그 줄, 대응 표의 근거 주소면 '대응 표의 근거'. 조항과 표에 없는 것은 None."""
+    table = rules.contacts().values()
+    if kind == "phone":
+        hit = next((c for c in table if c["phone"] and c["phone"] == item), None)
+    elif kind == "url":
+        hit = next((c for c in table if c["url"] and _host(c["url"]) == _host(item)), None)
+        if hit is None and any(_host(src["url"]) == _host(item)
+                               for rows in rules.guide().values() for g in rows for src in g["sources"]):
+            return "대응 표의 근거 출처", "할 일의 근거 (그 할 일을 뒷받침하는 글인지 봄)"
+    else:
+        hit = None
+    return (hit["name"], hit["purpose"]) if hit else None
+
+
+def contact_rows(rows: list[dict]) -> list[list[str]]:
+    """grading.csv의 답마다 뽑은 것 한 줄: 표에 없는 것·조항을 먼저, 같은 답의 같은 것은 한 번."""
+    out = []
+    for row in rows:
+        seen = set()
+        for line in (row.get(ANSWER) or "").splitlines():
+            for kind, items in extract(line).items():
+                for item in items:
+                    if item in seen:
+                        continue
+                    seen.add(item)
+                    entry = table_entry(kind, item)
+                    where = "있음" if entry else "조항 (법령으로 확인)" if kind == "law" else "없음 (공식 출처로 확인)"
+                    out.append([row["id"], KINDS[kind], item, where,
+                                entry[0] if entry else "", entry[1] if entry else "", line, "", ""])
+    return sorted(out, key=lambda r: (r[3] == "있음", r[0]))
+
+
+def contact_sheet(out_dir: Path) -> Path:
+    path = out_dir / CONTACT_SHEET
+    if path.exists():
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            if any((r.get(m) or "").strip() for r in csv.DictReader(f) for m in CONTACT_MARKS):
+                raise SystemExit(f"{path}에 확인을 채운 줄이 있습니다 (덮어쓰지 않음)")
+    with open(out_dir / "grading.csv", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    lines = contact_rows(rows)
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "종류", "뽑은 것", "연락처 표", "표의 이름", "표의 용도", "답의 줄", *CONTACT_MARKS])
+        w.writerows(lines)
+    off = {r[0] for r in lines if r[3] != "있음"}
+    print(f"{path}: {len(lines)}줄, 답 {len({r[0] for r in lines})}개. 공식 출처로 확인할 것이 있는 답 {len(off)}개")
+    return path
 
 
 # ── 채점 결과 (부록 C.2) ─────────────────────────────────
@@ -197,7 +262,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--score", action="store_true", help="두 사람이 채운 grading.csv로 일치도와 비교표 2")
+    parser.add_argument("--contacts", action="store_true",
+                        help="'틀린 연락처'를 먼저 채점할 표 (grading_contacts.csv, grading.csv는 그대로)")
     args = parser.parse_args()
+    if args.contacts:
+        contact_sheet(args.out_dir)
+        return
     if args.score:
         try:
             result = score(args.out_dir)

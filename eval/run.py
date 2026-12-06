@@ -15,6 +15,7 @@ python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 �
 python -m eval.run --runs 1 --limit 5            # 실제 API로 건당 시간 어림 (eval/out/{날짜}-limit5, T1 폴더와 따로)
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
 python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
+python -m eval.run --set team                    # 팀이 Claude 없이 쓴 글 (data/eval/team.jsonl, eval/team.py): T2와 같은 방법
 python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간, 구성마다 40초 넘은 건수 (명세 9.7)
 
 고정 결과가 없는 도구가 열리면 그 사례는 errors.jsonl에 적고 다음 사례로 갑니다 (조용히 넘어가지 않음).
@@ -54,7 +55,7 @@ def out_name(day: str, set_: str, fake: bool = False, source: str = "scambench",
 
     --limit은 -limit{n} 폴더: 기획서 C.3의 '--runs 1 --limit 5'(건당 시간 어림)가 실제 T1 폴더에 적히면, T1이 그 사례의
     1회차를 이미 한 것으로 보고 건너뜀 (2026-12-06 검토)."""
-    name = {"t1": day, "tune": f"{day}-tune", "t2": f"{day}-t2"}.get(set_) or (
+    name = {"t1": day, "tune": f"{day}-tune", "t2": f"{day}-t2", "team": f"{day}-team"}.get(set_) or (
         f"{day}-t3-{source}" + ("-rewrite" if rewrite else ""))
     return name + ("-noa" if no_a else "") + (f"-limit{limit}" if limit else "") + ("-fake" if fake else "")
 
@@ -464,7 +465,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--path", type=Path, default=DEFAULT_PATH)
-    parser.add_argument("--set", default="t1", choices=["t1", "tune", "t2", "t3"])
+    parser.add_argument("--set", default="t1", choices=["t1", "tune", "t2", "t3", "team"])
     parser.add_argument("--source", default="scambench", choices=["scambench", "emscad"], help="--set t3의 데이터")
     parser.add_argument("--rewrite", action="store_true", help="--set t3: SCAMBENCH 사기 쪽에 단서를 지운 글")
     parser.add_argument("--runs", type=int, default=3)
@@ -479,11 +480,11 @@ def main() -> None:
     parser.add_argument("--half", action="store_true", help="30건 대안: 개수를 절반으로 확인 (기획서 7.3)")
     args = parser.parse_args()
 
-    if args.no_a and args.set not in ("t1", "t2"):
-        raise SystemExit("--no-a는 T1·T2와 --timing에만 씁니다")
+    if args.no_a and args.set not in ("t1", "t2", "team"):
+        raise SystemExit("--no-a는 T1·T2·팀 글과 --timing에만 씁니다")
     if args.timing and args.fake:  # 가짜 시간이 실제 T1 폴더의 timing.json에 적히지 않게
         raise SystemExit("--timing은 실제 API로 잽니다. --fake와 같이 쓰지 않습니다")
-    local = args.set in ("t1", "t2") and not args.no_a  # 로컬 모델이 필요한 묶음 (조정용은 B만이라 필요 없음)
+    local = args.set in ("t1", "t2", "team") and not args.no_a  # 로컬 모델이 필요한 묶음 (조정용은 B만이라 필요 없음)
     check_fake(args.fake, {"claude", "kcelectra"} if local else {"claude"})
     claude = FakeClaude() if args.fake else load_claude()
     day = date.today().isoformat()
@@ -501,6 +502,15 @@ def main() -> None:
     tfidf = load_tfidf() if local and not args.fake else None
     thresholds = {"kcelectra": kcelectra.threshold, "tfidf": tfidf.threshold if tfidf is not None else None} \
         if kcelectra is not None else {}
+    if args.set == "team":  # 팀이 Claude 없이 쓴 글: T2와 같은 방법 (eval/team.py)
+        from eval import team
+
+        cases, gold = team.load_team()
+        cases = cases[: args.limit or None]
+        out = args.out or OUT_DIR / out_name(day, "team", args.fake, no_a=args.no_a, limit=args.limit)
+        write_meta(out, with_limit({"set": "team", "fake": args.fake, "thresholds": thresholds}, args.limit))
+        print(run_public(cases, gold, out, claude, kcelectra, tfidf))
+        return
     if args.set == "t2":
         gold = t2_gold()
         if not any(not g["scam"] for g in gold.values()):  # 오경보율을 잴 수 없음 (기획서 6.2: 정상도 같은 수)

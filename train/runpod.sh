@@ -4,7 +4,7 @@
 # 노트북: python -m train.bundle → data/bundle/runpod_upload.tar.gz를 RunPod의 /workspace에 올림
 # RunPod:  mkdir -p /workspace/app && tar xzf /workspace/runpod_upload.tar.gz -C /workspace/app && cd /workspace/app
 #
-#   bash train/runpod.sh setup        # 패키지, GPU 확인, Ollama와 Gemma 4 (처음 한 번)
+#   bash train/runpod.sh setup        # 패키지, GPU 확인, Ollama와 Gemma 4 (처음 한 번. 시스템 pip가 막혀 있으면 /workspace/venv)
 #   bash train/runpod.sh first        # 합성 글 100건 → data/synthetic/check.csv를 노트북에서 표시
 #   bash train/runpod.sh synth        # 표시한 check.csv를 올린 뒤 600건까지
 #   bash train/runpod.sh extra        # 추가 학습: 헷갈리는 정상 100건 → data/synthetic/check_extra.csv를 노트북에서 모두 표시
@@ -21,6 +21,22 @@ GEMMA="${GEMMA:-gemma4:31b}"
 # 기본 문맥 32,768토큰이면 KV 캐시가 커져 24GB GPU에서 모델 일부가 CPU로 내려가 매우 느려짐 (3090에서 4토큰/초).
 # 글 한 편은 1,000토큰 안이라 4,096이면 충분함
 CTX="${CTX:-4096}"
+VENV="${VENV:-/workspace/venv}"
+
+# Ubuntu 24.04 이미지(Python 3.12)는 시스템 pip 설치를 막음 (PEP 668 'externally-managed-environment', 3090, 2026-12-06).
+# 그때 setup이 이미지의 CUDA torch가 보이는 가상 환경(--system-site-packages)을 만들고, 모든 단계가 그것을 씀
+if [ -z "${VIRTUAL_ENV:-}" ]; then
+  if [ ! -f "$VENV/bin/activate" ] && [ "${1:-}" = setup ] && python3 -c "import os, sys, sysconfig; \
+sys.exit(not os.path.exists(os.path.join(sysconfig.get_path('stdlib'), 'EXTERNALLY-MANAGED')))"; then
+    python3 -m venv --system-site-packages "$VENV"
+  fi
+  if [ -f "$VENV/bin/activate" ]; then
+    set +u
+    # shellcheck disable=SC1091
+    . "$VENV/bin/activate"
+    set -u
+  fi
+fi
 
 ollama_up() {
   if ! curl -sf http://localhost:11434/api/tags >/dev/null; then

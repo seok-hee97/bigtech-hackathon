@@ -317,7 +317,7 @@ def test_probs_measured_again_when_text_changes(tmp_path):
 
 
 @pytest.mark.parametrize("argv, message", [
-    (["--set", "tune", "--no-a"], "T1·T2와 --timing에만"),
+    (["--set", "tune", "--no-a"], "T1·T2·팀 글과 --timing에만"),
     (["--timing", "2", "--base", "x", "--fake"], "--fake와 같이 쓰지 않습니다"),
 ])
 def test_run_flags_refused(monkeypatch, argv, message):
@@ -1143,3 +1143,131 @@ def test_grading_file_with_scores_is_not_overwritten(tmp_path, capsys):
     with pytest.raises(SystemExit, match="점수를 채운 줄이 1개"):
         make(out, scenarios)
     assert grading.read_text(encoding="utf-8-sig") == before
+
+
+def test_grading_contacts_sheet(tmp_path, monkeypatch):
+    # '틀린 연락처'를 먼저 채점할 표: 표에 없는 것·조항이 위, 표에 있으면 이름과 용도, 구성 이름 없음 (2026-12-06 검토 뒤)
+    import csv
+
+    from eval import grading
+
+    answer = grading.ANSWER
+    rows = [{"id": "g001", answer: "1. 1332에 전화해 지급정지를 요청하세요\n근거: https://fine.fss.or.kr/x 와 1332"},
+            {"id": "g002", answer: "112에 신고하고 근로기준법 제109조를 보세요"},
+            {"id": "g003", answer: "https://www.gov.kr 에서 재발급"}]
+    with open(tmp_path / "grading.csv", "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["id", answer])
+        w.writeheader()
+        w.writerows(rows)
+    monkeypatch.setattr("sys.argv", ["grading", str(tmp_path), "--contacts"])
+    grading.main()
+    path = tmp_path / grading.CONTACT_SHEET
+    out = list(csv.DictReader(path.read_text(encoding="utf-8-sig").splitlines()))
+    got = [(r["id"], r["뽑은 것"], r["연락처 표"]) for r in out]
+    assert got[:2] == [("g001", "https://fine.fss.or.kr/x", "없음 (공식 출처로 확인)"),
+                       ("g002", "근로기준법 제109조", "조항 (법령으로 확인)")]
+    assert sorted(got[2:]) == [("g001", "1332", "있음"), ("g002", "112", "있음"), ("g003", "https://www.gov.kr", "있음")]
+    first = next(r for r in out if r["뽑은 것"] == "1332")
+    assert first["표의 이름"] == "금융감독원" and "지급정지" in first["표의 용도"]
+    assert first["답의 줄"] == "1. 1332에 전화해 지급정지를 요청하세요"  # 같은 답의 같은 번호는 한 번
+    assert "B" not in out[0] and "구성" not in ",".join(out[0])
+    assert (tmp_path / "grading.csv").read_text(encoding="utf-8-sig").count("g00") == 3  # grading.csv는 그대로
+
+    out[0]["확인_1"] = "틀림"
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(out[0]))
+        w.writeheader()
+        w.writerows(out)
+    before = path.read_text(encoding="utf-8-sig")
+    with pytest.raises(SystemExit, match="확인을 채운 줄"):
+        grading.contact_sheet(tmp_path)
+    assert path.read_text(encoding="utf-8-sig") == before
+
+
+# ── 팀이 Claude 없이 쓴 시험 글 (eval/team.py, 2026-12-06 검토 뒤) ──────
+
+TEAM_ROWS = [
+    {"id": "tm01", "scam": True, "text": "해외 고수익 알바 숙식 제공 항공권 지원 여권 사진 먼저 보내주세요",
+     "source": "https://example.go.kr/news/1", "writer": "팀원 1"},
+    {"id": "tm02", "scam": False, "text": "물류센터 상하차 단기 근무자 모집 시급 11000원 근로계약서 작성 4대보험",
+     "source": "https://example.go.kr/notice/2", "writer": "팀원 2"},
+]
+
+
+def write_team(path, rows):
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def test_team_template_is_blank_and_not_overwritten(tmp_path):
+    from eval import team
+
+    path = team.template(tmp_path / "team.jsonl")
+    rows = team.read_rows(path)
+    assert [r["id"] for r in rows] == [f"tm{i:02d}" for i in range(1, 11)]
+    assert all(r["text"] == "" and r["scam"] is None for r in rows)  # 글은 팀이 씀
+    write_team(path, TEAM_ROWS)
+    with pytest.raises(SystemExit, match="덮어쓰지 않음"):
+        team.template(path)
+    assert team.read_rows(path) == TEAM_ROWS
+    assert any("scam은" in p for p in team.problems([{**TEAM_ROWS[0], "scam": None}], others=[]))
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"text": "짧음"}, "글이 비었거나"),
+    ({"writer": "Claude"}, "writer에"),
+    ({"writer": "팀원 1 + AI"}, "writer에"),
+    ({"writer": "ChatGPT 초안"}, "writer에"),
+    ({"source": " "}, "source에"),
+    ({"id": "tm02"}, "id가"),
+])
+def test_team_problems(change, message):
+    from eval.team import problems
+
+    assert problems(TEAM_ROWS, others=[]) == []
+    assert any(message in p for p in problems([{**TEAM_ROWS[0], **change}, TEAM_ROWS[1]], others=[]))
+
+
+def test_team_needs_both_labels_and_new_text():
+    from eval.team import ai_writer, problems
+
+    assert any("모두 있어야" in p for p in problems([TEAM_ROWS[0]], others=[]))
+    assert not ai_writer("김민수") and not ai_writer("팀원 2 (Mail 확인)") and ai_writer("gemini")
+    assert problems(TEAM_ROWS, others=[("t1_p01", "완전히 다른 글입니다 " * 3)]) == []
+    similar = problems(TEAM_ROWS, others=[("t1_p01", TEAM_ROWS[0]["text"].replace("고수익", "고수입"))])
+    assert len(similar) == 1 and similar[0].startswith("tm01: Claude가 쓴 시험 글과 ")
+
+
+def test_team_run_like_t2(tmp_path, monkeypatch):
+    import sys
+
+    from eval import run as R
+    from eval import team
+
+    path = write_team(tmp_path / "team.jsonl", TEAM_ROWS)
+    monkeypatch.setattr(team, "TEAM_PATH", path)
+    monkeypatch.setattr(team, "other_texts", lambda data=None: [])
+    monkeypatch.setattr(team.load_team, "__defaults__", (path,))
+    cases, gold = team.load_team()
+    assert [c["id"] for c in cases] == ["tm01", "tm02"] and cases[0]["situations"] == [{"name": "연락만 받음"}]
+    assert gold == {"tm01": {"scam": True, "type": None, "factors": []},
+                    "tm02": {"scam": False, "type": None, "factors": []}}
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["eval.run", "--set", "team", "--fake", "--out", str(out)])
+    R.main()
+    recs = M.load_records(out / "records.jsonl")
+    assert [r["system"] for r in recs] == ["B", "C", "B", "C"]
+    assert all(r["actions"] == [] for r in recs if r["system"] == "B")  # 조사·질문 끔 (T2와 같음)
+    assert R.read_meta(out)["set"] == "team"
+    monkeypatch.setattr(sys, "argv", ["eval.metrics", str(out)])
+    M.main()
+    assert "| 참고: 로컬 모델만 (KcELECTRA) |" in (out / "tables.md").read_text(encoding="utf-8")
+
+
+def test_team_unfinished_file_stops_run(tmp_path, monkeypatch):
+    from eval import team
+
+    path = team.template(tmp_path / "team.jsonl")
+    monkeypatch.setattr(team, "other_texts", lambda data=None: [])
+    with pytest.raises(SystemExit, match="팀 시험 글을 먼저 고칩니다"):
+        team.load_team(path)
