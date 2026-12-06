@@ -58,6 +58,32 @@ def by_run(records: list[dict]) -> dict[int, dict[str, dict[str, dict]]]:
     return out
 
 
+def case_sets_warning(runs) -> str | None:
+    """회차마다 구성 사이의 사례 묶음이 다르면 알림 (2026-12-07 검토: 구성끼리 다른 글 위에서 비교될 수 있었음)."""
+    for r in sorted(runs):
+        sizes = {system: frozenset(recs) for system, recs in runs[r].items() if recs}
+        if len(set(sizes.values())) > 1:
+            return f"{r}회차: 구성마다 사례 묶음이 다름 (" + ", ".join(f"{s} {len(v)}건" for s, v in sizes.items()) + ")"
+    return None
+
+
+def changed_texts(out_dir: Path, set_: str) -> list[str]:
+    """기록할 때의 글·입력·답·고정 결과 지문(case_text.json)과 지금 파일이 다른 사례 (2026-12-07 검토: 팀 확인 뒤
+    글을 고치고 지표만 다시 돌리면 옛 기록에 새 정답이 붙었음)."""
+    path = out_dir / "case_text.json"
+    if not path.exists():
+        return []
+    from eval.a2 import cases_for
+    from eval.run import text_mark
+
+    marks = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        cases = cases_for(set_)
+    except SystemExit:  # T3 등 A2가 다루지 않는 묶음
+        return []
+    return sorted(c["id"] for c in cases if c["id"] in marks and marks[c["id"]] != text_mark(c))
+
+
 def per_system(runs, system: str) -> list[dict[str, dict]]:
     """회차 순서로 그 구성의 {case: record}."""
     return [runs[r][system] for r in sorted(runs) if system in runs[r]]
@@ -478,6 +504,8 @@ def report(records: list[dict], gold: dict[str, dict], prob: dict[str, float], t
                  "analysis_failed": {}}
     if out["not_in_gold"]:
         out["warnings"].append(f"정답에 없는 사례의 기록 {out['not_in_gold']}줄은 뺌 (다른 묶음의 기록이 섞임)")
+    if warning := case_sets_warning(runs):
+        out["warnings"].append(warning)
     records = known
     for system in SYSTEMS:
         per = per_system(runs, system)
@@ -552,7 +580,7 @@ def report_public(records: list[dict], gold: dict[str, dict], local: dict[str, t
             out["high_only"][system] = table_row([recs], gold, system, high_only=True)
     if first.get("B"):
         out["analysis_failed"]["B"] = analysis_failed([first["B"]])
-    out["warnings"] = []
+    out["warnings"] = [w for w in [case_sets_warning(runs)] if w]
     local = same_cases(local, set(first.get("B", {})), out["warnings"])
     for name, (p, t) in local.items():
         out["detection"][f"local_{name}"] = {**local_only(p, t, gold), "threshold": t}
@@ -770,6 +798,9 @@ def main() -> None:
         prob = local.get("kcelectra", ({}, threshold))[0]
         result = report(records, gold, prob, threshold, sources, contact_only, local)
     result["meta"], result["errors"] = meta, errors_by_run(out_dir, records)
+    if changed := changed_texts(out_dir, meta.get("set", "t1")):
+        result.setdefault("warnings", []).append(
+            f"기록한 뒤 글·입력·답·고정 결과가 바뀐 사례 {len(changed)}건: {changed[:5]} (이 지표는 지금 파일의 정답으로 셈)")
     if warning := runs_warning(records, meta, public):
         result.setdefault("warnings", []).append(warning)
     if not public and meta.get("set", "t1") == "t1" and "A" not in meta.get("systems", ["A"]):  # eval.run --no-a

@@ -111,6 +111,8 @@ def check(set_: str, runs: list[dict]) -> dict | None:
         return {"ok": ok, "rule": "오경보 증가 1건 이하 (재현율은 B 이상)",
                 "value": f"찾은 사기 {b[0]['TP']} → {a2[0]['TP']}, 오경보 {b[0]['FP']} → {a2[0]['FP']}"}
     if set_ == "t1":
+        if len(runs) < 3:  # 2026-12-07 검토: 회차가 하나여도 통과했음
+            return {"ok": False, "rule": "세 회차 모두 오경보가 B보다 많지 않음", "value": f"회차 {len(runs)}개 (3개여야 함)"}
         ok = all(x["FP"] <= y["FP"] for x, y in zip(a2, b))
         return {"ok": ok, "rule": "세 회차 모두 오경보가 B보다 많지 않음",
                 "value": "오경보 B " + "·".join(str(y["FP"]) for y in b) + ", A2 " + "·".join(str(x["FP"]) for x in a2)}
@@ -163,7 +165,8 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, c
             "threshold": sc["threshold"], "failed": sorted(k for k in gold if sc["prob"].get(k) is None),
             "median_s": statistics.median(sc["seconds"]) if sc["seconds"] else None,
             "calls": mean(sc["calls"]),
-            "only": local_only({k: v for k, v in sc["prob"].items() if v is not None}, sc["threshold"], gold)}
+            # 답하지 못한 글은 '사기 아님'으로 셈 (C와 같은 규칙, 2026-12-07 검토: 전에는 분모에서 뺐음)
+            "only": local_only({k: 0.0 if v is None else v for k, v in sc["prob"].items()}, sc["threshold"], gold)}
     return out
 
 

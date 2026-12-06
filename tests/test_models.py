@@ -273,3 +273,17 @@ def test_local_ner_on_names_and_shop_names():
     for text in ("누리테크 인사팀입니다", "이삭토스트 아르바이트", "정관장 판매 사원", "고수익 보장 재택", "배민 라이더 모집"):
         assert mask(text, names=find)["masked_text"] == text, text
 
+
+
+def test_weights_mark_changes_with_the_model(tmp_path):
+    d = tmp_path / "model"
+    d.mkdir()
+    (d / "config.json").write_text("{}", encoding="utf-8")
+    (d / "model.safetensors").write_bytes(b"a" * 100)
+    first = M.weights_mark(d)
+    assert M.weights_mark(d) == first
+    (d / "model.safetensors").write_bytes(b"b" * 100)  # 크기가 같아도 내용이 다르면 다름
+    assert M.weights_mark(d) != first
+    one = tmp_path / "tfidf.joblib"
+    one.write_bytes(b"x" * 10)
+    assert len(M.weights_mark(one)) == 16 and M.FakeKcElectra.fingerprint == "fake"

@@ -128,7 +128,7 @@ def laworder_extra(data: Path = DATA) -> tuple[list[dict], int]:
     if unseen := sorted({r["id"] for r in rows} - checked_ids(check)):
         raise SystemExit(f"표시하지 않은 Law&Order 추가 글 {len(unseen)}건: {unseen[:5]} (check_laworder.csv에 없음)")
     kept = [{**r, "label": 1, "source": "laworder_extra"} for r in rows if r["id"] not in wrong]
-    return kept, len(rows) - len(kept)
+    return kept, len(wrong)  # 틀림(o) 글은 write가 jsonl에서 뺌 (표의 표시로 셈)
 
 
 def gather(final: bool, data: Path = DATA, extra_laworder: bool = False) -> tuple[dict, dict]:

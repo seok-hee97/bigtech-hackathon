@@ -46,6 +46,13 @@ def mark(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+def prompt_mark() -> str:
+    """질문 문장과 모델의 지문 (2026-12-07 검토: 전에는 글만 봐서 문장·모델을 바꿔도 다시 부르지 않았음)."""
+    from agent.models import CLAUDE_MODEL
+
+    return mark(f"{CLAUDE_MODEL}\n{SYSTEM}")
+
+
 class ClaudeScore:
     """Claude Haiku 5.5에 가린 글 하나 → (확률 0~1 또는 None, 걸린 초, 호출 수)."""
 
@@ -70,7 +77,10 @@ class ClaudeScore:
 def score_texts(items: list[tuple[str, str]], scorer, path: Path, workers: int = WORKERS) -> dict[str, dict]:
     """items: (id, 가린 글). path에 {id: {"prob", "mark", "s", "calls"}}를 한 건마다 저장 (멈춰도 이어 감)."""
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    todo = [(i, t) for i, t in items if i not in saved or saved[i]["mark"] != mark(t) or saved[i]["prob"] is None]
+    pm = prompt_mark()
+    # 'prompt'가 없는 기록은 이 칸을 더하기 전(12/7)에 지금 문장과 모델로 잰 것이라 같은 것으로 봄
+    todo = [(i, t) for i, t in items if i not in saved or saved[i]["mark"] != mark(t) or saved[i]["prob"] is None
+            or saved[i].get("prompt", pm) != pm]
     lock = threading.Lock()
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -78,7 +88,7 @@ def score_texts(items: list[tuple[str, str]], scorer, path: Path, workers: int =
         i, t = item
         prob, s, calls = scorer(t)
         with lock:
-            saved[i] = {"prob": prob, "mark": mark(t), "s": round(s, 3), "calls": calls}
+            saved[i] = {"prob": prob, "mark": mark(t), "prompt": pm, "s": round(s, 3), "calls": calls}
             path.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
         return i, prob
 

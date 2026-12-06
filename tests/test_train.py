@@ -487,6 +487,8 @@ def test_laworder_extra_check_keeps_marks_and_gather_takes_it_only_when_asked(tm
                                                          ",문자,리뷰 알바 모집 건당 0천원 당일 지급 카톡,o,대출 광고")
     check.write_text(text.replace("카톡,,", "카톡,x,"), encoding="utf-8-sig")
     lx.write(rows, out, check)  # 다시 뽑아도 표시는 지킴
+    assert "건당 0천원" not in out.read_text(encoding="utf-8")  # 뺀 글은 jsonl과 표에 남기지 않음
+    assert "건당 0천원" not in check.read_text(encoding="utf-8-sig") and ",o,대출 광고" in check.read_text(encoding="utf-8-sig")
     sets, removed = kcelectra.gather(final=False, data=tmp_path, extra_laworder=True)
     assert removed["laworder_extra"] == 2 and removed["laworder_extra_wrong"] == 1
     assert kcelectra.by_source(sets)["train"] == {"jobalio:0": 1, "laworder:1": 1, "laworder_extra:1": 2}

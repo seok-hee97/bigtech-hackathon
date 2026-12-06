@@ -221,6 +221,7 @@ class KcElectra:
         self.model = AutoModelForSequenceClassification.from_pretrained(model_dir).eval()
         self.max_length = max_length
         self.threshold = load_threshold()
+        self.fingerprint = weights_mark(Path(model_dir))
 
     def prob(self, masked_text: str) -> float:
         enc = self.tokenizer(
@@ -329,6 +330,25 @@ def name_finder(ner, notes: list[str]):
     return find
 
 
+def weights_mark(path: Path, chunk: int = 1 << 20) -> str:
+    """모델 파일의 지문 (eval.run.probs의 캐시 열쇠, 2026-12-07 검토: 전에는 글만 봐서 모델을 바꿔도 옛 확률을 썼음).
+    파일마다 이름·크기와 앞뒤 1MB만 읽음 (440MB를 다 읽지 않게)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for f in sorted(path.rglob("*") if path.is_dir() else [path]):
+        if not f.is_file():
+            continue
+        size = f.stat().st_size
+        h.update(f"{f.relative_to(path) if path.is_dir() else f.name}:{size}".encode())
+        with open(f, "rb") as fh:
+            h.update(fh.read(chunk))
+            if size > 2 * chunk:
+                fh.seek(-chunk, 2)
+                h.update(fh.read(chunk))
+    return h.hexdigest()[:16]
+
+
 def load_threshold(path: Path = MODELS_DIR / "threshold.json", key: str = "kcelectra") -> float:
     """models/threshold.json의 {"kcelectra": 기준값, "tfidf": 기준값}."""
     return float(json.loads(path.read_text(encoding="utf-8"))[key])
@@ -342,6 +362,7 @@ class Tfidf:
 
         self.model = joblib.load(path)
         self.threshold = load_threshold(key="tfidf")
+        self.fingerprint = weights_mark(Path(path))
 
     def prob(self, masked_text: str) -> float:
         return float(self.model.predict_proba([masked_text])[0, 1])
@@ -523,6 +544,7 @@ class FakeClaude:
 
 class FakeKcElectra:
     threshold = FAKE_THRESHOLD
+    fingerprint = "fake"
 
     def prob(self, masked_text: str) -> float:
         example = find_example(masked_text)

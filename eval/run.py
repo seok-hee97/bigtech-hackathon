@@ -202,13 +202,14 @@ def _continue(graph, fork: dict, cfg: dict, case: dict) -> dict:
 
 def probs(cases: list[dict], model, path: Path) -> dict[str, float]:
     """KcELECTRA(prob.json) 또는 TF-IDF(prob_tfidf.json)의 확률. 이미 잰 글은 다시 재지 않음.
-    잰 글의 지문은 옆 파일(prob_text.json 등)에 두어, 시나리오 글을 고치면 그 글만 다시 잼."""
+    잰 글과 모델의 지문은 옆 파일(prob_text.json 등)에 두어, 시나리오 글을 고치거나 모델을 바꾸면 그 글을 다시 잼
+    (2026-12-07 검토: 전에는 글의 지문만 봐서, 모델을 바꾼 뒤에도 옛 모델의 확률에 새 기준값을 붙였음)."""
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     marks_path = path.with_name(f"{path.stem}_text.json")
     marks = json.loads(marks_path.read_text(encoding="utf-8")) if marks_path.exists() else {}
     for case in cases:  # model_text: T2 잡알리오는 학습 글처럼 기관 이름을 지운 글 (B·C는 이름이 든 글)
         text = mask(case.get("model_text", case["text"]), case["inputs"])["masked_text"]
-        mark = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        mark = hashlib.sha256(f"{text}\n{getattr(model, 'fingerprint', '')}".encode()).hexdigest()[:16]
         if case["id"] not in saved or marks.get(case["id"]) != mark:
             saved[case["id"]], marks[case["id"]] = float(model.prob(text)), mark
     path.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")

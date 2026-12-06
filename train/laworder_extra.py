@@ -30,6 +30,7 @@ from train.split import (
     rank,
     similar_pairs,
 )
+from train.synth import WRONG_MARKS
 
 OUT = PROCESSED_DIR / "laworder_extra.jsonl"
 CHECK = PROCESSED_DIR / "check_laworder.csv"
@@ -85,19 +86,24 @@ def select(rows: list[dict], job_same: set[str], refs: list[str]) -> tuple[list[
 
 
 def write(rows: list[dict], out: Path = OUT, check: Path = CHECK) -> None:
-    """가린 글과 표시할 표. 표가 이미 있으면 표시를 지키고 새 글만 덧붙임."""
+    """가린 글과 표시할 표. 표가 이미 있으면 표시를 지키고 새 글만 덧붙임.
+    '틀림(o)'으로 표시한 글은 학습에 쓰지 않으므로 jsonl에서 빼고 표의 글 칸도 비움 (2026-12-07 검토: 뺀 글 하나에
+    가리지 못한 이름이 남아 있었음). 표시를 x로 바꾸면 다시 뽑을 때 원본에서 글을 채움."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     old = {}
     if check.exists():
         with open(check, encoding="utf-8-sig", newline="") as f:
             old = {r["id"]: r for r in csv.DictReader(f)}
+    wrong = {i for i, r in old.items() if (r.get("틀림(o)") or "").strip().lower() in WRONG_MARKS}
+    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows if r["id"] not in wrong),
+                   encoding="utf-8")
     with open(check, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(["id", "label", "type", "card", "form", "text", "틀림(o)", "이유"])
         for r in rows:
             prev = old.get(r["id"], {})
-            w.writerow([r["id"], r["label"], r["cat"], "", "문자", r["text"], prev.get("틀림(o)", ""), prev.get("이유", "")])
+            text = "" if r["id"] in wrong else r["text"]
+            w.writerow([r["id"], r["label"], r["cat"], "", "문자", text, prev.get("틀림(o)", ""), prev.get("이유", "")])
 
 
 def main() -> None:

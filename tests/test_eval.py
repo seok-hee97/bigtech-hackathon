@@ -316,6 +316,24 @@ def test_probs_measured_again_when_text_changes(tmp_path):
     assert Count.calls == 2 and (tmp_path / "prob_text.json").exists()
 
 
+def test_probs_measured_again_when_model_changes(tmp_path):
+    from eval.run import probs
+
+    class Model:
+        def __init__(self, fingerprint, value):
+            self.fingerprint, self.value, self.calls = fingerprint, value, 0
+
+        def prob(self, text):
+            self.calls += 1
+            return self.value
+
+    case = {**cases(tmp_path)["tune_example_1"]}
+    old, new = Model("old", 0.2), Model("new", 0.9)
+    probs([case], old, tmp_path / "prob.json")
+    assert probs([case], old, tmp_path / "prob.json")[case["id"]] == 0.2 and old.calls == 1
+    assert probs([case], new, tmp_path / "prob.json")[case["id"]] == 0.9 and new.calls == 1  # 옛 모델의 확률을 쓰지 않음
+
+
 @pytest.mark.parametrize("argv, message", [
     (["--set", "tune", "--no-a"], "T1·T2·팀 글·새 시험 글과 --timing에만"),
     (["--timing", "2", "--base", "x", "--fake"], "--fake와 같이 쓰지 않습니다"),
@@ -1241,6 +1259,20 @@ def test_team_needs_both_labels_and_new_text():
     assert len(similar) == 1 and similar[0].startswith("tm01: Claude가 쓴 시험 글과 ")
 
 
+def test_team_text_like_local_model_training_text(tmp_path):
+    from eval.team import problems, train_texts
+
+    copied = [("tr1", TEAM_ROWS[0]["text"].replace("고수익", "고수입"))]
+    found = problems(TEAM_ROWS, others=[], train=copied)
+    assert len(found) == 1 and found[0].startswith("tm01: 로컬 모델의 학습 글과 ")
+    broken = problems([{**TEAM_ROWS[0], "id": ""}, TEAM_ROWS[1]], others=[], train=copied)
+    assert broken and all("학습 글" not in p for p in broken)  # 빈칸부터 고치게 함
+    (tmp_path / "processed").mkdir()
+    (tmp_path / "processed" / "train.jsonl").write_text(json.dumps({"id": "a", "text": "글", "label": 1}) + "\n",
+                                                        encoding="utf-8")
+    assert train_texts(tmp_path) == [("a", "글")] and train_texts(tmp_path / "없음") == []
+
+
 def test_team_run_like_t2(tmp_path, monkeypatch):
     import sys
 
@@ -1339,6 +1371,7 @@ def test_a2_decision_needs_all_three_conditions():
     assert "새 시험 글" in a2.decide([good[0], a2_result("hard", 0, 2, 17, 18), good[2]])  # 오경보 2건 늘면 B
     assert "T2" in a2.decide([a2_result("t2", 0, 0, 56, 56), *good[1:]])  # T2에서 더 찾지 못하면 B
     assert "T1" in a2.decide([*good[:2], a2_result("t1", 0, 1, 35, 35, runs=3)])
+    assert not a2.check("t1", [{"B": {"FP": 1}, "A2": {"FP": 0}}])["ok"]  # 회차가 셋이 아니면 통과하지 않음
     assert a2.decide(good[:2]).startswith("판단하지 않음")  # T1이 빠짐
     assert a2.decide([*good[:2], a2_result("t1", 0, 0, runs=3, fake=True)]).startswith("판단하지 않음")
 
@@ -1454,9 +1487,19 @@ def test_claude_score_threshold_cache_and_a2(tmp_path):
     res = a2.run(out, NoLocal(), cases=cases, claude_score=loaded)
     assert res["runs"][0]["changed_score"] == [["n2", False, "낮음"], ["s1", True, "낮음"]]
     assert res["claude_score"]["failed"] == ["n1"] and res["claude_score"]["median_s"] == 0.5
+    only = res["claude_score"]["only"]  # 답하지 못한 n1도 '사기 아님'으로 셈 (분모에서 빼지 않음)
+    assert only["TP"] + only["FP"] + only["FN"] + only["TN"] == 3
     assert "(나) Claude가 답하지 못한 글 1건" in a2.table([res])
     CS.score_texts([("n1", "다시 고친 글")], scorer, out / "a2" / "prob_claude.json")  # None은 다시 부름
     assert seen[-1] == "다시 고친 글"
+    n = len(seen)
+    saved = json.loads((out / "a2" / "prob_claude.json").read_text(encoding="utf-8"))
+    assert saved["n1"]["prompt"] == CS.prompt_mark()
+    del saved["s1"]["prompt"]  # 12/7 전의 기록 ('prompt' 없음)은 지금 문장으로 잰 것으로 봄
+    saved["n2"]["prompt"] = "옛 문장"
+    (out / "a2" / "prob_claude.json").write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+    CS.score_texts([items[0], items[2]], scorer, out / "a2" / "prob_claude.json")
+    assert items[2][0] == "n2" and seen[n:] == [items[2][1]]  # 문장·모델이 바뀐 n2만 다시 부름
 
 
 def test_claude_score_sends_masked_text_only(monkeypatch):
@@ -1472,3 +1515,22 @@ def test_claude_score_sends_masked_text_only(monkeypatch):
     prob, _, calls = CS.ClaudeScore(spy)("연락 주세요 [전화1]")
     assert prob == 0.87 and calls == 1 and spy.args[0] == "score" and spy.args[1] is CS.SpamScore
     assert "[전화1]" in spy.args[2] and "확률" not in spy.args[2]
+
+
+def test_case_sets_warning():
+    runs = {1: {"B": {"a": {}, "b": {}}, "A": {"a": {}, "b": {}}}, 2: {"B": {"a": {}}, "A": {"a": {}, "b": {}}}}
+    assert M.case_sets_warning({1: runs[1]}) is None
+    assert M.case_sets_warning(runs).startswith("2회차: 구성마다 사례 묶음이 다름")
+
+
+def test_changed_texts_after_recording(tmp_path, monkeypatch):
+    from eval import a2
+    from eval.run import text_mark
+
+    case = {"id": "x1", "text": "재택 부업 고수익 보장 연락주세요", "inputs": {}}
+    (tmp_path / "case_text.json").write_text(json.dumps({"x1": text_mark(case)}), encoding="utf-8")
+    monkeypatch.setattr(a2, "cases_for", lambda set_: [case])
+    assert M.changed_texts(tmp_path, "t2") == []
+    monkeypatch.setattr(a2, "cases_for", lambda set_: [{**case, "text": case["text"] + " 고친 문장"}])
+    assert M.changed_texts(tmp_path, "t2") == ["x1"]
+    assert M.changed_texts(tmp_path / "없음", "t2") == []

@@ -57,13 +57,22 @@ def other_texts(data: Path = DATA) -> list[tuple[str, str]]:
     return out + [(r["id"], mask(r["text"])["masked_text"]) for r in read("normal50.jsonl") + read("hard_eval.jsonl")]
 
 
+def train_texts(data: Path = DATA) -> list[tuple[str, str]]:
+    """(id, 가린 글): KcELECTRA 학습 쪽 글 (data/processed/train.jsonl). 팀이 실제 공고를 옮겨 쓰면 로컬 모델이 본 글이라
+    '로컬 모델만'과 A2의 값이 높게 나옴 (2026-12-07 검토)."""
+    p = data / "processed" / "train.jsonl"
+    rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
+    return [(r["id"], r["text"]) for r in rows]
+
+
 def ai_writer(writer: str) -> bool:
     low = writer.lower()
     return "ai" in low.replace("/", " ").replace(",", " ").split() or any(w in low for w in AI_NAMES)
 
 
-def problems(rows: list[dict], others: list[tuple[str, str]] | None = None) -> list[str]:
-    """돌리기 전에 고칠 것. 빈 목록이면 돌릴 수 있음."""
+def problems(rows: list[dict], others: list[tuple[str, str]] | None = None,
+             train: list[tuple[str, str]] | None = None) -> list[str]:
+    """돌리기 전에 고칠 것. 빈 목록이면 돌릴 수 있음. others를 넘기면(시험) train도 넘긴 것만 봄."""
     out = []
     ids = [r.get("id") for r in rows]
     if len(set(ids)) != len(ids) or not all(ids):
@@ -83,15 +92,21 @@ def problems(rows: list[dict], others: list[tuple[str, str]] | None = None) -> l
     labels = {r.get("scam") for r in rows if isinstance(r.get("scam"), bool)}
     if labels != {True, False}:
         out.append("사기와 정상이 모두 있어야 합니다 (오경보율을 재려면 정상도)")
+    if train is None:
+        train = train_texts() if others is None else []
     if others is None:
         others = other_texts()
-    if others and not out:
-        keys = sorted({group_key(t) for _, t in others})
+    basic_ok = not out  # 빈칸·라벨 문제가 없을 때만 비슷한 글을 봄
+    for group, why in ((others, "Claude가 쓴 시험 글과 {:.0f}% 비슷함 (새로 써야 이 시험의 뜻이 있음)"),
+                       (train, "로컬 모델의 학습 글과 {:.0f}% 비슷함 (로컬 모델이 본 글이라 '로컬 모델만'·A2 값이 높게 나옴)")):
+        if not group or not basic_ok:
+            continue
+        keys = sorted({group_key(t) for _, t in group})
         for r in rows:
             hit = process.extractOne(group_key(mask(r["text"])["masked_text"]), keys, scorer=fuzz.ratio,
                                      score_cutoff=SIMILAR)
             if hit:
-                out.append(f"{r['id']}: Claude가 쓴 시험 글과 {hit[1]:.0f}% 비슷함 (새로 써야 이 시험의 뜻이 있음)")
+                out.append(f"{r['id']}: " + why.format(hit[1]))
     return out
 
 
