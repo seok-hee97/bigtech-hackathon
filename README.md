@@ -154,6 +154,32 @@ models/           학습한 KcELECTRA와 기준값 (git에 올리지 않음)
 
 받는 방법과 라이선스는 [data/README.md](data/README.md)에 있습니다.
 
+## Hugging Face
+
+git에 넣지 않는 데이터, 학습한 모델, 평가 결과를 Hugging Face에 올렸습니다 (2026-12-06). 지금은 비공개입니다. 라이선스는 모두 CC BY-NC 4.0이고, 저장소마다 소개 문서에 출처 표시가 있습니다.
+
+| 저장소 | 프로젝트의 폴더 | 내용 |
+|---|---|---|
+| [cycloevan/youth-job-scam-kcelectra](https://huggingface.co/cycloevan/youth-job-scam-kcelectra) | `models/` | 학습한 KcELECTRA, 기준값(`threshold.json`), 학습 기록(`report.json`), 참고용 TF-IDF(`tfidf.joblib`) |
+| [cycloevan/youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | `data/processed/`, `data/synthetic/`, `data/split/` | 가린 Law&Order·잡알리오 글(학습 1,611 / 조정 202 / 시험 202), 합성 글 600건과 사람이 본 `check.csv`, 나눈 글 ID |
+| [cycloevan/youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | `eval/out/2026-12-06`, `-t2`, `-t3-scambench` | T1·T2·T3의 결과 표, 지표, 사례별 기록, 사후 계산 '최소 주의' |
+
+올리지 않은 것:
+
+- 원래 글 (Law&Order, 잡알리오).
+- 팀 확인 전인 글: 시나리오, 정상 50건, 수법 카드.
+- SCAMBENCH: 글과 T3 사례별 기록. 이용 조건에 동의해야 받는 데이터라 다시 올리지 않고, T3 기록의 근거 문장이 그 원문을 인용합니다.
+- 사람 채점 파일 (`grading.csv`, `grading_key.csv`): 채점 전입니다.
+
+받기 (비공개인 동안은 `hf auth login`이나 `HF_TOKEN`이 있어야 함):
+
+```bash
+hf download cycloevan/youth-job-scam-kcelectra --local-dir models/kcelectra
+mv models/kcelectra/threshold.json models/kcelectra/report.json models/kcelectra/tfidf.joblib models/
+hf download cycloevan/youth-job-scam-ko --repo-type dataset --local-dir data --include "processed/*" --include "synthetic/*"
+hf download cycloevan/youth-job-scam-eval --repo-type dataset --local-dir eval/out/hf   # t1/, t2/, t3/
+```
+
 ## 지키는 것
 
 - 노트북에서는 학습하지 않습니다. 학습은 RunPod(리눅스)에서만 합니다.
