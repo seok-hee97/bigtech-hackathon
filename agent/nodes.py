@@ -89,7 +89,10 @@ class Nodes:
             out["notes"] = [f"분석 실패 ({e.reason})"]
         out["counts"] = {"claude": calls}
         if state.get("mode") in LOCAL_MODES and self.kcelectra is not None:
-            out["prob"] = float(self.kcelectra.prob(state["masked_text"]))
+            # 학습·시험 글처럼 규칙으로만 가린 글의 확률 (2026-12-07 세 번째 검토: 서비스는 이름 인식으로 더 가린 글을 넣어, 학습 글과 모양이
+            # 달랐음. 시험은 이름 인식 없이 돌아 같음). 이 글은 노트북 안에서만 쓰고 Claude에 보내거나 State에 넣지 않음
+            model_text = privacy.mask(state["raw_text"], state["inputs"])["masked_text"]
+            out["prob"] = float(self.kcelectra.prob(model_text))
         return out
 
     def verify(self, state: dict, config: RunnableConfig) -> dict:
@@ -156,10 +159,13 @@ class Nodes:
         return self.tools.mode if self.tools is not None else "off"
 
     def choose(self, state: dict, config: RunnableConfig) -> dict:
-        """분기 5 (명세 3.3): 열린 조사와 finish 중 하나."""
-        opts = open_actions(state, self.tool_mode)
+        """분기 5 (명세 3.3): 열린 조사와 finish 중 하나. 남은 시간에 끝내지 못할 조사는 고를 것에 넣지 않음
+        (2026-12-07 세 번째 검토: 전에는 고른 뒤 after_choose가 대응으로 보내, 시간이 되는 다른 조사(질문 등)도 하지 않고 끝났음)."""
+        opened = open_actions(state, self.tool_mode)
+        opts = startable(opened, state, config)
         if not opts:
-            return {"next_action": None, "next_reason": "열린 조사 없음"}
+            return {"next_action": None,
+                    "next_reason": "남은 시간에 끝낼 수 있는 조사 없음" if opened else "열린 조사 없음"}
         if state.get("choose_mode") == "fixed":
             return {"next_action": first_in(FIXED_ORDER, opts), "next_reason": "정해진 순서"}
         threshold = opt(config, "threshold", getattr(self.kcelectra, "threshold", None))
@@ -175,16 +181,23 @@ class Nodes:
                                        timeout=wait_for(state, conf(config), opt(config, "claude_timeout", 8),
                                                         attempts=2))
         except ClaudeFailed as e:
+            later = startable(opts, state, config)  # 기다린 만큼 남은 시간이 줄었음
             return {
-                "next_action": first_in(FIXED_ORDER, opts),
+                "next_action": first_in(FIXED_ORDER, later) if later else None,
                 "next_reason": f"Claude 실패로 정해진 순서 ({e.reason})",
                 "counts": {"claude": e.calls, "fallback": 1},
                 "notes": [f"조사 고르기 실패 ({e.reason}), 정해진 순서로 대체"],
             }
-        action = reply.value["행동"]
+        action, reason = reply.value["행동"], reply.value.get("이유", "")
         if action not in choices:  # 구조화 출력이라 생기지 않지만, 생기면 정해진 순서
             action = first_in(FIXED_ORDER, opts)
-        return {"next_action": action, "next_reason": reply.value.get("이유", ""), "counts": {"claude": reply.calls}}
+        if action != "finish" and not startable([action], state, config):
+            # 고르는 동안(Claude) 남은 시간이 줄어 고른 조사를 끝낼 수 없으면, 아직 할 수 있는 조사를 정해진 순서로
+            later = startable(opts, state, config)
+            action = first_in(FIXED_ORDER, later) if later else None
+            reason = f"고른 조사({reply.value['행동']})는 남은 시간이 모자라 " + (
+                "정해진 순서로 할 수 있는 조사" if later else "대응으로")
+        return {"next_action": action, "next_reason": reason, "counts": {"claude": reply.calls}}
 
     def respond(self, state: dict, config: RunnableConfig) -> dict:
         """대응 고르기 (명세 8장). A2는 먼저 로컬 모델로 '낮음'을 '주의'로 올릴지 정함 (score.local_floor).
@@ -198,7 +211,8 @@ class Nodes:
                 level, out["level"], out["local_raised"] = raised, raised, True
         out["guidance"] = build_guidance(state["situations"], level, type_, unchecked(state, self.tool_mode),
                                          (state.get("targets") or {}).get("country", ""),
-                                         no_company=HIDDEN_COMPANY in (state.get("factors") or {}))
+                                         no_company=HIDDEN_COMPANY in (state.get("factors") or {}),
+                                         ask_back=bool(out.get("local_raised")))
         if state.get("next_action") == "finish":
             out["done"] = [{"action": "finish", "reason": state.get("next_reason", ""),
                             "level_before": state["level"], "level_after": state["level"]}]
@@ -266,6 +280,14 @@ def after_choose(state: dict, config: RunnableConfig) -> str:
     return action
 
 
+def startable(actions: list[str], state: dict, config: RunnableConfig | None) -> list[str]:
+    """지금 시작해도 40초 안에 끝낼 수 있는 행동 (after_choose와 같은 기준). 질문은 답하는 시간을 세지 않아 늘 됨."""
+    left = time_left(state, conf(config))
+    if left is None:
+        return list(actions)
+    return [a for a in actions if a == "ask_user" or (left >= MIN_LEFT and left >= tool_min_left(a, state))]
+
+
 def tool_min_left(action: str, state: dict) -> float:
     """조사를 시작하려면 남아 있어야 하는 시간. 회사 확인은 국민연금을 조회할 때(회사 이름이 있을 때)만 12초이고,
     사업자번호만 있으면 국세청 조회(최대 5초)라 MIN_LEFT로 충분함 (2026-12-07 검토: 사업자번호만 있을 때도 12초를 봐서
@@ -298,12 +320,13 @@ PREVENTABLE = (Situation.SENT_INFO, Situation.ABROAD)
 
 
 def build_guidance(situations: list[dict], level: str, type_: str, missing: list[str],
-                   country: str = "", no_company: bool = False) -> list[dict]:
+                   country: str = "", no_company: bool = False, ask_back: bool = False) -> list[dict]:
     """country는 근무 국가 이름. country 열이 있는 줄(그 나라의 대사관 번호 등)은 그 나라일 때만 보임.
-    no_company는 '회사 정보 숨김'(회사 이름·사업자번호·주소가 모두 없음): 낮음·확인 부족이면 되물을 문장 칸을 붙임."""
+    no_company는 '회사 정보 숨김'(회사 이름·사업자번호·주소가 모두 없음): 낮음·확인 부족이면 되물을 문장 칸을 붙임.
+    ask_back은 A2가 회사 정보 숨김인 '낮음'을 '주의'로 올렸을 때: 주의여도 되물을 문장 칸을 붙임."""
     found = rules.country(country)
     iso = found["iso2"] if found else ""
-    return [r for r in _guidance(situations, level, type_, missing, no_company)
+    return [r for r in _guidance(situations, level, type_, missing, no_company, ask_back)
             if not r.get("country") or r["country"] == iso]
 
 
@@ -328,7 +351,7 @@ def first_steps(guidance: list[dict], limit: int = 3) -> tuple[list[dict], str]:
 
 
 def _guidance(situations: list[dict], level: str, type_: str, missing: list[str],
-              no_company: bool = False) -> list[dict]:
+              no_company: bool = False, ask_back: bool = False) -> list[dict]:
     order = {str(s): i for i, s in enumerate(EMERGENCY_ORDER)}
     damage = sorted((s for s in situations if s["name"] != Situation.CONTACT_ONLY), key=lambda s: order[s["name"]])
     low = level in (Level.LOW, Level.UNSURE)
@@ -350,7 +373,12 @@ def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]
         else:
             out += guide_rows(CELL_EMERGENCY[Situation(s["name"])])
     if not low:
-        out += guide_rows(CELL_STOP_COMMON)
+        # A2가 올린 '주의'(2026-12-07 세 번째 검토): 찾은 위험 요소는 없고 회사 정보만 숨긴 글이라, 회사 정보를 되묻는 것이 먼저.
+        # 되묻기와 맞지 않는 '더 답하거나 보내지 않기'는 빼고 (되묻기 줄에 '신분증·계좌번호는 보내지 않기'가 있음)
+        # 대표번호 확인·신고 줄은 둠. 전에는 되묻기 칸이 낮음·확인 부족에만 있어, A2가 올리면 가장 쓸모 있는 할 일이 빠졌음
+        if ask_back:
+            out += guide_rows(CELL_ASK_BACK)
+        out += [r for r in guide_rows(CELL_STOP_COMMON) if not (ask_back and r["step"] == STOP_REPLY)]
         if type_ in CELL_STOP_TYPE:
             out += guide_rows(CELL_STOP_TYPE[type_])
     else:
@@ -362,6 +390,8 @@ def _guidance(situations: list[dict], level: str, type_: str, missing: list[str]
         out.append({"cell": CELL_EXTRA, "step": step, "sent": "", "contacts": [], "sources": []})
     return out
 
+
+STOP_REPLY = "더 답하거나 보내지 않기"  # 거래 중단 칸의 첫 줄 (rules/guide.csv)
 
 FAIL_LABELS = {"국세청": "국세청", "국민연금": "국민연금"}
 

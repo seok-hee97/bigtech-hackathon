@@ -628,3 +628,24 @@ def test_lookups_use_masked_company_field(tmp_path):
     assert "가나물류" in sent[0] and "123" not in sent[0] and "[전화" not in sent[0]
     analysis_only = make_state("○○상사 채용", analysis={"회사": ["○○상사"]})
     assert T.company_name(analysis_only) == "○○상사"  # 회사 칸이 비면 분석의 회사
+
+
+def test_rdap_list_refresh_failure_is_remembered(tmp_path, monkeypatch):
+    # 2026-12-07 세 번째 검토: IANA 목록 갱신이 실패하면 링크를 확인할 때마다 다시 받느라 시간을 썼음
+    import os
+    import time
+
+    monkeypatch.setattr(T, "RDAP_REFRESH_FAILED", {})
+    rdap_file(tmp_path)
+    old = time.time() - 2 * 86400
+    os.utime(tmp_path / "rdap" / "dns.json", (old, old))  # 하루가 지난 목록
+    t = tools(tmp_path, {"data.iana.org": requests.ConnectionError("down")})
+    assert t.rdap_servers()["com"]  # 받지 못하면 갖고 있던 목록을 씀
+    assert t.rdap_servers()["com"]
+    assert [u for u in t.http.calls if "iana" in u] == [T.IANA_RDAP]  # 두 번째는 다시 받지 않음
+    later = tools(tmp_path, {"data.iana.org": requests.ConnectionError("down")})  # 확인마다 새 Tools여도 기억
+    later.rdap_servers()
+    assert later.http.calls == []
+    T.RDAP_REFRESH_FAILED[str(tmp_path / "rdap" / "dns.json")] -= T.RDAP_RETRY_AFTER + 1  # 한 시간 뒤에는 다시 받음
+    later.rdap_servers()
+    assert later.http.calls == [T.IANA_RDAP]

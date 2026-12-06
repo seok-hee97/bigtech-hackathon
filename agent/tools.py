@@ -80,6 +80,10 @@ def now_kst() -> str:
     return datetime.now(KST).isoformat(timespec="seconds")
 
 
+RDAP_RETRY_AFTER = 3600  # IANA RDAP 목록 갱신에 실패하면 이만큼 다시 받지 않음 (Tools는 확인마다 새로 만들어 모듈에 둠)
+RDAP_REFRESH_FAILED: dict[str, float] = {}  # 목록 파일 → 실패한 시각
+
+
 def time_left(state: dict, conf: dict) -> float | None:
     """40초 한도(명세 3.4)에서 남은 초. 시험처럼 한도가 없으면 None. 사용자가 답한 시간은 뺌."""
     limit = conf.get("time_limit", 40)
@@ -392,17 +396,20 @@ class Tools:
         return "적중" if key in full or any(key.startswith(c) for c in cut) else "없음"
 
     def rdap_servers(self, budget=no_limit) -> dict[str, str] | None:
-        """IANA RDAP 목록 (TLD → 서버). data/rdap/dns.json에 저장하고 하루 한 번 갱신."""
+        """IANA RDAP 목록 (TLD → 서버). data/rdap/dns.json에 저장하고 하루 한 번 갱신. 갱신에 실패하면 한 시간 동안
+        다시 받지 않음 (2026-12-07 세 번째 검토: 실패하면 링크를 확인할 때마다 다시 받느라 최대 {TIMEOUT}초씩 40초를 썼음)."""
         path = self.data_dir / "rdap" / "dns.json"
         fresh = path.exists() and time.time() - path.stat().st_mtime < 86400
-        if not fresh:
+        failed_at = RDAP_REFRESH_FAILED.get(str(path))
+        if not fresh and not (failed_at is not None and time.time() - failed_at < RDAP_RETRY_AFTER):
             try:
                 r = self.http.get(IANA_RDAP, timeout=budget(TIMEOUT))
                 r.raise_for_status()
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(r.text, encoding="utf-8")
+                RDAP_REFRESH_FAILED.pop(str(path), None)
             except (requests.RequestException, OSError):
-                pass
+                RDAP_REFRESH_FAILED[str(path)] = time.time()
         if not path.exists():
             return None
         try:

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
@@ -348,7 +349,7 @@ def test_c_mode_failure_reason_is_the_c_note(monkeypatch):
     # 2026-12-07 검토: 이름 인식 실패 메모가 먼저 있으면 그것을 C가 실패한 이유로 보였음
     import agent.baseline
 
-    def run(case, timeout=30, ner=None):
+    def run(case, timeout=30, ner=None, redaction=None):
         return {"system": "C", "level": None, "type": None, "raw_factors": [], "response": [], "parse_ok": False,
                 "answer": None, "counts": {"claude": 1},
                 "notes": ["이름 인식 실패 (가짜): 규칙으로만 가림", "C 실패 (시간 초과)"]}
@@ -374,3 +375,51 @@ def test_a_mode_names_local_model_data(monkeypatch, mode):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
     assert "KcELECTRA 학습: Law&Order" in " ".join(c.value for c in at.caption)
+
+
+def test_c_mode_error_returns_to_input(monkeypatch):
+    # 2026-12-07 세 번째 검토: C 화면만 오류가 나면 오류 화면으로 멈췄음 (에이전트는 입력 화면에 알림)
+    import agent.baseline
+
+    def run(case, timeout=30, ner=None, redaction=None):
+        raise RuntimeError("깨짐")
+
+    monkeypatch.setattr(agent.baseline, "run", run)
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
+    monkeypatch.setenv("SYSTEM_MODE", "C")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    submit(at, "tune_example_1")
+    assert not at.exception and at.session_state.phase == "input"
+    assert "실행 중 오류: RuntimeError: 깨짐" in at.error[0].value
+
+
+def test_c_mode_screen_uses_the_map_of_the_c_masking(monkeypatch):
+    import agent.baseline
+
+    def run(case, timeout=30, ner=None, redaction=None):
+        redaction["[전화1]"] = "01099998888"
+        return {"system": "C", "level": "주의", "type": "모름", "raw_factors": [], "response": [], "parse_ok": True,
+                "answer": {"위험도": "주의", "유형": "모름", "위험요소": [], "대응": []}, "counts": {"claude": 1}, "notes": []}
+
+    monkeypatch.setattr(agent.baseline, "run", run)
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
+    monkeypatch.setenv("SYSTEM_MODE", "C")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    submit(at, "tune_example_1")
+    assert at.session_state.baseline_map == {"[전화1]": "01099998888"}
+
+
+def test_broken_model_is_reported_on_the_first_screen(monkeypatch):
+    # 2026-12-07 세 번째 검토: A·A2에서 모델·기준값이 없으면 확인하기를 누른 뒤 오류 화면으로 멈췄음
+    import agent.models
+
+    monkeypatch.setenv("FAKE_MODELS", "claude,ner")
+    monkeypatch.setenv("SYSTEM_MODE", "A2")
+    monkeypatch.setattr(agent.models, "KcElectra", lambda: (_ for _ in ()).throw(FileNotFoundError("threshold.json")))
+    st.cache_resource.clear()  # 앞 시험이 올려 둔 모델을 쓰지 않게
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    assert not at.exception and "KcELECTRA 모델을 읽지 못했습니다" in at.error[0].value
+    assert not at.button

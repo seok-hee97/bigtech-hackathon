@@ -11,11 +11,15 @@ from agent.score import evidence_ok
 from agent.state import SituationIn
 
 
-def run(case: dict, claude=None, timeout: float = 30, ner=None) -> dict:
-    """case: {"text", "inputs", "situations"}. 기록 한 줄의 C 부분 (명세 9.3). ner는 화면의 C만 (에이전트와 같게 가림)."""
+def run(case: dict, claude=None, timeout: float = 30, ner=None, redaction: dict | None = None) -> dict:
+    """case: {"text", "inputs", "situations"}. 기록 한 줄의 C 부분 (명세 9.3). ner는 화면의 C만 (에이전트와 같게 가림).
+    redaction: 화면의 C만. 넘긴 dict에 이 가리기의 번호표를 채움 (기록에는 원래 값을 넣지 않으므로 돌려주는 값에 넣지 않음.
+    2026-12-07 세 번째 검토: 화면이 이름 인식을 한 번 더 돌려 번호표를 다시 만들어, 두 번째 인식이 다르면 표시와 원래 값이 어긋날 수 있었음)."""
     claude = claude or load_claude()
     ner_notes: list[str] = []
     m = mask(case["text"], case.get("inputs") or {}, names=name_finder(ner, ner_notes))
+    if redaction is not None:
+        redaction.update(m["redaction_map"])
     situations = [SituationIn.model_validate(s).model_dump(mode="json", exclude_defaults=True)
                   for s in case.get("situations") or [{"name": "연락만 받음"}]]
     prompt = baseline_prompt(m["masked_text"], m["masked_inputs"], situations)

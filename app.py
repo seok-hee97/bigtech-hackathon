@@ -20,9 +20,9 @@ from langsmith import utils as _ls_utils
 from agent import ocr, rag, rules, score
 from agent.graph import build, choose_mode, run_config, system_mode
 from agent.models import (EXAMPLES, NER_MODEL, ClaudeFailed, NerFailed, check_image, fake_names, load_claude,
-                          load_kcelectra, load_ner, name_finder)
+                          load_kcelectra, load_ner)
 from agent.nodes import answer_problem, first_steps
-from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, mask, md_plain, screen_result_line,
+from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, md_plain, screen_result_line,
                            screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
 from agent.state import (CELL_ASK_BACK, LOCAL_MODES, Handed, Reason, Sent, Situation, SituationIn, check_situations,
@@ -167,14 +167,20 @@ C_TIMEOUT = 30
 def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
-    with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."), tracing_context(enabled=False):
-        ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations}, timeout=C_TIMEOUT,
-                                   ner=name_model())
-        # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C와 같은 이름 인식으로 가려 표시 번호가 같게.
-        # 스피너 안에서 정함 (2026-12-07 검토, advance와 같은 까닭: 기다리는 동안 버튼을 한 번 더 누르면 스피너를 닫을 때
-        # 다시 실행하라는 예외가 나 아래 줄이 돌지 않고, 입력 화면에 남아 C를 한 번 더 불렀음)
-        ss.baseline_map = mask(text, inputs, names=name_finder(name_model(), []))["redaction_map"]
-        ss.phase = "baseline"
+    redaction: dict = {}
+    try:
+        with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."), tracing_context(enabled=False):
+            ss.baseline = baseline_run({"text": text, "inputs": inputs, "situations": situations},
+                                       timeout=C_TIMEOUT, ner=name_model(), redaction=redaction)
+            # 화면에서만 되살림 (기록에는 원래 값을 넣지 않음). C가 가린 번호표 그대로 (2026-12-07 세 번째 검토: 전에는 한 번 더 가려 만듦).
+            # 스피너 안에서 정함 (2026-12-07 검토, advance와 같은 까닭: 기다리는 동안 버튼을 한 번 더 누르면 스피너를 닫을 때
+            # 다시 실행하라는 예외가 나 아래 줄이 돌지 않고, 입력 화면에 남아 C를 한 번 더 불렀음)
+            ss.baseline_map = redaction
+            ss.phase = "baseline"
+    except Exception as e:  # noqa: BLE001 - 화면에서는 멈추지 않고 알림 (advance와 같음, 2026-12-07 세 번째 검토: C 화면만 오류 화면으로 멈췄음)
+        ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
+        ss.phase = "input"
+        ss.restore_text = True
 
 
 def capture_view(ss) -> None:
@@ -547,9 +553,21 @@ def rules_problem() -> str:
     return ""
 
 
+def model_problem() -> str:
+    """구성(SYSTEM_MODE)과 A·A2의 KcELECTRA 모델·기준값을 처음에 읽어 봄. 없거나 깨졌으면 처음 화면에서 알림
+    (2026-12-07 세 번째 검토: 전에는 확인하기를 누른 뒤 그래프를 만들 때 오류 화면으로 멈췄음). 올린 모델은 캐시에 남아 첫 확인이 빨라짐."""
+    try:
+        if system_mode() in LOCAL_MODES:
+            kcelectra()
+    except Exception as e:  # noqa: BLE001 - 모델 폴더·기준값 파일이 없거나 SYSTEM_MODE가 틀림
+        return (f"구성이나 KcELECTRA 모델을 읽지 못했습니다: {type(e).__name__}: {e}. "
+                "models/와 .env의 SYSTEM_MODE를 확인하세요")
+    return ""
+
+
 ss = state()
 fake_banner()
-if problem := rules_problem():
+if problem := rules_problem() or model_problem():
     st.error(problem)
     st.stop()
 if ss.phase == "question":

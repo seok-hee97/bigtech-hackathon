@@ -134,7 +134,9 @@ def test_mode_a2_raises_low_first_contact(mode, threshold, inputs, level):
     assert out["level"] == level and bool(out.get("local_raised")) is (level == "주의")
     cells = {g["cell"] for g in out["guidance"]}
     if level == "주의":
-        assert CELL_STOP_COMMON in cells and CELL_ASK_BACK not in cells
+        # 올린 '주의'에도 되묻기 칸을 먼저 두고, 되묻기와 맞지 않는 '더 답하거나 보내지 않기'는 뺌 (2026-12-07 세 번째 검토)
+        assert CELL_STOP_COMMON in cells and out["guidance"][0]["cell"] == CELL_ASK_BACK
+        assert "더 답하거나 보내지 않기" not in [g["step"] for g in out["guidance"]]
         assert claude.calls == ["analyze"]  # Claude를 더 부르지 않음
     assert ("prob" in out) is (mode in ("A", "A2"))
 
@@ -332,3 +334,65 @@ def test_mask_node_uses_local_ner_and_goes_on_when_it_fails():
         out = graph.invoke({"raw_text": text, "inputs": {}, "situations": [{"name": "연락만 받음"}]}, cfg)
         assert ("윤서연" in out["masked_text"]) is shown
         assert ("이름 인식 실패 (가짜 실패): 규칙으로만 가림" in out["notes"]) is (ner is not None and shown)
+
+
+# ── 2026-12-07 세 번째 검토 ──
+
+
+def test_choose_leaves_out_tools_that_cannot_finish():
+    # 시간이 모자란 조사를 고르면 after_choose가 대응으로 보내, 할 수 있는 질문도 하지 않고 끝났음
+    import time
+
+    from agent.nodes import Nodes, startable
+
+    cfg = {"configurable": {"time_limit": 40}}
+    state = {"started_at": time.monotonic() - 30, "done": [], "choose_mode": "claude", "mode": "B", "counts": {},
+             "targets": {"companies": ["가나물류"], "links": ["[링크1]"]},  # 10초 남음
+             "situations": [], "analysis": {"유형": "모름"}, "factors": {}, "score": 0, "level": "낮음",
+             "masked_text": "재택 부업 [링크1: abc.com]", "masked_inputs": {}}
+    assert startable(["search_web", "check_company", "check_url", "ask_user"], state, cfg) == ["check_url", "ask_user"]
+    assert startable(["search_web"], state, {"configurable": {"time_limit": None}}) == ["search_web"]
+
+    class SlowClaude:  # 고르는 동안 6초를 써서, 고른 링크 확인을 끝낼 수 없게 됨 (남은 4초 < 5초)
+        def __init__(self):
+            self.offered = []
+
+        def choose(self, summary, choices, timeout):
+            self.offered.append(choices)
+            state["started_at"] -= 6
+            return Reply({"행동": "check_url", "이유": "링크"}, 1)
+
+    claude = SlowClaude()
+    nodes = Nodes(claude=claude)
+    nodes.tools = type("T", (), {"mode": "live"})()
+    out = nodes.choose(state, cfg)
+    assert claude.offered == [["check_url", "ask_user", "finish"]]  # 웹 검색·회사 확인은 처음부터 고를 것에 없음
+    assert out["next_action"] == "ask_user" and "남은 시간이 모자라" in out["next_reason"]
+
+
+def test_prob_uses_text_masked_by_rules_only():
+    # 서비스는 이름 인식으로 더 가린 글의 확률을 써서 학습 글과 모양이 달랐음
+    from agent.nodes import Nodes
+
+    seen = []
+
+    class Model:
+        threshold = 0.5
+
+        def prob(self, text):
+            seen.append(text)
+            return 0.1
+
+    class Claude:
+        def analyze(self, user, timeout):
+            from agent.models import Reply
+            return Reply({"유형": "모름", "위험요소": [], "회사": [], "국가": ""}, 1)
+
+    nodes = Nodes(claude=Claude(), kcelectra=Model(), tools=None)
+    raw = "보낸 사람 김민수, 재택 부업 문의 010-1234-5678"  # 이름은 이름 인식만 찾음 (규칙은 직함·소개가 있어야 함)
+    state = {"raw_text": raw, "inputs": {}, "mode": "A2", "situations": [],
+             "masked_text": "보낸 사람 [이름1], 재택 부업 문의 [전화1]", "masked_inputs": {}}
+    nodes.analyze(state, {})
+    from agent import privacy
+
+    assert seen == [privacy.mask(raw)["masked_text"]] and "김민수" in seen[0]
