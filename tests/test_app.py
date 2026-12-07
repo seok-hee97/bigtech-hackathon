@@ -65,7 +65,8 @@ def test_example_2_reaches_question_after_tools(app):
     assert "[링크1" not in page and "q_fake" not in page
     assert "질문: “이 채용 연락에서 있었던 일을 모두 고르세요” → 해당 없음" in page  # 질문 이름 대신 문장
     captions = " ".join(c.value for c in app.caption)
-    assert "정해진 결과 (시연용)" in captions and "KISA 피싱사이트 목록" in captions
+    assert "예시 글에 저장해 둔 결과" in captions and "KISA 피싱사이트 목록" in captions
+    assert "시연" not in captions  # 시험용 글이 화면에 보이지 않게 (2026-12-07)
 
 
 def test_answer_with_exclusive_button_is_blocked(app):
@@ -76,9 +77,19 @@ def test_answer_with_exclusive_button_is_blocked(app):
 
 
 def test_fake_models_and_tool_mode_are_shown(app):
-    # 가짜 모델이면 모든 화면 위에 알림, 고정 결과 모드는 입력 화면에 한 줄 (2026-12-06 검토)
+    # 가짜 모델이면 모든 화면 위에 알림 (2026-12-06 검토). 고정 결과 모드는 입력 화면에 적지 않음 (2026-12-07: 시연 화면의 시험용 글)
     assert any("시험용 가짜 모델로 실행 중" in w.value for w in app.warning)
-    assert any(c.value.startswith("시연 모드: 예시 글은 정해진 조사 결과") for c in app.caption)
+    assert not any("시연" in c.value or "TOOL_MODE" in c.value for c in app.caption)
+
+
+def test_no_fake_banner_with_real_models(monkeypatch):
+    # 실제 모델이면 알림이 없음. 가짜 모델 이름이 비었을 때 (모델을 올리지 않게 규칙만 읽는 C 화면으로 봄)
+    monkeypatch.setenv("FAKE_MODELS", "")
+    monkeypatch.setenv("SYSTEM_MODE", "C")
+    monkeypatch.setenv("LOCAL_NER", "off")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    assert not at.exception and not any("가짜 모델" in w.value for w in at.warning)
 
 
 def test_other_text_in_fixed_mode_is_checked_live(app, monkeypatch):
@@ -101,7 +112,7 @@ def test_other_text_in_fixed_mode_is_checked_live(app, monkeypatch):
     page = " ".join(m.value for m in app.markdown)
     assert "10&#126;18시" in page and "10~18시" not in page  # 받은 글의 '~'가 취소선이 되지 않게
     captions = " ".join(c.value for c in app.caption)
-    assert "정해진 결과 (시연용)" not in captions
+    assert "예시 글에 저장해 둔 결과" not in captions
     assert "유형 (추정)" not in captions  # 가짜 분석의 유형 '모름'은 적지 않음
 
 

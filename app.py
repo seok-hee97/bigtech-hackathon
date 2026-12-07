@@ -281,9 +281,13 @@ FORM_KEYS = ("text", "links", "company", "biz_no", "country", "situations", "sen
 
 
 def mode_line() -> str:
-    """지금 조사 도구가 어떻게 도는지 (TOOL_MODE). 실제 조회일 때는 적지 않음."""
-    return {"fixed": "시연 모드: 예시 글은 정해진 조사 결과를 쓰고, 다른 글은 실제로 조회합니다.",
-            "off": "조사 도구를 끈 모드입니다 (TOOL_MODE=off): 회사·링크·해외 근무지를 조회하지 않습니다."}.get(tool_mode(), "")
+    """조사 도구를 끈 모드(TOOL_MODE=off)만 입력 화면에 적음. 고정 결과 모드(시연)는 입력 화면에 적지 않고, 저장해 둔 결과를 쓴
+    조사 카드에만 적음 (FIXED_NOTE. 2026-12-07: 시연 화면에 '시연 모드' 같은 시험용 글이 보였음)."""
+    return {"off": "조사 도구를 끈 모드입니다 (TOOL_MODE=off): 회사·링크·해외 근무지를 조회하지 않습니다."}.get(tool_mode(), "")
+
+
+# 예시 버튼의 글은 지어낸 회사·도메인이라 TOOL_MODE=fixed에서 저장해 둔 조사 결과를 씀. 그 조사 카드에만 적음 (실제 조회와 구분)
+FIXED_NOTE = "예시 글에 저장해 둔 결과 (예시의 회사·주소는 지어낸 것이라 실제로 조회하지 않음)"
 
 
 def fake_banner() -> None:
@@ -428,7 +432,7 @@ def result_view(ss) -> None:
             st.caption(f"고른 이유: {reason} · 위험도 {d['level_before']} → {d['level_after']}")
             envelope = v.get("results", {}).get(d["action"])
             if envelope:
-                when = envelope["queried_at"] or "정해진 결과 (시연용)"
+                when = envelope["queried_at"] or FIXED_NOTE
                 found = source_links(envelope["sources"], SHOWN_SOURCES, link=d["action"] != "search_web")
                 st.caption(f"조회 시각: {when} · 출처: {found or '없음'}")
     company = (v.get("results", {}).get("check_company") or {}).get("result") or {}
