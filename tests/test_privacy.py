@@ -523,7 +523,29 @@ def test_progress_lines_show_the_agent_steps():
     line = progress_line("choose", {"next_action": "check_url", "next_reason": "[링크1] 확인"},
                          {"[링크1]": "https://a.example.com"}, last)
     assert line.startswith("다음: 링크 확인 — ") and "a.example.com" in line and "[링크1]" not in line
-    assert progress_line("choose", {"next_action": None, "next_reason": "열린 조사 없음"}, {}, last) == "조사를 마침 — 열린 조사 없음"
+    assert progress_line("choose", {"next_action": None, "next_reason": "열린 조사 없음"}, {}, last) == "조사를 마침 — 더 할 조사가 없음"
     assert progress_line("__interrupt__", (), {}, last) == "질문 하나를 준비했습니다"
     assert progress_line("check_company", {"results": {}}, {}, last) == "회사 확인: 끝"
     assert progress_line("ask_user", {"answers": {}}, {}, last) == "답을 반영함"
+
+
+def test_progress_reasons_in_user_words_and_seed():
+    # 2026-12-07 전체 검토: 진행 상자에 '고를 것이 하나'·'열린 조사 없음'·'search_web'이 그대로 보였고, 답한 뒤에는
+    # 되살림 표와 위험도를 잃어 '[링크1: …]'와 바뀌지 않은 '위험도: 주의'가 찍혔음
+    from agent.privacy import QUESTION_WHY, progress_line, progress_seed
+
+    def line(action, reason):
+        return progress_line("choose", {"next_action": action, "next_reason": reason}, {}, {})
+
+    assert line(None, "열린 조사 없음") == "조사를 마침 — 더 할 조사가 없음"
+    assert line(None, "남은 시간에 끝낼 수 있는 조사 없음") == "조사를 마침 — 남은 시간에 더 할 수 있는 조사가 없음"
+    assert line(None, "고른 조사(search_web)는 남은 시간이 모자라 대응으로") == "조사를 마침 — 남은 시간에 더 할 수 있는 조사가 없음"
+    assert line("check_url", "고른 조사(search_web)는 남은 시간이 모자라 정해진 순서로 할 수 있는 조사") == (
+        "다음: 링크 확인 — 남은 시간 안에 끝낼 수 있는 조사")
+    assert line("search_web", "고를 것이 하나") == "다음: 웹 검색 — 지금 할 수 있는 조사가 이것 하나"
+    assert line("ask_user", "정해진 순서") == f"다음: 질문 — {QUESTION_WHY}"
+    assert line("check_url", "Claude 실패로 정해진 순서 (시간 초과)") == "다음: 링크 확인 — 정해 둔 순서대로"
+    rmap, last = progress_seed({"redaction_map": {"[링크1]": "https://a.example.com"}, "level": "주의"})
+    assert progress_line("score", {"level": "주의"}, rmap, last) == ""  # 답한 뒤에도 바뀌지 않으면 적지 않음
+    assert "a.example.com" in progress_line("choose", {"next_action": "check_url", "next_reason": "[링크1] 확인"}, rmap, last)
+    assert progress_seed({}) == ({}, {})

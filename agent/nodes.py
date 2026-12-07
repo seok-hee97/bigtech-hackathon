@@ -73,6 +73,7 @@ class Nodes:
         sits = [s.model_dump(mode="json", exclude_defaults=True) for s in situations]
         inputs = Inputs.model_validate(state.get("inputs") or {}).model_dump()
         privacy.check_links(inputs["links"])
+        privacy.check_biz_no(inputs["biz_no"])
         return {
             "raw_text": text,
             "situations": sits,
@@ -141,7 +142,9 @@ class Nodes:
         targets = dict(state["targets"])
         companies = list(targets.get("companies", []))
         for name in (analysis or {}).get("회사", []):
-            if name and name not in companies:
+            # 조회할 이름이 남는 것만 (2026-12-07 전체 검토: '[이름1]'처럼 가린 표시뿐인 회사로 빈 이름 웹 검색을 열어
+            # 40초 중 15~30초를 썼음. '회사 정보 숨김'은 analysis.회사를 그대로 봄)
+            if name and name not in companies and privacy.lookup_name(name):
                 companies.append(name)
         targets["companies"] = companies
         if not targets.get("country") and analysis:
@@ -315,7 +318,9 @@ def after_choose(state: dict, config: RunnableConfig) -> str:
     if action in (None, "finish") or (action != "ask_user" and over_time(state, config)):
         return "respond"
     left = time_left(state, conf(config))
-    if left is not None and left < tool_min_left(action, state, config):  # 끝내지 못할 조사는 시작하지 않음
+    # 끝내지 못할 조사는 시작하지 않음. 질문은 늘 (2026-12-07 전체 검토: 고르기가 두 번 시간 초과되면 남은 시간이 0 아래라
+    # 질문까지 건너뛰었음. startable은 질문을 늘 고를 수 있다고 봄)
+    if action != "ask_user" and left is not None and left < tool_min_left(action, state, config):
         return "respond"
     return action
 

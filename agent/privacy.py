@@ -564,6 +564,15 @@ def check_links(links: list[str]) -> list[str]:
     return links
 
 
+def check_biz_no(value: str) -> str:
+    """사업자번호 칸: 비었거나 숫자 10자리 (하이픈·빈칸은 둠). 아니면 ValueError (2026-12-07 전체 검토: '없음'·'모름'을 넣으면
+    가린 표시가 붙어 '회사 정보 숨김'이 빠졌고, 9자리 오타는 국세청 '조회 실패'로 '확인 부족'이 됐음)."""
+    v = re.sub(r"[\s\-]", "", (value or "").translate(FULLWIDTH))
+    if v and not re.fullmatch(r"\d{10}", v):
+        raise ValueError("사업자번호는 숫자 10자리입니다 (예: 123-45-67890). 모르면 비워 두세요.")
+    return value
+
+
 # 전각 숫자·기호 (０１０－１２３４ 등). 번호 규칙이 ASCII 숫자만 봐서 그대로 나갔음 (2026-12-07 검토). NFKC 전체는 한글 자모까지
 # 바꾸므로 숫자와 번호에 쓰는 기호만 바꿈
 FULLWIDTH = str.maketrans("０１２３４５６７８９－＋．＠", "0123456789-+.@")
@@ -599,6 +608,26 @@ def drop_people(company: str, people: list[str]) -> str:
     return " ".join(company.split())
 
 
+def field_people(company: str, masked: bool = False) -> list[str]:
+    """회사 칸에서 이름 인식 없이도 사람 이름으로 보는 낱말: 칸을 가려 본 첫 가린 표시 앞에서, 첫 낱말이 아닌 한글 3자 낱말이
+    흔한 성씨로 시작하고 회사 이름 끝('팀', '센터' 등)이 아니면 ('가나물류 김민수', '가나물류(김민수)' → ['김민수']).
+    masked면 칸 규칙이 이름으로 가린 것('가나물류 김민수 과장'의 '김민수')도 더함: 칸에서는 이미 가려지므로 본문을 가릴 때만 씀."""
+    if not company.strip():
+        return []
+    t = _Masker()
+    value = EMAIL.sub(lambda x: t.put("이메일", x.group().lower(), x.group()), company.strip())
+    shown = t.render(t.words(t.numbers(t.links(value))))
+    first = LABEL.search(shown)
+    core = shown[:first.start()] if first else shown
+    words = [w for w in re.findall(r"[가-힣]+", core) if w not in _COMPANY_FORMS]
+    found = [w for w in words[1:] if len(w) == 3 and w[0] in SURNAMES and w not in NOT_NAMES
+             and not w.endswith(NOT_NAME_ENDINGS)]
+    if not masked:
+        return found
+    named = [v for k, v in t.redaction_map.items() if k.startswith("[이름") and re.fullmatch(r"[가-힣]{2,4}", v)]
+    return list(dict.fromkeys(found + named))
+
+
 def company_core(company: str) -> str:
     """본문 가리기의 '회사 이름의 일부' 예외에 쓰는 회사 이름 (2026-12-07 서비스 검토). 전에는 회사 칸 전체라, 칸에 함께 적은
     담당자 이름('가나물류(김민수 과장)', '가나물류 김서연')이 본문에서도 회사 이름의 일부로 보여 가리지 않고 Claude에 갔음.
@@ -612,10 +641,7 @@ def company_core(company: str) -> str:
     shown = t.render(t.words(t.numbers(t.links(value))))
     first = LABEL.search(shown)
     core = (shown[:first.start()] if first else shown).rstrip("([{（·,:;/- ")
-    words = [w for w in re.findall(r"[가-힣]+", core) if w not in _COMPANY_FORMS]
-    people = [w for w in words[1:] if len(w) == 3 and w[0] in SURNAMES and w not in NOT_NAMES
-              and not w.endswith(NOT_NAME_ENDINGS)]
-    for person in people:
+    for person in field_people(company):
         core = re.sub(rf"(?<![가-힣]){re.escape(person)}(?![가-힣])", " ", core)
     return " ".join(core.split())
 
@@ -642,6 +668,10 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     m = _Masker()
     people = company_people(inputs["company"].strip(), names)
     company = drop_people(inputs["company"], people)  # 회사 칸에서 사람 이름을 뺀 것
+    # 이름 인식이 없거나 놓쳐도 회사 칸의 '흔한 성씨 3자 낱말'은 사람 이름으로 보고 칸에서 빼고 본문에서도 가림 (2026-12-07 전체
+    # 검토: 이름 인식이 꺼지거나 실패하면 '가나물류 김민수'가 그대로 Claude·웹 검색·국민연금·월드잡플러스로 갔음)
+    extra = field_people(company)  # 칸에서 뺄 이름
+    in_text = field_people(company, masked=True)  # 본문에서도 가릴 이름 (칸 규칙이 가린 이름 포함)
     core = company_core(company)  # 본문의 '회사 이름의 일부' 예외는 칸에서 이름·번호·호칭 앞까지만
 
     text = SENDER_TAGS.sub("", PRIVATE_USE.sub("", raw_text)).translate(FULLWIDTH)
@@ -650,6 +680,9 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     text = m.links(text)
     text = m.numbers(text)
     text = m.words(text, core)
+    if in_text:
+        text = m.ner_names(text, lambda view: [(x.start(), x.end()) for p in in_text
+                                               for x in re.finditer(rf"(?<![가-힣]){re.escape(p)}", view)], core)
     if names is not None:
         text = m.ner_names(text, names, core)
     text_links = [m.shown[ord(c) - _BASE] for c in PRIVATE_USE.findall(text) if m.shown[ord(c) - _BASE].startswith("[링크")]
@@ -665,7 +698,7 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
     # 본문에서 사람 이름으로 가린 낱말은 회사 칸에서도 뺌 (2026-12-07 서비스 검토: 이름 인식이 없으면 '가나물류 김서연'의
     # '김서연'이 본문에서는 가려져도 회사 이름으로 Claude·국민연금·웹 검색에 갔음)
     named = {v for k, v in m.redaction_map.items() if k.startswith("[이름")}
-    company = drop_people(company, [w for w in dict.fromkeys(re.findall(r"[가-힣]+", company)) if w in named])
+    company = drop_people(company, [w for w in dict.fromkeys(re.findall(r"[가-힣]+", company)) if w in named] + extra)
     link_slots = [m.put_link(link) for link in inputs["links"] if link.strip()]
     biz = inputs["biz_no"].strip()
     biz_slot = m.put("사업자", _digits(biz) or biz, _digits(biz) or biz) if biz else ""
@@ -896,6 +929,36 @@ def result_line(action: str, state: dict) -> str:
 NODE_WORDS = {"intake": "받은 글과 지금 상황을 확인", "respond": "할 일을 정리"}
 
 
+# choose가 Claude 없이 정한 이유 (agent/nodes.py): 그대로 적지 않고 사용자 말로 (reason_words)
+CODE_REASON = re.compile(r"정해진 순서|고를 것이 하나|열린 조사 없음|남은 시간")
+QUESTION_WHY = "받은 글에 없는 사실 하나를 알면 판단이 더 정확해집니다"
+
+
+def reason_words(action: str | None, reason: str, rmap: dict) -> str:
+    """고른 이유. Claude가 적은 이유는 그대로(가린 표시는 되살림), 코드가 정한 이유는 사용자 말로. 조사 카드·질문 화면·진행
+    상자가 같이 씀 (2026-12-07 화면 검토: 카드에 '고를 것이 하나', 전체 검토: 진행 상자에 '열린 조사 없음'이 그대로 보였음)."""
+    if not reason:
+        return ""
+    if not CODE_REASON.search(reason):
+        return screen_text(reason, rmap)
+    if action in (None, "finish"):
+        return "남은 시간에 더 할 수 있는 조사가 없음" if "남은 시간" in reason else "더 할 조사가 없음"
+    if action == "ask_user":
+        return QUESTION_WHY
+    if "남은 시간" in reason:
+        return "남은 시간 안에 끝낼 수 있는 조사"
+    if "고를 것이 하나" in reason:
+        return "지금 할 수 있는 조사가 이것 하나"
+    return "정해 둔 순서대로"
+
+
+def progress_seed(values: dict) -> tuple[dict, dict]:
+    """진행 줄의 시작 값 (되살림 표, 지금 위험도). 답한 뒤에는 가리기 단계가 다시 돌지 않으므로 지금 상태에서 이어 받음
+    (2026-12-07 전체 검토: 답한 뒤 고른 이유에 '[링크1: …]'가 그대로, 위험도가 그대로여도 '위험도: 주의'가 찍혔음)."""
+    values = values or {}
+    return dict(values.get("redaction_map") or {}), ({"level": values["level"]} if values.get("level") else {})
+
+
 def progress_line(node: str, update, rmap: dict, last: dict) -> str:
     """그래프의 단계 하나(stream_mode='updates')를 화면의 한 줄로. 확률·기준값은 적지 않음 (위험도는 규칙이 정함)."""
     if node == "__interrupt__":
@@ -919,7 +982,8 @@ def progress_line(node: str, update, rmap: dict, last: dict) -> str:
             return ""
         return f"위험도: {level}" if before is None else f"위험도: {before} → {level}"
     if node == "choose":
-        action, reason = update.get("next_action"), screen_text(update.get("next_reason") or "", rmap)
+        action = update.get("next_action")
+        reason = reason_words(action, update.get("next_reason") or "", rmap)
         if action in TOOL_LABELS:
             return f"다음: {TOOL_LABELS[action]}" + (f" — {reason}" if reason else "")
         return "조사를 마침" + (f" — {reason}" if reason else "")

@@ -321,6 +321,22 @@ def test_kisa_host_only_rows_match_links_with_a_path(tmp_path):
     assert t.kisa_hit("http://bad-job.yachts/login") == "없음"  # 위 도메인으로 넓히지 않음
 
 
+def test_kisa_host_rows_skip_short_links_and_shared_hosts(tmp_path):
+    # 2026-12-07 전체 검토: 목록의 'https://tinyurl.com'·'http://buly.kr' 줄 때문에 그 서비스의 모든 링크가 '피싱 주소'(강)였음
+    from agent.tools import KISA_SHARED_PATHS
+
+    shared = [f"http://go9.co/p{i}" for i in range(KISA_SHARED_PATHS)]
+    kisa_file(tmp_path, "https://tinyurl.com", "http://buly.kr", "buly.kr/abc", "go9.co", *shared, "lg-g.ws",
+              "http://lg-g.ws/a")
+    t = tools(tmp_path)
+    assert t.kisa_hit("https://tinyurl.com/job-apply") == "없음"  # 짧은 주소 서비스 (rules/shorteners.txt)
+    assert t.kisa_hit("http://buly.kr/zzz") == "없음"
+    assert t.kisa_hit("https://buly.kr/abc") == "적중"  # 전체 주소가 맞으면 그대로
+    assert t.kisa_hit("http://go9.co/new") == "없음"  # 경로 붙은 줄이 많은 공용 서비스
+    assert t.kisa_hit("http://go9.co/p3") == "적중"
+    assert t.kisa_hit("http://lg-g.ws/login") == "적중"  # 경로 붙은 줄이 적은 피싱 도메인은 호스트로도
+
+
 def test_kisa_file_cp949_and_wrong_columns(tmp_path):
     """받을 2024 파일이 cp949여도 읽고, 열 이름이 다르면 모두 '없음'이 아니라 '조회 실패'."""
     d = tmp_path / "kisa_phishing_url"

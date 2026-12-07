@@ -342,6 +342,8 @@ def test_after_choose_rechecks_time():
     late = {"started_at": time.monotonic() - (40 - MIN_LEFT + 1)}
     assert after_choose({**late, "next_action": "check_url"}, cfg) == "respond"
     assert after_choose({**late, "next_action": "ask_user"}, cfg) == "ask_user"
+    gone = {"started_at": time.monotonic() - 41}  # 고르기가 두 번 시간 초과돼 남은 시간이 0 아래 (2026-12-07 전체 검토)
+    assert after_choose({**gone, "next_action": "ask_user"}, cfg) == "ask_user"
     assert after_choose({**late, "next_action": "finish"}, cfg) == "respond"
     assert after_choose({"started_at": time.monotonic(), "next_action": "check_url"}, cfg) == "check_url"
     assert after_choose({**late, "next_action": "check_url"}, {"configurable": {"time_limit": None}}) == "check_url"
@@ -512,3 +514,23 @@ def test_prob_uses_text_masked_by_rules_only():
     from agent import privacy
 
     assert seen == [privacy.mask(raw)["masked_text"]] and "김민수" in seen[0]
+
+
+def test_verify_skips_companies_that_are_only_mask_labels():
+    # 2026-12-07 전체 검토: 분석이 '[이름1]'을 회사로 적으면 빈 이름으로 웹 검색·회사 조회를 열어 40초 중 15~30초를 썼음
+    from agent.nodes import Nodes
+
+    state = {"analysis": {"위험요소": [], "회사": ["[이름1]", "[이름2] 대표", "가나물류"], "국가": "", "유형": "모름"},
+             "masked_text": "[이름1] 대표입니다. 가나물류 서류 전달 알바", "situations": [{"name": "연락만 받음"}],
+             "masked_inputs": {"links": [], "company": "", "biz_no": "", "country": ""},
+             "targets": {"companies": [], "links": [], "hosts": {}, "biz_nos": [], "country": ""}}
+    assert Nodes(claude=None).verify(state, {"configurable": {}})["targets"]["companies"] == ["가나물류"]
+
+
+def test_intake_rejects_a_biz_no_that_is_not_ten_digits():
+    # 2026-12-07 전체 검토: 화면과 같은 검사를 그래프 입구에서도 (privacy.check_biz_no)
+    from agent.nodes import Nodes
+
+    state = {"raw_text": "서류 전달 알바 일당 15만 원, 카톡으로 연락 주세요", "inputs": {"biz_no": "없음"}}
+    with pytest.raises(ValueError, match="10자리"):
+        Nodes(claude=None).intake(state, {"configurable": {}})

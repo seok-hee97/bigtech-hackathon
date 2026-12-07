@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from functools import cached_property
 from pathlib import Path
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 TOOL_MODES = ("live", "fixed", "off")
 TIMEOUT = 5  # 조회마다 초, 다시 시도 없음
+KISA_SHARED_PATHS = 10  # KISA 목록에 경로 붙은 줄이 이만큼 있는 호스트는 공용 서비스 (Tools.kisa_shared)
 SEARCH_TIMEOUT = 20  # 웹 검색 호출 (A.7). 10단계에서 잰 값 12.0초
 NPS_TIMEOUT = 15  # 국민연금 이름 검색 (부분 일치라 느림). 2026-12-05에 잰 값 5.5~10.8초, 상세 조회는 0.1초
 NPS_ROWS = 100  # 한 번에 받는 줄 (줄 수와 걸리는 시간은 거의 관계없음)
@@ -386,14 +388,28 @@ class Tools:
                 (cut.append(url_key(raw)) if len(raw) == 50 else full.add(url_key(raw)))
         return full, cut
 
+    @cached_property
+    def kisa_shared(self) -> frozenset[str]:
+        """KISA 목록에 경로가 붙은 줄이 KISA_SHARED_PATHS줄 이상인 호스트: 여러 사람이 쓰는 서비스(짧은 주소 등)로 봄.
+        2024 파일: buly.kr 3,020, go9.co 1,738, alie.kr 686, xgo.kr 566, tinyurl.com 219, gg.gg 168, t2m.kr 101,
+        s8u.cn 50, xzx.kr 29, krc.la 14 (모두 호스트만 적힌 줄도 있음)."""
+        if self.kisa is None:
+            return frozenset()
+        full, cut = self.kisa
+        paths = Counter(re.split(r"[/?#]", k, maxsplit=1)[0] for k in [*full, *cut] if re.search(r"[/?#]", k))
+        return frozenset(h for h, n in paths.items() if n >= KISA_SHARED_PATHS)
+
     def kisa_hit(self, url: str) -> str:
         if self.kisa is None:
             return FAILED
         full, cut = self.kisa
         key = url_key(url)
-        # 목록의 약 44%는 호스트만 적힌 줄이라 경로가 붙은 링크는 호스트로도 찾음 (2026-12-07 서비스 검토: 'http://그호스트/login'이 '없음')
+        # 목록의 약 44%는 호스트만 적힌 줄이라 경로가 붙은 링크는 호스트로도 찾음 (2026-12-07 서비스 검토: 'http://그호스트/login'이 '없음').
+        # 단 짧은 주소 서비스와 여러 사람이 쓰는 서비스는 전체 주소가 맞을 때만 (2026-12-07 전체 검토: 목록에 'https://tinyurl.com',
+        # 'http://buly.kr'처럼 호스트만 적힌 줄이 있어, 그 서비스의 모든 링크가 '피싱 주소'(강)로 '높음'이 됐음)
         host = re.split(r"[/?#]", key, maxsplit=1)[0]
-        return "적중" if key in full or host in full or any(key.startswith(c) for c in cut) else "없음"
+        by_host = host in full and privacy.link_kind(host) == "보통" and host not in self.kisa_shared
+        return "적중" if key in full or by_host or any(key.startswith(c) for c in cut) else "없음"
 
     def rdap_servers(self, budget=no_limit) -> dict[str, str] | None:
         """IANA RDAP 목록 (TLD → 서버). data/rdap/dns.json에 저장하고 하루 한 번 갱신. 갱신에 실패하면 한 시간 동안

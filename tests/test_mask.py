@@ -125,6 +125,28 @@ def test_same_biz_no_in_text_and_input():
     assert out["targets"]["biz_nos"] == ["[사업자1]"]
 
 
+def test_person_in_company_field_without_name_model():
+    # 2026-12-07 전체 검토: 이름 인식이 꺼지거나 실패하면 '가나물류 김민수'가 그대로 Claude·웹 검색·국민연금으로 갔음
+    body = "담당 김민수입니다. 서류 전달 알바입니다."
+    for company in ("가나물류 김민수", "가나물류(김민수)", "가나물류 김민수 과장"):
+        out = mask(body, {"company": company})
+        assert out["masked_inputs"]["company"] == "가나물류", company
+        assert "김민수" not in out["masked_text"] and out["targets"]["companies"] == ["가나물류"]
+    for company in ("김가네", "김가네 식당", "주식회사 한빛물류"):  # 첫 낱말이 성씨로 시작하는 회사 이름은 그대로
+        assert mask(body, {"company": company})["masked_inputs"]["company"] == company
+
+
+def test_biz_no_must_be_ten_digits():
+    # 2026-12-07 전체 검토: '없음'은 가린 표시가 붙어 '회사 정보 숨김'이 빠졌고, 9자리 오타는 '조회 실패'로 '확인 부족'이 됐음
+    from agent.privacy import check_biz_no
+
+    for ok in ("", "123-45-67890", "1234567890", "１２３－４５－６７８９０", " 123 45 67890 "):
+        assert check_biz_no(ok) == ok
+    for bad in ("없음", "모름", "123-45-6789", "12345678901"):
+        with pytest.raises(ValueError, match="10자리"):
+            check_biz_no(bad)
+
+
 def test_empty_inputs():
     out = mask("편의점 주말 알바 구합니다")
     assert out["masked_inputs"] == {"links": [], "company": "", "biz_no": "", "country": ""}

@@ -688,6 +688,11 @@ def finish_example_1(at, answer="현금·물건 전달"):
     assert at.session_state.phase == "done"
 
 
+def reanswer_key(at, edited: int) -> str:
+    """질문에 다시 답하기 칩의 이름 (확인마다, 다시 답한 횟수마다 새로)."""
+    return f"reanswer_{at.session_state.config['configurable']['thread_id']}_{edited}_multi"
+
+
 def test_history_keeps_checks_in_this_window_only(app):
     # 2026-12-07: 질문과 답을 지난 확인으로 다시 보고 지움 (이 창의 Session State에만, 파일에 쓰지 않음)
     assert not app.sidebar.markdown  # 첫 화면에는 옆 칸이 없음
@@ -714,7 +719,7 @@ def test_reanswer_rejudges_from_the_question(app):
     finish_example_1(app)
     calls = dict(app.session_state.graph.get_state(app.session_state.config).values["counts"])
     assert app.button(key="reanswer").disabled  # 새 답을 고르지 않음
-    app.pills(key="reanswer0_multi").select("아니요").run()
+    app.pills(key=reanswer_key(app, 0)).select("아니요").run()
     app.button(key="reanswer").click().run()
     v = app.session_state.graph.get_state(app.session_state.config).values
     assert app.session_state.phase == "done" and not app.exception
@@ -724,7 +729,89 @@ def test_reanswer_rejudges_from_the_question(app):
     rec = app.session_state.history[0]
     assert len(app.session_state.history) == 1 and rec["edited"] == 1
     assert "다시 답함 1번" in " ".join(m.value for m in app.sidebar.markdown)
-    app.pills(key="reanswer1_multi").select("현금·물건 전달").run()  # 다시 처음 답으로 (칩은 새로)
+    app.pills(key=reanswer_key(app, 1)).select("현금·물건 전달").run()  # 다시 처음 답으로 (칩은 새로)
     app.button(key="reanswer").click().run()
     v = app.session_state.graph.get_state(app.session_state.config).values
     assert v["answers"] == {"q_courier": ["현금·물건 전달"]} and v["level"] == "높음"
+
+
+def test_history_buttons_privacy_wording_and_old_errors(app):
+    # 2026-12-07 전체 검토 ③④⑧: 질문 화면에서는 '보기'를 막음(답하지 않은 확인이 사라졌음), 입력 화면에서 쓰던 글은
+    # '보기' 뒤에도 남음, 동의·옆 칸은 메모리에 둔다고 적음, 지난 오류 알림은 남지 않음
+    finish_example_1(app)
+    first = app.session_state.history[0]
+    assert "파일에 쓰지 않고 이 창을 열어 둔 동안만 메모리에 둡니다" in " ".join(c.value for c in app.sidebar.caption)
+    app.button(key="again").click().run()
+    assert "파일에 저장하지 않고" in app.checkbox(key="agree").label
+    submit(app, "tune_example_1")
+    assert app.session_state.phase == "question"
+    assert app.button(key=f"open_{first['id']}").disabled and not app.button(key=f"drop_{first['id']}").disabled
+    app.button(key="skip").click().run()
+    app.button(key="again").click().run()
+    app.text_area(key="text").input("쓰던 글입니다. 아직 확인하지 않았어요").run()
+    app.button(key=f"open_{first['id']}").click().run()
+    assert app.session_state.phase == "done"
+    app.button(key="again").click().run()
+    assert app.text_area(key="text").value == "쓰던 글입니다. 아직 확인하지 않았어요"
+    app.text_area(key="text").input("").run()
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    assert app.error  # 빈 글
+    app.button(key=f"open_{first['id']}").click().run()
+    app.button(key="again").click().run()
+    assert not app.error and not app.exception
+
+
+def test_deleting_a_check_also_drops_its_raw_input(app):
+    # 2026-12-07 전체 검토 ④: 지워도 가리기 전 입력(last_form)과 처음 입력(pending)이 남았음
+    submit(app, "tune_example_2")
+    app.button(key="skip").click().run()
+    rec = app.session_state.history[0]
+    assert app.session_state.last_form and app.session_state.form_thread == rec["id"]
+    assert app.session_state.pending is None  # 끝나면 처음 입력을 들고 있지 않음
+    app.button(key=f"drop_{rec['id']}").click().run()
+    assert app.session_state.last_form == {} and app.session_state.phase == "input" and not app.exception
+
+
+def test_reanswer_failure_keeps_the_result(app, monkeypatch):
+    # 2026-12-07 전체 검토 ⑥: 다시 판단하다 실패하면 반쯤 돈 가지를 읽어 지난 확인의 위험도가 틀리고 '보기'가 멈췄음
+    from agent import nodes
+
+    finish_example_1(app)
+    original = nodes.build_guidance
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("대응 표 오류")
+
+    monkeypatch.setattr(nodes, "build_guidance", boom)
+    app.pills(key=reanswer_key(app, 0)).select("아니요").run()
+    app.button(key="reanswer").click().run()
+    assert app.session_state.phase == "done" and not app.exception
+    assert "다시 판단하지 못했습니다" in app.error[0].value
+    assert "위험도: 높음" in " ".join(m.value for m in app.markdown)
+    rec = app.session_state.history[0]
+    assert rec["edited"] == 0 and app.sidebar.markdown[0].value.startswith("**높음**")
+    monkeypatch.setattr(nodes, "build_guidance", original)  # 고친 뒤에는 같은 칩으로 다시
+    app.button(key="reanswer").click().run()
+    v = app.session_state.graph.get_state(app.session_state.final).values
+    assert v["level"] == "주의" and app.session_state.history[0]["edited"] == 1 and not app.error
+
+
+def test_reanswer_chips_belong_to_one_check(app):
+    # 2026-12-07 전체 검토 ⑦: 한 기록에서 고르고 보내지 않은 새 답이 다른 기록에 넘어가 보였음
+    finish_example_1(app)
+    first = app.session_state.history[0]
+    app.button(key="again").click().run()
+    finish_example_1(app)
+    app.pills(key=reanswer_key(app, 0)).select("아니요").run()
+    app.button(key=f"open_{first['id']}").click().run()
+    assert app.pills(key=reanswer_key(app, 0)).value == [] and app.button(key="reanswer").disabled
+
+
+def test_biz_no_is_checked_before_analysis(app):
+    # 2026-12-07 전체 검토 ⑫: '없음'은 '회사 정보 숨김'을 지웠고, 9자리 오타는 '확인 부족'이 됐음
+    app.text_area(key="text").input("서류 전달 알바 일당 15만 원, 카톡으로 연락 주세요").run()
+    app.text_input(key="biz_no").input("없음").run()
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    assert app.session_state.phase == "input" and "10자리" in app.error[0].value and app.session_state.graph is None
