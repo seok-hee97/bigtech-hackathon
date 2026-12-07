@@ -122,6 +122,10 @@ HIDDEN_COMPANY = "회사 정보 숨김"
 # A2 (기획서 6.2, 2026-12-07): KcELECTRA를 쓰는 구성과, 로컬 모델이 '낮음'을 '주의'로 올렸을 때 화면의 이유
 LOCAL_MODES = ("A", "A2")
 LOCAL_REASON = "신고된 구직 스팸 문자와 비슷함 (로컬 모델 참고)"
+# B (기획서 6.2 'B', 2026-12-07 팀 결정): A2의 로컬 모델 자리에 Claude의 '구직 사기 문자일 확률'. 같은 두 역할
+# (기준값 이상이면 조사를 일찍 끝내지 못함, 끝난 뒤 '회사 정보 숨김'인 '낮음'을 '주의'로)과 화면의 이유
+CLAUDE_MODES = ("B",)
+CLAUDE_REASON = "구직 사기 문자일 가능성이 높음 (Claude 판단 참고)"
 
 CLAUDE_FACTORS = tuple(n for n, (_, d) in FACTORS.items() if d == "claude")
 CODE_FACTORS = tuple(n for n, (_, d) in FACTORS.items() if d == "code")
@@ -312,6 +316,12 @@ class Transcript(BaseModel):
     글: str = Field(description="이미지에 보이는 문자·대화의 글을 그대로. 글이 없으면 빈 문자열")
 
 
+class SpamScore(BaseModel):
+    """B의 판정 보조 (score): 구직 사기 문자일 확률 하나. 기준값을 정한 참고 (나)와 같은 모양 (eval/claude_score.py)."""
+
+    확률: int = Field(ge=0, le=100, description="구직 사기 문자일 확률 (0~100)")
+
+
 class CFactor(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -366,6 +376,7 @@ class AgentState(TypedDict, total=False):
     masked_inputs: dict
     analysis: Optional[dict]
     prob: Optional[float]
+    claude_prob: Optional[float]  # B: Claude의 구직 사기 문자 확률 (analyze). 점수·Claude 입력에 넣지 않음
     factors: dict
     rejected: list
     targets: dict
@@ -378,6 +389,7 @@ class AgentState(TypedDict, total=False):
     level: str
     level_reason: list
     local_raised: bool  # A2: 로컬 모델이 '낮음'을 '주의'로 올림 (respond)
+    claude_raised: bool  # B: Claude 확률로 '낮음'을 '주의'로 올림 (respond)
     guidance: list
     notes: Annotated[list, operator.add]
     counts: Annotated[dict, _add_counts]

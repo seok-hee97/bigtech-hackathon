@@ -24,3 +24,9 @@ official_min_days = 365   # 공식 도메인으로 쓰는 최소 나이
 
 [travel]
 min_level = 3             # 여행경보 3단계(출국권고) 이상
+
+# B (2026-12-07 팀 결정): A2의 로컬 모델 자리에 Claude Haiku 5.5의 '구직 사기 문자일 확률'(0~100)을 씀 (기획서 6.2 'B').
+# 기준값은 시험 글을 재기 전에 KcELECTRA와 같은 규칙으로 정함: 조정 쪽 정상 99건과 정상 50건 각각에서 5% 이하만
+# 의심하는 값 중 높은 값 (eval/claude_score.py threshold, eval/out/claude-score/threshold.json). 점수가 정수 %라 73 이상
+[claude_score]
+threshold = 0.720000001

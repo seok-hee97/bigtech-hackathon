@@ -601,7 +601,7 @@ def report_public(records: list[dict], gold: dict[str, dict], local: dict[str, t
 # ── 기획서 6.2의 표 모양 (tables.md, 2026-12-06) ─────────
 # metrics.json에서 기획서로 옮길 때 손으로 옮기다 틀리지 않게, 비교표 1·2와 같은 열로 적음
 
-ROW_NAMES = {"A": "A: 에이전트 + 로컬 모델", "B": "B: 에이전트만", "C": "C: Claude만",
+ROW_NAMES = {"A": "A: 에이전트 + 로컬 모델", "B": "B: 규칙만 (12/7 전의 B)", "C": "C: Claude만",
              "B-fixed": "참고: B-정해진 순서", "random_block": "참고: 무작위 막기 (계산)",
              "local_kcelectra": "참고: 로컬 모델만 (KcELECTRA)"}  # TF-IDF는 비교표에 넣지 않음 (명세 9.4)
 

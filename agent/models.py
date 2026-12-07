@@ -15,7 +15,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from agent import prompts
-from agent.state import FIXED_ORDER, Analysis, CAnswer, Transcript, WebSummary, action_model
+from agent.state import FIXED_ORDER, Analysis, CAnswer, SpamScore, Transcript, WebSummary, action_model
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / ".env"  # 어디서 실행해도 프로젝트의 .env를 읽음
@@ -33,7 +33,7 @@ CALLS = {
     "summarize": ("low", 4000),  # 1,000은 생각만으로 다 써서 잘림 (2026-12-06, 검색 결과 18개)
     "baseline": ("medium", 6000),
     "transcribe": ("low", 4000),
-    "score": ("low", 2000),  # 시험만: A2 자리에 Claude를 넣은 참고 비교 (eval/claude_score.py, 2026-12-07)
+    "score": ("low", 2000),  # B의 판정 보조: 구직 사기 문자일 확률 (기획서 6.2 'B', 2026-12-07. 참고 (나)와 같음)
 }
 # 캡처 이미지 (12단계): Claude가 받는 형식과 한 장의 크기 한도
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
@@ -170,6 +170,18 @@ class Claude:
 
     def summarize(self, user: str, timeout: float) -> Reply:
         return self._structured("summarize", WebSummary, prompts.SUMMARY_SYSTEM, user, timeout)
+
+    @property
+    def score_threshold(self) -> float:
+        """B의 기준값 (rules/score.toml [claude_score]). 시험 글을 재기 전에 정함."""
+        from agent import rules
+
+        return float(rules.score_config()["claude_score"]["threshold"])
+
+    def score(self, user: str, timeout: float) -> Reply:
+        """B의 판정 보조: user는 privacy.score_input(가린 글). value = 확률 0~1."""
+        reply = self._structured("score", SpamScore, prompts.SCORE_SYSTEM, user, timeout)
+        return Reply(reply.value["확률"] / 100, reply.calls)
 
     def baseline(self, prompt: str, timeout: float) -> Reply:
         system = prompts.INJECTION_RULE
@@ -516,6 +528,14 @@ class FakeClaude:
             text = "○○전자의 공식 홈페이지 oo.co.kr에 채용 페이지가 있습니다. 사기 보도는 찾지 못했습니다."
             return Reply((text, [{"url": "https://oo.co.kr/recruit", "title": "○○전자 채용"}]))
         return Reply(("회사를 찾지 못했습니다.", []))
+
+    score_threshold = FAKE_THRESHOLD
+
+    def score(self, user: str, timeout: float = 8) -> Reply:
+        """B의 판정 보조 (가짜): 예시의 claude_prob (없으면 KcELECTRA와 같은 prob), 그 밖의 글은 DEFAULT_PROB."""
+        self._start("score")
+        example = find_example(user)
+        return Reply(example.get("claude_prob", example["prob"]) if example else DEFAULT_PROB)
 
     def summarize(self, user: str, timeout: float = 8) -> Reply:
         self._start("summarize")

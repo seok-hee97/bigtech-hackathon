@@ -21,10 +21,12 @@ LIVE_CONFIG = {"time_limit": 40, "claude_timeout": 8, "pay_check": True}  # 서�
 EVAL_CONFIG = {"time_limit": None, "claude_timeout": 30, "pay_check": True}  # 시험
 
 
-def build(claude=None, kcelectra=None, tools: Tools | None = None, checkpointer=None, ner=None):
+def build(claude=None, kcelectra=None, tools: Tools | None = None, checkpointer=None, ner=None,
+          claude_signal: bool = False):
+    """claude_signal: B의 판정 보조(Claude 확률)를 켬 (서비스의 B). 시험의 공통 줄기는 끄고 B 기록에서 A가 이어 감."""
     claude = claude if claude is not None else load_claude()
     tools = tools if tools is not None else Tools(claude=claude)
-    nodes = Nodes(claude, kcelectra, tools, ner)
+    nodes = Nodes(claude, kcelectra, tools, ner, claude_signal)
 
     g = StateGraph(AgentState)
     for name in ("intake", "mask", "analyze", "verify", "score", "choose", "ask_user", "respond"):

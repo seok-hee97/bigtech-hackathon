@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import tldextract
 
 from agent import rules
-from agent.state import LOCAL_REASON, PRIVATE_USE, SENDER_TAGS
+from agent.state import CLAUDE_REASON, LOCAL_REASON, PRIVATE_USE, SENDER_TAGS
 
 # ── 도메인 ───────────────────────────────────────────────
 
@@ -702,6 +702,12 @@ def wrap_inputs(masked_inputs: dict) -> str:
     return shown if shown == "없음" else wrap(shown)
 
 
+def score_input(masked_text: str) -> str:
+    """B의 판정 보조 호출(score)의 입력: 분석 호출과 같은 가린 글만 (새로 밖으로 나가는 정보 없음).
+    기준값을 정한 참고 (나)와 같은 모양 (태그 사이에 줄바꿈, eval/claude_score.py)."""
+    return f"{TAG_OPEN}\n{defuse(masked_text)}\n{TAG_CLOSE}"
+
+
 def analysis_input(masked_text: str, masked_inputs: dict, situations: list[dict]) -> str:
     """분석 호출의 사용자 입력: 상황, 가린 입력, 가린 글만."""
     return (
@@ -853,6 +859,8 @@ def level_line(v: dict) -> str:
         parts.append(f"{GRADE_WORDS.get(f['grade'], f['grade'])} '{name}' ({why})")
     if parts and v.get("local_raised"):  # A2: 로컬 모델이 '낮음'을 '주의'로 올림 (기획서 6.2)
         parts.append(LOCAL_REASON)
+    if parts and v.get("claude_raised"):  # B: Claude 확률로 '낮음'을 '주의'로 올림 (기획서 6.2 'B')
+        parts.append(CLAUDE_REASON)
     return ", ".join(parts) + f" → {v['level']}" if parts else ""
 
 

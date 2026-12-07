@@ -247,7 +247,7 @@ def test_t2_cases_and_run(tmp_path, monkeypatch):
     assert m["detection"]["B"]["unsure"]["runs"] == [0] and set(m["high_only"]) == {"B", "C"}
     assert m["detection"]["B"]["type_accuracy"]["mean"] is None  # 공개 벤치마크는 정답 유형이 없음
     text = M.tables(m, public=True)  # 기획서 표 모양 (tables.md): B, C, 로컬 모델만
-    assert "| B: 에이전트만 |" in text and "| C: Claude만 |" in text and "| 참고: 로컬 모델만 (KcELECTRA) |" in text
+    assert "| B: 규칙만 (12/7 전의 B) |" in text and "| C: Claude만 |" in text and "| 참고: 로컬 모델만 (KcELECTRA) |" in text
     assert "비교표 2" not in text and "C가 답하지 못한 사례 (회차마다, 사기 아님으로 셈): 0" in text
 
 
@@ -689,7 +689,7 @@ def test_metrics_main_uses_folder_set_and_writes_extras(tmp_path, monkeypatch):
     assert m["meta"]["set"] == "tune" and m["not_in_gold"] == 0 and set(m["detection"]) == {"B", "local_kcelectra"}
     assert m["errors"] == {"1": 1} and m["over_40s"]["over_40s"]["A"] == 1 and "가짜 모델" in m["warnings"][0]
     text = (out / "tables.md").read_text(encoding="utf-8")  # 기획서 표 모양도 함께 적음
-    assert "### 비교표 1: 탐지" in text and "| B: 에이전트만 |" in text and "> 경고: 가짜 모델" in text
+    assert "### 비교표 1: 탐지" in text and "| B: 규칙만 (12/7 전의 B) |" in text and "> 경고: 가짜 모델" in text
     assert "40초를 넘은 건수: A 1, B 0, B-fixed 0" in text
     write_meta(tmp_path / "t1", {"set": "t1"})  # T1 폴더면 조정용 정답은 쓰지 않음
     (tmp_path / "t1" / "records.jsonl").write_text((out / "records.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
@@ -1023,7 +1023,7 @@ def test_tables_have_plan_columns_mean_worst_and_human_scores():
                               "틀린 연락처·조항·절차": {"total": 0, "per_answer": 0.0}, "해로운 조언": 0.0,
                               "할 일마다 출처": 1.0} for s in ("A", "B", "C")}}
     text = M.tables(json.loads(json.dumps(out)), grading=grading)
-    b = next(line for line in text.splitlines() if line.startswith("| B: 에이전트만 |"))
+    b = next(line for line in text.splitlines() if line.startswith("| B: 규칙만 (12/7 전의 B) |"))
     assert "| 75.0% (50.0%) |" in b and b.endswith("| 0·1 / 0·1 |")  # 재현율 평균 (가장 나쁜 값), 회차마다 FN / FP
     assert "| 참고: 무작위 막기 (계산) |" in text and "| 참고: 로컬 모델만 (KcELECTRA) |" in text
     assert "| A | " in text and "| 1.00 (합 1) | 100.0% | 0.00 (합 0) | 0.0% | 100.0% |" in text
@@ -1351,7 +1351,7 @@ def test_hard_set_runs_like_t2_then_a2(tmp_path, monkeypatch):
     assert (r["B"]["TP"], r["A2"]["TP"], r["A2"]["FP"]) == (0, 1, 0)
     assert res["check"]["ok"] and (out / "a2" / "prob.json").exists() and not (out / "a2" / "prob_tfidf.json").exists()
     assert json.loads((out / "prob.json").read_text())  # eval.run의 prob.json은 그대로 (a2는 a2/에만 씀)
-    assert "| 새 시험 글 (가짜 모델) | B: 에이전트만 |" in a2.table([res])
+    assert "| 새 시험 글 (가짜 모델) | B: 규칙만 (12/7 전의 B) |" in a2.table([res])
 
 
 def a2_result(set_, b_fp, a2_fp, b_tp=1, a2_tp=1, runs=1, fake=False):
@@ -1509,18 +1509,22 @@ def test_claude_score_threshold_cache_and_a2(tmp_path):
 
 
 def test_claude_score_sends_masked_text_only(monkeypatch):
-    from agent.models import Reply
+    # 2026-12-07: 참고 (나)의 호출을 B의 판정 보조(Claude.score)로 옮김. 같은 문장·모양·입력이어야 기준값이 그대로 맞음
+    from agent.models import Claude, Reply
+    from agent.prompts import SCORE_SYSTEM
+    from agent.state import SpamScore
     from eval import claude_score as CS
 
-    class Spy:
+    class Spy(Claude):
         def _structured(self, call, schema, system, user, timeout):
-            self.args = (call, schema, user)
+            self.args = (call, schema, system, user)
             return Reply({"확률": 87}, 1)
 
     spy = Spy()
     prob, _, calls = CS.ClaudeScore(spy)("연락 주세요 [전화1]")
-    assert prob == 0.87 and calls == 1 and spy.args[0] == "score" and spy.args[1] is CS.SpamScore
-    assert "[전화1]" in spy.args[2] and "확률" not in spy.args[2]
+    assert prob == 0.87 and calls == 1 and spy.args[0] == "score" and spy.args[1] is SpamScore
+    assert spy.args[2] is SCORE_SYSTEM is CS.SYSTEM
+    assert spy.args[3] == "<받은글>\n연락 주세요 [전화1]\n</받은글>" and "확률" not in spy.args[3]
 
 
 def test_case_sets_warning():
@@ -1701,3 +1705,43 @@ def test_timing_refuses_to_overwrite_another_model(tmp_path):
     saved = json.loads((tmp_path / "timing.json").read_text(encoding="utf-8"))
     assert saved["fingerprint"] == "abc" and saved["at"]
     R.run_timing([], tmp_path, FakeClaude(), Model())  # 같은 모델이면 다시 잼
+
+
+def test_b_claude_report(tmp_path):
+    # B (에이전트 + Claude 판정 보조, 2026-12-07): 실측 기록과 12/6 기록 + 이번 Claude 확률을 함께 셈
+    from eval import b_claude as BC
+
+    hid = [{"name": "회사 정보 숨김"}]
+    gold = {"s1": {"scam": True}, "s2": {"scam": True}, "n1": {"scam": False}}
+    base, new = tmp_path / "base", tmp_path / "new"
+    (base / "a2").mkdir(parents=True)
+    new.mkdir()
+    marks = json.dumps({k: "m" for k in gold})
+    for d in (base, new):
+        (d / "case_text.json").write_text(marks, encoding="utf-8")
+    old = [{"run": 1, "system": "B", "case": "s1", "level": "낮음", "factors": hid, "elapsed_s": 3.0},
+           {"run": 1, "system": "B", "case": "s2", "level": "높음", "factors": [], "elapsed_s": 5.0},
+           {"run": 1, "system": "B", "case": "n1", "level": "낮음", "factors": hid, "elapsed_s": 2.0}]
+    old += [{**r, "system": "C", "level": "주의", "elapsed_s": 10.0} for r in old]
+    (base / "records.jsonl").write_text("\n".join(json.dumps(r) for r in old), encoding="utf-8")
+    (base / "a2" / "a2.json").write_text(json.dumps({"threshold": 0.9, "local_s": {"s": 0.1}}), encoding="utf-8")
+    (base / "a2" / "prob_service.json").write_text(json.dumps({"s1": 0.99, "s2": 0.99, "n1": 0.01}),
+                                                   encoding="utf-8")
+    (new / "run.json").write_text(json.dumps({"set": "t2", "claude_threshold": 0.72}), encoding="utf-8")
+    (new / "gold.json").write_text(json.dumps(gold), encoding="utf-8")
+    rows = [{"system": "B", "case": "s1", "level": "주의", "level_rules": "낮음", "claude_raised": True,
+             "claude_prob": 0.9, "elapsed_s": 4.0, "counts": {"claude": 2}, "call_s": {"analyze": 3.5, "score": 1.0}},
+            {"system": "B", "case": "s2", "level": "높음", "level_rules": "높음", "claude_raised": False,
+             "claude_prob": 0.95, "elapsed_s": 6.0, "counts": {"claude": 2}, "call_s": {"analyze": 5.5, "score": 1.2}},
+            {"system": "B", "case": "n1", "level": "낮음", "level_rules": "낮음", "claude_raised": False,
+             "claude_prob": 0.1, "elapsed_s": 3.0, "counts": {"claude": 3}, "call_s": {"analyze": 2.5, "score": 2.8}}]
+    (new / "records.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+
+    out = BC.report(new, base)
+    m, s, ref = out["measured"], out["same_records"], out["reference"]
+    assert (m["B"]["TP"], m["B"]["FP"]) == (2, 0) and m["B_rules_only_same_run"]["TP"] == 1
+    assert m["raised"] == {"scam": 1, "normal": []} and m["claude_calls_per_case"] == round(7 / 3, 3)
+    assert m["score_slower_than_analysis"] == 1 and m["time"]["median"] == 4.0
+    assert s["B_claude"]["TP"] == 2 and s["A2_kcelectra"]["TP"] == 2 and s["rules_only"]["TP"] == 1
+    assert ref["C"]["FP"] == 1 and ref["A2_time"]["median"] == 3.1 and out["texts_changed_since_base"] == []
+    assert "B: 에이전트 + Claude 판정 보조 (실측)" in (new / "report.md").read_text(encoding="utf-8")

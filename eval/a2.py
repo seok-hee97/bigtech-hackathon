@@ -276,7 +276,7 @@ def table(results: list[dict]) -> str:
     for res in results:
         name = NAMES.get(res["set"], res["set"]) + (" (가짜 모델)" if res["fake"] else "")
         runs = res["runs"]
-        lines.append(_row(name, "B: 에이전트만", [r["B"] for r in runs], _cost(runs, "B")))
+        lines.append(_row(name, "B: 규칙만 (12/7 전의 B)", [r["B"] for r in runs], _cost(runs, "B")))
         if res["base"] == "A":
             lines.append(_row("", "A: 에이전트 + 로컬 모델 (멈춤 막기)", [r["A"] for r in runs]))
         ls = res.get("local_s")

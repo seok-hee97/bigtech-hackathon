@@ -142,6 +142,8 @@ def test_score_config():
     }
     assert set(cfg["domain"]) == {"new_days", "official_min_days"}
     assert cfg["travel"]["min_level"] == 3
+    # B의 판정 보조 기준값: 참고 (나)에서 시험 글을 재기 전에 정한 값 (eval/out/claude-score/threshold.json)
+    assert cfg["claude_score"]["threshold"] == 0.720000001
 
 
 def test_domain_lists():

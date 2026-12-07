@@ -150,6 +150,76 @@ def test_mode_a2_keeps_a_blocking_and_level_seen_by_claude():
     assert out["level"] == "주의" and out["local_raised"] is True
 
 
+# ── B: A2의 로컬 모델 자리에 Claude 확률 (기획서 6.2 'B', 2026-12-07) ──
+
+
+def make_b(example, claude=None, situations=None, tool_mode="off", claude_signal=True, **conf):
+    claude = claude or Spy()
+    graph = build(claude=claude, kcelectra=None, tools=Tools(mode=tool_mode, claude=claude),
+                  claude_signal=claude_signal)
+    cfg = run_config(f"{example.get('id', 'x')}-B", live=False, fixed_results=example["fixed_results"], **conf)
+    start = {"raw_text": example["text"], "inputs": example["inputs"],
+             "situations": situations or [{"name": "연락만 받음"}], "mode": "B", "choose_mode": "claude"}
+    return graph, cfg, start, claude
+
+
+@pytest.mark.parametrize("claude_threshold, inputs, level", [
+    (0.05, {}, "주의"),  # 회사 정보 숨김 + 낮음 + Claude 확률 0.1 ≥ 0.05
+    (0.5, {}, "낮음"),  # 0.1 < 0.5
+    (0.05, {"company": "대성테크"}, "낮음"),  # 회사 이름이 있으면 '회사 정보 숨김'이 아님
+])
+def test_mode_b_claude_raises_low_first_contact(claude_threshold, inputs, level):
+    from agent.state import CELL_ASK_BACK
+
+    graph, cfg, start, claude = make_b({**FIRST_CONTACT, "inputs": inputs}, claude_threshold=claude_threshold)
+    out = graph.invoke(start, cfg)
+    assert out["level"] == level and bool(out.get("claude_raised")) is (level == "주의")
+    assert not out.get("local_raised") and "prob" not in out  # KcELECTRA는 쓰지 않음
+    assert out["claude_prob"] == 0.1 and sorted(claude.calls) == ["analyze", "score"]
+    assert out["counts"]["claude"] == 2  # 분석 1번 + 판정 보조 1번
+    if level == "주의":  # A2와 같이 올린 '주의'에도 되묻기 칸을 먼저
+        assert out["guidance"][0]["cell"] == CELL_ASK_BACK
+
+
+def test_mode_b_without_signal_is_the_rule_only_trunk():
+    # 시험의 공통 줄기 (claude_signal 끔): 전과 같이 Claude 확률을 묻지 않고 규칙만. A는 이 기록에서 이어 감
+    graph, cfg, start, claude = make_b(FIRST_CONTACT, claude_signal=False, claude_threshold=0.05)
+    out = graph.invoke(start, cfg)
+    assert out["level"] == "낮음" and "claude_prob" not in out and claude.calls == ["analyze"]
+
+
+def test_mode_b_claude_blocks_finish_like_a():
+    # 조사 중에는 A와 같음: Claude 확률이 기준값 이상이면 '높음' 전에는 finish를 고를 수 없음
+    graph, cfg, start, claude = make_b(EX2, tool_mode="fixed", situations=EX2["situations"], claude_threshold=0.05)
+    graph.invoke(start, cfg)
+    assert claude.choices and all("finish" not in c for c in claude.choices)
+    graph, cfg, start, claude = make_b(EX2, tool_mode="fixed", situations=EX2["situations"], claude_threshold=0.99)
+    graph.invoke(start, cfg)
+    assert "finish" in claude.choices[0]
+
+
+def test_mode_b_score_failure_falls_back_to_rules():
+    # 판정 보조가 실패하면 신호 없이 규칙만 (멈춤을 막지도, '주의'로 올리지도 않음). 분석은 그대로
+    graph, cfg, start, claude = make_b(FIRST_CONTACT, claude=Spy(fail=("score",)), claude_threshold=0.05)
+    out = graph.invoke(start, cfg)
+    assert out["level"] == "낮음" and out["claude_prob"] is None and not out.get("claude_raised")
+    assert out["analysis"] is not None and any(n.startswith("판정 보조 실패") for n in out["notes"])
+
+
+def test_mode_b_score_sees_only_the_masked_text():
+    # 판정 보조에는 분석과 같은 가린 글만 보냄 (번호표의 원래 값을 보내지 않음)
+    class Keep(Spy):
+        def score(self, user, timeout=8):
+            self.score_input = user
+            return super().score(user, timeout)
+
+    example = {**FIRST_CONTACT, "text": "재택 부업 하실 분 010-1234-5678 로 카톡 문의 주세요"}
+    graph, cfg, start, claude = make_b(example, claude=Keep(), claude_threshold=0.05)
+    out = graph.invoke(start, cfg)
+    assert "010-1234-5678" not in claude.score_input and out["masked_text"] in claude.score_input
+    assert claude.score_input.startswith("<받은글>\n")
+
+
 def test_system_mode_accepts_a2(monkeypatch):
     from agent import graph as G
 

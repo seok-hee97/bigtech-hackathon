@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
@@ -21,6 +22,7 @@ from agent.state import (
     CELL_MONEY,
     CELL_STOP_COMMON,
     CELL_STOP_TYPE,
+    CLAUDE_MODES,
     COUNT_KEYS,
     EMERGENCY_ORDER,
     FIXED_ORDER,
@@ -44,11 +46,23 @@ def opt(config: RunnableConfig | None, key: str, default=None):
 
 
 class Nodes:
-    def __init__(self, claude, kcelectra=None, tools=None, ner=None):
+    def __init__(self, claude, kcelectra=None, tools=None, ner=None, claude_signal: bool = False):
         self.claude = claude
         self.kcelectra = kcelectra
         self.tools = tools
         self.ner = ner  # 로컬 이름 인식 (화면만. 시험은 None으로 규칙만, 2026-12-06)
+        # B의 판정 보조 (기획서 6.2 'B'): 켜면 B에서 Claude 확률을 잼. 시험의 공통 줄기(B 기록에서 A가 이어 감)는 끔
+        self.claude_signal = claude_signal
+
+    def signal(self, state: dict, config: RunnableConfig | None) -> tuple[float | None, float | None]:
+        """(확률, 기준값): A·A2는 KcELECTRA, B는 Claude (기획서 6.2 'B'). 신호가 없으면 (None, None)."""
+        mode = state.get("mode")
+        if mode in LOCAL_MODES:
+            return state.get("prob"), opt(config, "threshold", getattr(self.kcelectra, "threshold", None))
+        if mode in CLAUDE_MODES:
+            return state.get("claude_prob"), opt(config, "claude_threshold",
+                                                 getattr(self.claude, "score_threshold", None))
+        return None, None
 
     # ── 판단 단계 (4단계) ──
 
@@ -80,14 +94,31 @@ class Nodes:
 
     def analyze(self, state: dict, config: RunnableConfig) -> dict:
         user = privacy.analysis_input(state["masked_text"], state["masked_inputs"], state["situations"])
+        timeout = opt(config, "claude_timeout", 8)
         out: dict = {}
+        notes: list[str] = []
+        pending = None
+        if state.get("mode") in CLAUDE_MODES and self.claude_signal:
+            # B의 판정 보조: 분석과 같은 가린 글로 Claude 확률을 분석과 동시에 물음 (걸린 시간이 늘지 않게, 기획서 6.2 'B')
+            pool = ThreadPoolExecutor(max_workers=1)
+            pending = pool.submit(self.claude.score, privacy.score_input(state["masked_text"]), timeout)
+            pool.shutdown(wait=False)
         try:
-            reply = self.claude.analyze(user, timeout=opt(config, "claude_timeout", 8))
+            reply = self.claude.analyze(user, timeout=timeout)
             out["analysis"], calls = reply.value, reply.calls
         except ClaudeFailed as e:
             out["analysis"], calls = None, e.calls
-            out["notes"] = [f"분석 실패 ({e.reason})"]
+            notes.append(f"분석 실패 ({e.reason})")
+        if pending is not None:
+            try:
+                scored = pending.result()
+                out["claude_prob"], calls = float(scored.value), calls + scored.calls
+            except ClaudeFailed as e:  # 실패하면 신호 없음: 멈춤을 막지도, '주의'로 올리지도 않음 (A2에서 확률이 없을 때와 같음)
+                out["claude_prob"], calls = None, calls + e.calls
+                notes.append(f"판정 보조 실패 ({e.reason}): Claude 확률 없이 규칙만으로 판단")
         out["counts"] = {"claude": calls}
+        if notes:
+            out["notes"] = notes
         if state.get("mode") in LOCAL_MODES and self.kcelectra is not None:
             # 학습·시험 글처럼 규칙으로만 가린 글의 확률 (2026-12-07 세 번째 검토: 서비스는 이름 인식으로 더 가린 글을 넣어, 학습 글과 모양이
             # 달랐음. 시험은 이름 인식 없이 돌아 같음). 이 글은 노트북 안에서만 쓰고 Claude에 보내거나 State에 넣지 않음
@@ -168,9 +199,8 @@ class Nodes:
                     "next_reason": "남은 시간에 끝낼 수 있는 조사 없음" if opened else "열린 조사 없음"}
         if state.get("choose_mode") == "fixed":
             return {"next_action": first_in(FIXED_ORDER, opts), "next_reason": "정해진 순서"}
-        threshold = opt(config, "threshold", getattr(self.kcelectra, "threshold", None))
-        prob = state.get("prob")
-        blocked = state.get("mode") in LOCAL_MODES and prob is not None and threshold is not None and prob >= threshold
+        prob, threshold = self.signal(state, config)  # A·A2는 KcELECTRA, B는 Claude 확률 (기획서 6.2 'B')
+        blocked = prob is not None and threshold is not None and prob >= threshold
         choices = opts if blocked else opts + ["finish"]
         if len(choices) == 1:
             return {"next_action": choices[0], "next_reason": "고를 것이 하나"}
@@ -204,15 +234,16 @@ class Nodes:
         조사가 끝난 뒤라 Claude가 본 위험도는 A와 같고, 대응 표는 올린 위험도로 고름."""
         type_ = (state.get("analysis") or {}).get("유형") or "모름"
         level, out = state["level"], {}
-        if state.get("mode") == "A2":
-            threshold = opt(config, "threshold", getattr(self.kcelectra, "threshold", None))
-            raised = score.local_floor(level, state.get("factors") or {}, state.get("prob"), threshold)
+        if state.get("mode") in ("A2", *CLAUDE_MODES):  # A2는 KcELECTRA, B는 Claude 확률로 같은 규칙 (기획서 6.2 'B')
+            prob, threshold = self.signal(state, config)
+            raised = score.local_floor(level, state.get("factors") or {}, prob, threshold)
             if raised != level:
-                level, out["level"], out["local_raised"] = raised, raised, True
+                flag = "local_raised" if state.get("mode") == "A2" else "claude_raised"
+                level, out["level"], out[flag] = raised, raised, True
         out["guidance"] = build_guidance(state["situations"], level, type_, unchecked(state, self.tool_mode),
                                          (state.get("targets") or {}).get("country", ""),
                                          no_company=HIDDEN_COMPANY in (state.get("factors") or {}),
-                                         ask_back=bool(out.get("local_raised")))
+                                         ask_back=bool(out.get("local_raised") or out.get("claude_raised")))
         if state.get("next_action") == "finish":
             out["done"] = [{"action": "finish", "reason": state.get("next_reason", ""),
                             "level_before": state["level"], "level_after": state["level"]}]

@@ -22,24 +22,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pydantic import BaseModel, Field
-
-from agent.privacy import mask
-from agent.prompts import INJECTION_RULE
+from agent.privacy import mask, score_input
+from agent.prompts import SCORE_SYSTEM
 
 ROOT = Path(__file__).resolve().parents[1]
 SCORE_DIR = Path(__file__).resolve().parent / "out" / "claude-score"
 WORKERS = 4
 TIMEOUT = 30  # 시험과 같은 Claude 대기 (명세 3.4)
 
-SYSTEM = f"""당신은 청년 구직자가 받은 글(문자, 메신저 대화, 공고)이 구직 사기 문자인지 판단하는 분류기입니다.
-글이 구직 사기(돈·통장·개인정보를 노리는 가짜 구인, 불법 부업·수거책 모집, 채용 사칭 등)일 확률을 0~100의 정수로만 답합니다.
-정상 채용 공고, 정상 업무 연락, 공식 기관 안내는 낮게 줍니다. 이름·번호·링크는 [이름1]·[전화1]·[링크1]처럼 가려져 있습니다.
-{INJECTION_RULE}"""
-
-
-class SpamScore(BaseModel):
-    확률: int = Field(ge=0, le=100, description="구직 사기 문자일 확률 (0~100)")
+SYSTEM = SCORE_SYSTEM  # B의 판정 보조와 같은 문장 (agent/prompts.py, 2026-12-07: 서비스로 옮김)
 
 
 def mark(text: str) -> str:
@@ -67,11 +58,10 @@ class ClaudeScore:
 
         t0 = time.perf_counter()
         try:
-            reply = self.claude._structured("score", SpamScore, SYSTEM, f"<받은글>\n{masked_text}\n</받은글>",
-                                            self.timeout)
+            reply = self.claude.score(score_input(masked_text), self.timeout)
         except ClaudeFailed as e:
             return None, time.perf_counter() - t0, e.calls
-        return reply.value["확률"] / 100, time.perf_counter() - t0, reply.calls
+        return reply.value, time.perf_counter() - t0, reply.calls
 
 
 def score_texts(items: list[tuple[str, str]], scorer, path: Path, workers: int = WORKERS) -> dict[str, dict]:

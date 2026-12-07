@@ -166,7 +166,12 @@ official_min_days = 365   # 공식 도메인으로 쓰는 최소 나이
 
 [travel]
 min_level = 3             # 여행경보 3단계(출국권고) 이상
+
+[claude_score]            # B의 판정 보조 기준값 (2026-12-07, 아래)
+threshold = 0.720000001
 ```
+
+- `[claude_score]`는 B가 로컬 모델 자리에 쓰는 Claude 확률의 기준값입니다 (기획서 6.2 'B', 2026-12-07). 위험 요소 점수가 아니라 조정용 20건으로 정하지 않고, 시험 글을 재기 전에 KcELECTRA와 같은 규칙으로 정했습니다: 조정 쪽 정상 99건과 정상 50건 각각에서 5% 이하만 의심하는 값 중 높은 값 (`python -m eval.claude_score threshold`, `eval/out/claude-score/threshold.json`). 점수가 정수 %라 73 이상이 기준값 이상입니다. 판정 보조 문장(`prompts.SCORE_SYSTEM`)을 바꾸면 기준값을 다시 정합니다.
 
 ### 2.6 `shorteners.txt`, `platforms.txt`
 
@@ -238,11 +243,13 @@ min_level = 3             # 여행경보 3단계(출국권고) 이상
 | `done` | `[{"action", "reason", "level_before", "level_after"}]` (덧붙이기만 함) | 요약에 넣음 |
 | `counts` | `{"claude": 0, "web_search": 0, "lookups": 0, "fallback": 0}`. `lookups`는 돌린 조사 도구 수 (고정 결과 포함), `web_search`는 웹 검색 수. 고정 결과의 `search_web`도 실제처럼 `web_search` 1, `claude` 2(검색 + 요약)로 셈 (시험의 비용 비교가 B-정해진 순서 쪽으로 기울지 않게) | - |
 | `notes` | 실패와 확인 부족 이유 `[str]` (덧붙이기만 함) | - |
-| `mode` | `A`, `A2`, `B` (`SYSTEM_MODE`, C는 그래프를 쓰지 않음). `A`·`A2`만 KcELECTRA를 씀 (`state.LOCAL_MODES`) | 안 보냄 |
+| `mode` | `A`, `A2`, `B` (`SYSTEM_MODE`, C는 그래프를 쓰지 않음). `A`·`A2`만 KcELECTRA를 씀 (`state.LOCAL_MODES`). `B`는 그래프를 `claude_signal=True`로 만들면 Claude 확률을 씀 (`state.CLAUDE_MODES`, 2026-12-07) | 안 보냄 |
+| `claude_prob` | B의 판정 보조: Claude가 낸 구직 사기 문자일 확률 0~1. 실패하면 `None` (기획서 6.2 'B', 2026-12-07) | 안 보냄 (고르기 요약·점수에 넣지 않음) |
 | `local_raised` | A2에서 `respond`가 로컬 모델로 '낮음'을 '주의'로 올렸으면 `True` (기획서 6.2 'A2', 2026-12-07) | 안 보냄 (`respond` 뒤라 고르기 요약이 없음) |
+| `claude_raised` | B에서 `respond`가 Claude 확률로 '낮음'을 '주의'로 올렸으면 `True` (2026-12-07) | 안 보냄 |
 
 - `done`과 `notes`는 LangGraph 리듀서(`operator.add`)로 덧붙이고, `results`와 `answers`는 키마다 합치고(도구·질문마다 한 칸), `counts`는 키마다 더합니다. 나머지는 덮어씁니다.
-- 원래 값(`raw_text`, `inputs`, `redaction_map`)과 `prob`은 Claude에 보내는 입력에 들어가지 않습니다 (10장의 `test_privacy.py`).
+- 원래 값(`raw_text`, `inputs`, `redaction_map`)과 `prob`·`claude_prob`은 Claude에 보내는 입력에 들어가지 않습니다 (10장의 `test_privacy.py`). B의 판정 보조 호출은 분석 호출과 같은 가린 글(`masked_text`)만 보냅니다.
 
 ### 3.2 노드가 읽고 쓰는 것
 
@@ -250,13 +257,13 @@ min_level = 3             # 여행경보 3단계(출국권고) 이상
 |---|---|---|
 | `intake` | `raw_text`, `inputs`, `situations` | `factors` (상황), `started_at`, `waited=0`, `counts` |
 | `mask` | `raw_text`, `inputs` | `masked_text`, `masked_inputs`, `redaction_map`, `targets`, `notes` (이름 모델이 멈췄을 때만) |
-| `analyze` | `masked_text`, `masked_inputs`, `situations`, `mode`. A·A2는 `raw_text`, `inputs`도 (규칙으로만 가린 글을 노트북 안에서 다시 만들어 KcELECTRA에 넣음, Claude에 보내거나 State에 넣지 않음) | `analysis`, `prob` (A·A2만), `counts.claude`, `notes` |
+| `analyze` | `masked_text`, `masked_inputs`, `situations`, `mode`. A·A2는 `raw_text`, `inputs`도 (규칙으로만 가린 글을 노트북 안에서 다시 만들어 KcELECTRA에 넣음, Claude에 보내거나 State에 넣지 않음). B(`claude_signal`)는 분석과 동시에(스레드 하나) 같은 `masked_text`로 판정 보조를 부름 | `analysis`, `prob` (A·A2만), `claude_prob` (B만), `counts.claude` (B는 판정 보조 호출도 셈), `notes` |
 | `verify` | `analysis`, `masked_text`, `masked_inputs` | `factors` (글·코드), `rejected`, `targets.companies`, `targets.country` (입력이 비었을 때 분석의 국가) |
 | `score` | `factors`, `answers`, `results`, `targets`, `next_action`, `level` | `factors` (답·도구), `score`, `level`, `level_reason`, `done` |
-| `choose` | 요약에 들어가는 값, `mode`, `prob`, `choose_mode`, `done` | `next_action`, `next_reason`, `counts` |
+| `choose` | 요약에 들어가는 값, `mode`, `prob` (A·A2) 또는 `claude_prob` (B), `choose_mode`, `done` | `next_action`, `next_reason`, `counts` |
 | 조사 도구 4개 | `targets`, `redaction_map`, `inputs` | `results[도구]`, `counts` |
 | `ask_user` | `analysis.유형`, `answers` | `answers`, `waited` |
-| `respond` | `situations`, `level`, `analysis.유형`, `factors`, `results`, `done`, `mode`·`prob` (A2) | `guidance`, `done` (finish일 때), A2에서 올렸으면 `level`='주의'와 `local_raised` |
+| `respond` | `situations`, `level`, `analysis.유형`, `factors`, `results`, `done`, `mode`·`prob` (A2) 또는 `claude_prob` (B) | `guidance`, `done` (finish일 때), 올렸으면 `level`='주의'와 `local_raised` (A2) 또는 `claude_raised` (B) |
 
 - **위험 요소는 모두 `agent/score.py`의 함수가 만듭니다** (5장). 노드는 함수를 부르기만 합니다. 같은 함수로 시험 기록을 다시 계산할 수 있어야 하기 때문입니다 (9.6).
 - **`done`은 `score`만 덧붙입니다.** `score`는 직전 행동(`next_action`, 처음에는 `analyze`)과 그 전후 위험도를 적습니다. `finish`는 `respond`가 적습니다.
@@ -295,7 +302,8 @@ def choose(s, cfg):             # 분기 5
     opts = startable(open_actions(s), s, cfg)   # 남은 시간에 끝낼 수 있는 조사만 (질문은 늘 됨. 12/7 세 번째 검토)
     if not opts: return {"next_action": None}
     if s["choose_mode"] == "fixed": return first_in(FIXED_ORDER, opts)   # finish 없음
-    choices = opts if (s["mode"] in LOCAL_MODES and s["prob"] >= cfg["threshold"]) else opts + ["finish"]   # A·A2
+    prob, thr = signal(s, cfg)      # A·A2: (prob, threshold), B: (claude_prob, claude_threshold), 그 밖 (None, None)
+    choices = opts if (prob is not None and prob >= thr) else opts + ["finish"]   # A·A2·B
     if len(choices) == 1: return choices[0]                               # Claude 안 부름
     if counts.fallback: return first_in(FIXED_ORDER, opts)                # 앞에서 실패했으면 다시 기다리지 않음
     try: action = claude_choose(outbound(s, choices), choices, timeout=wait_for(8, attempts=2))
@@ -318,6 +326,7 @@ def choose(s, cfg):             # 분기 5
 | `claude_timeout` | 8 | 30 | 초 (A.7). 화면의 C(`SYSTEM_MODE=C`)는 그래프가 아니라 `app.C_TIMEOUT` 30초를 씀: 8초로는 T1에서 C의 답 180개 중 106개가 넘어(중간값 9.4초) 화면의 C가 대부분 실패했음. 실패하면 이유(시간 초과, API 오류, 모양 오류)를 보임 (2026-12-06 코드 검토) |
 | `pay_check` | `True` | T3만 `False` | 원화 최저임금 계산 |
 | `threshold` | `models/threshold.json` | 같음 | KcELECTRA 기준값 |
+| `claude_threshold` | `rules/score.toml`의 `[claude_score]` (`Claude.score_threshold`) | 같음 | B의 판정 보조 기준값 (2026-12-07). 설정에 넣으면 그 값 (시험) |
 | `fixed_results` | - | 시나리오의 `fixed_results` | `TOOL_MODE=fixed`일 때 |
 
 - 환경 변수는 `.env.example`의 것만 씁니다. `TOOL_MODE`는 `live`, `fixed`, `off` (조사와 질문을 모두 끔. T2·T3의 B) 중 하나입니다.
@@ -654,6 +663,7 @@ def decide(factors, failed):
 | 웹 검색: 검색 | `search_query(회사, 유형)` | 글 (도구 사용) | low | 4,000 |
 | 웹 검색: 요약 | 검색 답 + URL 목록 (사용자 글 없음) | 웹 검색 요약 | low | 4,000 |
 | C | `baseline_prompt(masked_text, masked_inputs, situations)` | C의 답 (A.8) | medium | 6,000 |
+| 판정 보조 (B, 2026-12-07) | `score_input(masked_text)` (분석과 같은 가린 글, 태그 사이에 줄바꿈) | `{"확률": 0~100}` (`state.SpamScore`) → 0~1 | low | 2,000 |
 | 캡처 옮기기 (12단계 선택) | 이미지 (base64) + "이 캡처의 글을 옮겨 주세요." | `{"글": str}` | low | 4,000 |
 
 - **구조화 출력:** `with_structured_output(schema, method="json_schema", include_raw=True)`. 답의 모양에 고를 수 있는 이름(유형 7, 위험 요소 12 또는 C의 14, 행동)을 enum으로 넣습니다.
@@ -899,6 +909,15 @@ DEPENDS = {"피싱 주소": ["check_url"], "새로 만든 도메인": ["check_ur
 - 2026-12-07 검토 뒤 고친 것: T1 판단은 회차가 3개여야 통과합니다 (전에는 1개여도 통과). (나)의 'Claude만' 줄은 답하지 못한 글을 C처럼 '사기 아님'으로 셉니다 (전에는 분모에서 뺌, 12/7 결과는 답하지 못한 글이 0건이라 같음). `claude_score`의 저장 값에 질문 문장과 모델의 지문(`prompt`)을 두어, 문장이나 모델을 바꾸면 다시 묻습니다 (`prompt`가 없는 12/7 기록은 지금 문장으로 잰 것으로 봄).
 - 12/7 두 번째 검토 뒤 고친 것: ① 기록 뒤 시나리오 글이 바뀌었거나(`metrics.changed_texts`) 시스템마다 사례가 다르면(`case_sets_warning`) 표 아래에 **경고**를 적고 화면에도 찍습니다 (12/7 세 폴더는 경고 없음). ② (나)의 'Claude만'과 A2 자리 계산은 B 1회차에 기록된 사례로만 세고 (`only=`), 점수가 없는 글은 0으로 셉니다. ③ T2의 A2는 서비스처럼 에이전트가 본 글(잡알리오는 기관 이름이 있는 글)의 확률로 셉니다 (`a2/prob_service.json`, 같은 모델 지문 캐시). '로컬 모델만'과 (나)는 학습 글과 같은 모양(기관 이름을 지운 글)입니다. 두 확률로 A2의 판단이 갈린 사례는 `service_text_differs`에 적고 표에도 적습니다 (12/7 T2: 0건, 결과 같음). ④ `claude_score threshold`가 기준값 파일에도 질문 문장·모델의 지문(`prompt`)을 적고, `load`는 기준값이나 저장된 점수가 지금과 다른 문장·모델로 잰 것이면 멈춥니다.
 
+### 9.12 B (에이전트 + Claude 판정 보조) 시험 (`eval/b_claude.py`, 2026-12-07)
+
+B는 A2의 로컬 모델 자리에 Claude 확률을 씁니다 (기획서 6.2 'B'). 시험에서는 두 값을 적습니다.
+
+- **실측 (`python -m eval.b_claude run`):** T2 199건을 실제 Claude로 처음부터 끝까지 1번 돌립니다. `TOOL_MODE=off`(조사·질문 끔), 시험 설정(`claude_timeout` 30초, 시간 한도 끔), 사례를 하나씩 차례로 (동시에 돌리지 않음). 그래프는 `claude_signal=True`, `mode=B`. 기록 한 줄은 9.3에 더해 `claude_prob`, `claude_threshold`, `claude_raised`, `level_rules`(올리기 전 규칙만의 위험도), `call_s`(분석·판정 보조 호출마다 걸린 초, 둘은 동시에 돎)를 적습니다. 폴더는 `eval/out/{날짜}-t2-bclaude` (`--limit n`이면 `-limit{n}`). API 오류는 9.2처럼 기다렸다 그 사례를 다시 돌립니다 (판정 보조의 `(API 오류`도 같음). `.env`의 `FAKE_MODELS`에 `claude`가 있으면 멈춥니다 (그 실행에만 `FAKE_MODELS=`로 끔).
+- **같은 기록 비교 (`python -m eval.b_claude report {폴더} --base eval/out/2026-12-06-t2`):** 12/6 T2의 B 기록(판정 보조 없는 규칙만. A2도 이 기록으로 계산함)에 이번 Claude 확률을 `score.local_floor`로 적용합니다. A2와 신호만 다르므로 A와 B의 차이가 신호에서만 옵니다. 실측은 분석을 새로 하므로 Claude 답이 12/6과 조금 다를 수 있습니다. 12/6 기록 뒤 T2 글이 바뀌었으면(`case_text.json`의 지문) 표에 적습니다.
+- 결과는 폴더의 `report.json`, `report.md`: 탐지(실측 B, 같은 실행의 규칙만, A2, C, 이전 B, Claude 확률만), 건당 시간(중간·평균·상위 10%·최대·합계, 사기·정상 따로), 호출마다 걸린 시간, 건당 Claude 호출 수, 40초를 넘은 건수. A2의 시간은 12/6 B 기록의 시간 + 로컬 추론 중간값입니다 (따로 돌리지 않음).
+- 시험의 공통 줄기(`eval.run`의 B)는 그래프를 `claude_signal=False`로 만들어 전과 같이 규칙만 돌고, A는 그 기록에서 이어 갑니다. 그래서 12/7 전의 B 기록(T1·T3·새 시험 글·12/6 T2)은 판정 보조 없는 B입니다.
+
 ## 10. pytest
 
 | 파일 | 확인하는 것 | 단계 |
@@ -932,6 +951,7 @@ DEPENDS = {"피싱 주소": ["check_url"], "새로 만든 도메인": ["check_ur
 | Claude 고르기 | 예시 1: `ask_user`. 예시 2: `search_web` → `check_url` → `ask_user` (기획서 4.1의 순서). 그 밖: 정해진 순서의 첫 행동 |
 | Claude 웹 검색 | 예시 2: `{"회사찾음": "있음", "공식도메인": ["oo.co.kr"], "공식공고": "모름", "사기보도": [], "출처": ["https://oo.co.kr/recruit"]}` |
 | KcELECTRA | 글에 정해 둔 확률 (예시 1: 0.9, 예시 2: 0.2), 기준값 0.5 |
+| Claude 판정 보조 (B) | 예시의 `claude_prob`(없으면 KcELECTRA와 같은 확률), 그 밖의 글 0.1, 기준값 0.5 (`FakeClaude.score_threshold`) |
 | 도구 | `tune_example_1`, `tune_example_2`의 고정 결과. 예시 2의 `check_url`은 `{"[링크1]": {"도메인": "oo-recruit-hr.com", "종류": "보통", "KISA": "없음", "등록일": "2026-11-26", "등록일수": 9}}` |
 | 이름 모델 (`FAKE_MODELS`의 `ner`) | 글에서 '류진하', '오주현', '윤서연', '보람'의 자리 (`FakeNer`). `FakeNer(fail=True)`는 `NerFailed` |
 | 질문 답 | 예시 1: `q_courier` → `["현금·물건 전달"]`. 예시 2: `q_fake` → `["링크에서 앱 설치·인증번호를 요구받음", "이 회사에 지원한 적 없음"]` |

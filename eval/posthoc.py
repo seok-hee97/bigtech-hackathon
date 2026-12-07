@@ -72,7 +72,7 @@ def table(results: list[dict]) -> str:
              "|---|---|---|---|---|---|---|"]
     for res in results:
         name = NAMES.get(res["set"], res["set"]) + (" (가짜 모델)" if res["fake"] else "")
-        for key, label in (("B", "B: 에이전트만"), ("floor", "B + 로컬 모델 '최소 주의' (사후)")):
+        for key, label in (("B", "B: 규칙만 (12/7 전의 B)"), ("floor", "규칙만 + 로컬 모델 '최소 주의' (사후)")):
             dets = [r[key] for r in res["runs"]]
             cells = [pct(mean([d[k] for d in dets])) for k in ("precision", "recall", "f1", "fpr")]
             counts = "·".join(str(d["FN"]) for d in dets) + " / " + "·".join(str(d["FP"]) for d in dets)

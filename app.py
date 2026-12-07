@@ -25,8 +25,8 @@ from agent.nodes import answer_problem, first_steps
 from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, md_plain, screen_result_line,
                            screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
-from agent.state import (CELL_ASK_BACK, LOCAL_MODES, Handed, Reason, Sent, Situation, SituationIn, check_situations,
-                         check_text)
+from agent.state import (CELL_ASK_BACK, CLAUDE_MODES, LOCAL_MODES, Handed, Reason, Sent, Situation, SituationIn,
+                         check_situations, check_text)
 from agent.tools import Tools, mofa_page, tool_mode
 
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
@@ -69,8 +69,9 @@ def new_graph(tools_mode: str | None = None):
     claude = load_claude()
     model = kcelectra() if system_mode() in LOCAL_MODES else None
     # 시연 화면은 고정 결과가 없는 조사를 실제로 조회 (fallback_live, 2026-12-07 최종 검토)
+    # B는 로컬 모델 자리에 Claude 확률 (판정 보조, 기획서 6.2 'B')
     return build(claude=claude, kcelectra=model, tools=Tools(mode=tools_mode, claude=claude, fallback_live=True),
-                 ner=name_model())
+                 ner=name_model(), claude_signal=system_mode() in CLAUDE_MODES)
 
 
 def state():

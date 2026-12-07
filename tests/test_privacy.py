@@ -143,6 +143,9 @@ def test_level_line_names_local_model_when_a2_raised():
     assert level_line(v) == ("약한 요소 '회사 정보 숨김' (근거: '회사 이름·사업자번호·주소 없음'), "
                              "신고된 구직 스팸 문자와 비슷함 (로컬 모델 참고) → 주의")
     assert "로컬 모델" not in level_line({**v, "level": "낮음", "local_raised": False})
+    # B: Claude 확률로 올리면 'Claude 판단 참고'로 따로 적음 (기획서 6.2 'B')
+    w = {**v, "local_raised": False, "claude_raised": True}
+    assert level_line(w).endswith("(Claude 판단 참고) → 주의") and "로컬 모델" not in level_line(w)
 
 
 def test_unsure_line_names_what_was_not_checked():
