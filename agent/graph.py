@@ -17,8 +17,10 @@ from agent.nodes import Nodes, after_choose, after_score
 from agent.state import TOOLS, AgentState
 from agent.tools import Tools
 
-LIVE_CONFIG = {"time_limit": 40, "claude_timeout": 8, "pay_check": True}  # 서비스 (명세 3.4)
-EVAL_CONFIG = {"time_limit": None, "claude_timeout": 30, "pay_check": True}  # 시험
+# analyze_timeout: 분석 호출(B는 같이 도는 판정 보조도)만 따로 (2026-12-07 검토: T2 분석 199건 중 43건이 8초를 넘었고 모두
+# 사기 글이었음. 서비스의 8초로는 두 번 모두 넘으면 분석 실패로 '확인 부족'이 됨). 두 번 물어도 30초라 40초 한도 안
+LIVE_CONFIG = {"time_limit": 40, "claude_timeout": 8, "analyze_timeout": 15, "pay_check": True}  # 서비스 (명세 3.4)
+EVAL_CONFIG = {"time_limit": None, "claude_timeout": 30, "analyze_timeout": 30, "pay_check": True}  # 시험
 
 
 def build(claude=None, kcelectra=None, tools: Tools | None = None, checkpointer=None, ner=None,

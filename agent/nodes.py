@@ -94,7 +94,8 @@ class Nodes:
 
     def analyze(self, state: dict, config: RunnableConfig) -> dict:
         user = privacy.analysis_input(state["masked_text"], state["masked_inputs"], state["situations"])
-        timeout = opt(config, "claude_timeout", 8)
+        # 분석만 따로 기다림 (graph.LIVE_CONFIG의 analyze_timeout 15초, 2026-12-07 검토). 없으면 claude_timeout
+        timeout = opt(config, "analyze_timeout", opt(config, "claude_timeout", 8))
         out: dict = {}
         notes: list[str] = []
         pending = None
@@ -117,13 +118,19 @@ class Nodes:
                 out["claude_prob"], calls = None, calls + e.calls
                 notes.append(f"판정 보조 실패 ({e.reason}): Claude 확률 없이 규칙만으로 판단")
         out["counts"] = {"claude": calls}
-        if notes:
-            out["notes"] = notes
         if state.get("mode") in LOCAL_MODES and self.kcelectra is not None:
             # 학습·시험 글처럼 규칙으로만 가린 글의 확률 (2026-12-07 세 번째 검토: 서비스는 이름 인식으로 더 가린 글을 넣어, 학습 글과 모양이
             # 달랐음. 시험은 이름 인식 없이 돌아 같음). 이 글은 노트북 안에서만 쓰고 Claude에 보내거나 State에 넣지 않음
             model_text = privacy.mask(state["raw_text"], state["inputs"])["masked_text"]
-            out["prob"] = float(self.kcelectra.prob(model_text))
+            try:
+                out["prob"] = float(self.kcelectra.prob(model_text))
+            except Exception as e:  # noqa: BLE001 - 로컬 추론 오류(메모리, 토크나이저 등)
+                # 실패하면 신호 없음: B의 판정 보조 실패와 같이 멈춤을 막지도, '주의'로 올리지도 않고 규칙만으로 판단
+                # (2026-12-07 검토: 전에는 잡지 않아 확인 전체가 오류로 멈췄음)
+                out["prob"] = None
+                notes.append(f"로컬 모델 실패 ({type(e).__name__}): 확률 없이 규칙만으로 판단")
+        if notes:
+            out["notes"] = notes
         return out
 
     def verify(self, state: dict, config: RunnableConfig) -> dict:

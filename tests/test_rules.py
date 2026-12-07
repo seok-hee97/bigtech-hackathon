@@ -162,7 +162,7 @@ def test_checked_on_format():
             date.fromisoformat(row["checked_on"])
 
 
-@pytest.mark.skip(reason="8단계 남은 것: factors.csv '지원하지 않은 회사의 연락'의 출처가 요소를 뒷받침하지 않음 (팀이 정한 뒤 켬)")
 def test_checked_on_filled():
+    # 2026-12-07 팀 결정: '지원하지 않은 회사의 연락'은 소비자경보 2024-37호의 일반 원칙 + 팀 판단 (기획서 A.2)
     for row in _all_rows():
         assert row["checked_on"]

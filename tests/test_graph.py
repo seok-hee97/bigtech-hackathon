@@ -141,6 +141,47 @@ def test_mode_a2_raises_low_first_contact(mode, threshold, inputs, level):
     assert ("prob" in out) is (mode in ("A", "A2"))
 
 
+def test_local_model_failure_falls_back_to_rules():
+    # KcELECTRA가 실패해도 확인 전체가 멈추지 않고 확률 없이 규칙만 (멈춤을 막지도, '주의'로 올리지도 않음). B의 판정 보조 실패와 같음
+    class Broken(FakeKcElectra):
+        def prob(self, masked_text):
+            raise RuntimeError("로컬 추론 오류 (가짜)")
+
+    claude = Spy()
+    graph = build(claude=claude, kcelectra=Broken(), tools=Tools(mode="off", claude=claude))
+    cfg = run_config("first-broken", live=False, threshold=0.05)
+    start = {"raw_text": FIRST_CONTACT["text"], "inputs": {}, "situations": [{"name": "연락만 받음"}],
+             "mode": "A2", "choose_mode": "claude"}
+    out = graph.invoke(start, cfg)
+    assert out["level"] == "낮음" and out["prob"] is None and not out.get("local_raised")
+    assert out["analysis"] is not None and any(n.startswith("로컬 모델 실패 (RuntimeError)") for n in out["notes"])
+
+
+def test_analyze_waits_longer_than_other_claude_calls():
+    # 2026-12-07 검토: T2 분석 199건 중 43건(모두 사기 글)이 8초를 넘음. 서비스에서 분석(B는 같이 도는 판정 보조도)만 15초
+    from agent.graph import LIVE_CONFIG
+
+    class Keep(Spy):
+        def analyze(self, user, timeout=8):
+            self.analyze_wait = timeout
+            return super().analyze(user, timeout)
+
+        def score(self, user, timeout=8):
+            self.score_wait = timeout
+            return super().score(user, timeout)
+
+    claude = Keep()
+    graph = build(claude=claude, kcelectra=None, tools=Tools(mode="off", claude=claude), claude_signal=True)
+    start = {"raw_text": FIRST_CONTACT["text"], "inputs": {}, "situations": [{"name": "연락만 받음"}],
+             "mode": "B", "choose_mode": "claude"}
+    graph.invoke(start, run_config("first-wait", live=True))
+    assert claude.analyze_wait == claude.score_wait == LIVE_CONFIG["analyze_timeout"] == 15
+    assert LIVE_CONFIG["claude_timeout"] == 8  # 고르기·요약은 그대로
+    assert 2 * LIVE_CONFIG["analyze_timeout"] < LIVE_CONFIG["time_limit"]  # 한 번 더 물어도 40초 안
+    graph.invoke(start, run_config("first-wait-eval", live=False))
+    assert claude.analyze_wait == 30  # 시험은 전과 같음
+
+
 def test_mode_a2_keeps_a_blocking_and_level_seen_by_claude():
     # 조사 중에는 A와 같음: 기준값 이상이면 finish를 뺌. Claude가 보는 위험도는 올리기 전 값
     graph, cfg, start, claude = make(FIRST_CONTACT, mode="A2", situations=[{"name": "연락만 받음"}], threshold=0.05)
