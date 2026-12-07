@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import threading
 import time
@@ -28,6 +29,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from agent.graph import build, run_config
 from agent.score import local_floor
 from agent.tools import Tools
+from eval.metrics import DETECTED as CAUGHT
 from eval.metrics import by_run, detection, load_records, per_system, read_meta
 from eval.run import (OUT_DIR, ApiTrouble, check_fake, check_texts, done_keys, finish_graph, log_error, record,
                       t2_cases, t2_gold, with_limit, with_retry, write_meta)
@@ -158,6 +160,9 @@ def report(folder: Path, base: Path) -> dict:
     same_b = {k: local_floor(old_b[k]["level"], names(old_b[k]), prob.get(k), thr) for k in gold}
     a2_levels = {k: local_floor(old_b[k]["level"], names(old_b[k]), kc_prob.get(k), a2["threshold"]) for k in gold}
     score_only = {k: ("주의" if (prob.get(k) or 0) >= thr else "낮음") for k in gold}
+    # 같은 실행의 A2: 이번 기록(올리기 전 위험도, 위험 요소)에 KcELECTRA 확률 (2026-12-07 검토: 12/6 기록의 A2와 12/7 실측 B를
+    # 견주면 분석 날짜의 차이가 섞임. 같은 기록이면 A2와 B는 신호만 다름)
+    a2_same_run = {k: local_floor(recs[k]["level_rules"], names(recs[k]), kc_prob.get(k), a2["threshold"]) for k in gold}
 
     def raised(before: dict, after: dict) -> dict:
         ups = [k for k in gold if after[k] != before[k]]
@@ -185,6 +190,8 @@ def report(folder: Path, base: Path) -> dict:
             "score_failed": sorted(k for k in gold if prob.get(k) is None),
             "analysis_failed": sorted(k for k, r in recs.items() if r["level"] == "확인 부족"),
             "over_40s": sum(r["elapsed_s"] > 40 for r in recs.values()),
+            "A2_same_run": detection(lv(a2_same_run), gold),
+            "A2_same_run_differs_from_B": sorted(k for k in gold if (a2_same_run[k] in CAUGHT) != (new_final[k] in CAUGHT)),
         },
         "same_records": {  # 12/6 B 기록에 신호만 바꿈
             "B_claude": detection(same_b, gold), "B_claude_raised": raised(old_levels, same_b),
@@ -218,32 +225,42 @@ def tcell(t: dict | None) -> str:
     return "-" if not t else f" {t['median']}초 · {t['mean']}초 · {t['p90']}초 · {t['max']}초 · {t['total_min']}분 |"
 
 
+def score_floor(thr: float) -> int:
+    """정수 % 점수에서 기준값 이상이 되는 가장 작은 점수 (0.720000001 → 73, 0.73 → 73). 서비스와 같이 점수/100을 기준값과 견줌
+    (Claude.score). 2026-12-07: ceil(round(thr*100, 6))은 0.720000001의 작은 차이를 반올림으로 지워 72가 됐음. 없으면 101."""
+    return next((k for k in range(101) if k / 100 >= thr), 101)
+
+
 def markdown(o: dict) -> str:
     m, s, ref = o["measured"], o["same_records"], o["reference"]
+    bn = Path(o["base"]).name  # 같은 기록 비교의 기준 폴더 (Claude는 2026-12-06-t2)
     head = ("| 구성 | 정밀도 | 재현율 | F1 | 오경보율 | 찾은 사기 / 놓친 사기 / 오경보 | 건당 시간 (중간 · 평균 · 상위 10% · 최대 · 합계) |\n"
             "|---|---|---|---|---|---|---|")
     lines = [
         f"## T2 {o['cases']}건: B (에이전트 + Claude 판정 보조)", "",
-        f"기준값: Claude 확률 {o['claude_threshold']} 이상 (정수 점수라 73 이상). '주의' 이상을 사기로 셈.", "",
-        "### 실측 (이번에 처음부터 끝까지 돌림) 과 12/6 기록", "", head,
+        f"기준값: Claude 확률 {o['claude_threshold']} 이상 (정수 점수라 {score_floor(o['claude_threshold'])} 이상). '주의' 이상을 사기로 셈.", "",
+        f"### 실측 (이번에 처음부터 끝까지 돌림) 과 {bn} 기록", "", head,
         row("**B: 에이전트 + Claude 판정 보조 (실측)**", m["B"], tcell(m["time"])),
-        row("A: 에이전트 + 로컬 모델 (12/6 B 기록 + KcELECTRA)", s["A2_kcelectra"],
+        row(f"A2: 에이전트 + 로컬 모델 ({bn}의 규칙만 기록 + KcELECTRA)", s["A2_kcelectra"],
             tcell(ref["A2_time"])),
-        row("C: Claude만 (12/6)", ref["C"], tcell(ref["C_time"])),
+        row(f"C: Claude만 ({bn})", ref["C"], tcell(ref["C_time"])),
+        row("참고: A2, 같은 실행의 기록 + KcELECTRA (B와 같은 분석, 신호만 다름)", m["A2_same_run"], " - |"),
         row("참고: 같은 실행의 규칙만 (B에서 올리기 전)", m["B_rules_only_same_run"], " - |"),
-        row("참고: 이전 B, 규칙만 (12/6)", s["rules_only"], tcell(ref["rules_only_time"])),
+        row(f"참고: 규칙만 ({bn})", s["rules_only"], tcell(ref["rules_only_time"])),
         row("참고: Claude 확률만", ref["claude_score_only"], " - |"),
         "",
-        "### 같은 기록 비교 (12/6 B 기록에 신호만 바꿈: A와 B의 차이가 신호에서만 옴)", "",
+        f"### 같은 기록 비교 ({bn}의 규칙만 기록에 신호만 바꿈: A2와 B의 차이가 신호에서만 옴)", "",
         "| 구성 | 정밀도 | 재현율 | F1 | 오경보율 | 찾은 사기 / 놓친 사기 / 오경보 |", "|---|---|---|---|---|---|",
-        row("B: 12/6 기록 + Claude 확률", s["B_claude"]),
-        row("A: 12/6 기록 + KcELECTRA 확률", s["A2_kcelectra"]),
+        row(f"B: {bn} 기록 + Claude 확률", s["B_claude"]),
+        row(f"A2: {bn} 기록 + KcELECTRA 확률", s["A2_kcelectra"]),
         "",
         "### 그 밖의 값", "",
+        f"- 같은 실행의 기록에서 A2와 B의 판단이 갈린 글: {len(m['A2_same_run_differs_from_B'])}건"
+        + (f" ({', '.join(m['A2_same_run_differs_from_B'][:10])})" if m["A2_same_run_differs_from_B"] else ""),
         f"- 실측 B가 '주의'로 올린 글: 사기 {m['raised']['scam']}건, 정상 {len(m['raised']['normal'])}건"
         + (f" ({', '.join(m['raised']['normal'])})" if m["raised"]["normal"] else ""),
         f"- 같은 기록 비교에서 올린 글: B 사기 {s['B_claude_raised']['scam']}건·정상 {len(s['B_claude_raised']['normal'])}건, "
-        f"A 사기 {s['A2_raised']['scam']}건·정상 {len(s['A2_raised']['normal'])}건",
+        f"A2 사기 {s['A2_raised']['scam']}건·정상 {len(s['A2_raised']['normal'])}건",
         f"- '높음'만 사기로 세면 실측 B: 재현율 {pct(m['high_only']['recall'])}, 오경보율 {pct(m['high_only']['fpr'])}",
         f"- 건당 Claude 호출 {m['claude_calls_per_case']}번 (분석 1 + 판정 보조 1, 다시 시도 포함)",
         f"- 호출마다 걸린 시간 (중간 · 상위 10%): 분석 {m['call_s']['analyze']['median']}초 · {m['call_s']['analyze']['p90']}초, "
@@ -253,11 +270,11 @@ def markdown(o: dict) -> str:
         f"- 사기 글 / 정상 글의 건당 시간 중간값: {m['time_scam']['median'] if m['time_scam'] else '-'}초 / "
         f"{m['time_normal']['median'] if m['time_normal'] else '-'}초. 40초를 넘은 글 {m['over_40s']}건",
         f"- 판정 보조 실패 {len(m['score_failed'])}건, 분석 실패('확인 부족') {len(m['analysis_failed'])}건",
-        f"- A의 시간은 12/6 B 기록의 시간에 로컬 추론 {ref['A2_local_s']:.3f}초(중간값)를 더한 값입니다 (따로 돌리지 않음).",
-        "- 실측 B는 분석을 새로 하므로 Claude 답이 12/6과 조금 다를 수 있습니다. 신호만의 차이는 '같은 기록 비교'로 봅니다.",
+        f"- A2의 시간은 {bn}의 규칙만 기록의 시간에 로컬 추론 {ref['A2_local_s']:.3f}초(중간값)를 더한 값입니다 (따로 돌리지 않음).",
+        f"- 실측 B는 분석을 새로 하므로 답이 {bn}의 기록과 조금 다를 수 있습니다. 신호만의 차이는 '같은 기록 비교'와 '같은 실행의 A2'로 봅니다.",
     ]
     if o["texts_changed_since_base"]:
-        lines.append(f"- 주의: 12/6 기록 뒤 글이 바뀐 사례 {len(o['texts_changed_since_base'])}건 "
+        lines.append(f"- 주의: {bn} 기록 뒤 글이 바뀐 사례 {len(o['texts_changed_since_base'])}건 "
                      f"({', '.join(o['texts_changed_since_base'][:5])})")
     return "\n".join(lines) + "\n"
 

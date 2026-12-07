@@ -1745,3 +1745,57 @@ def test_b_claude_report(tmp_path):
     assert s["B_claude"]["TP"] == 2 and s["A2_kcelectra"]["TP"] == 2 and s["rules_only"]["TP"] == 1
     assert ref["C"]["FP"] == 1 and ref["A2_time"]["median"] == 3.1 and out["texts_changed_since_base"] == []
     assert "B: 에이전트 + Claude 판정 보조 (실측)" in (new / "report.md").read_text(encoding="utf-8")
+    # 같은 실행의 A2: 이번 기록에 KcELECTRA 확률. s1은 이번 기록에 '회사 정보 숨김'이 없어 올리지 않음
+    assert m["A2_same_run"]["TP"] == 1 and m["A2_same_run_differs_from_B"] == ["s1"]
+
+
+def test_score_floor_matches_service_comparison():
+    from eval.b_claude import score_floor
+
+    # 서비스는 점수/100을 기준값과 견줌: 0.720000001이면 72점(0.72)은 못 넘고 73점부터
+    assert [score_floor(t) for t in (0.720000001, 0.72, 0.73, 0.0, 1.000000001)] == [73, 72, 73, 0, 101]
+
+
+def test_signal_only_report(tmp_path, monkeypatch):
+    # 의미 분석 구성요소만 (2026-12-07): 같은 글, 각자의 기준값, AUROC·시간. 로컬 모델과 Claude
+    from agent.models import CLAUDE_MODEL
+    from eval import claude_score as CS
+    from eval import signal as SG
+
+    folder = tmp_path / "t2"
+    (folder / "a2").mkdir(parents=True)
+    (folder / "run.json").write_text(json.dumps({"set": "t2"}), encoding="utf-8")
+    gold = {"s1": {"scam": True}, "s2": {"scam": True}, "n1": {"scam": False}, "n2": {"scam": False}}
+    (folder / "gold.json").write_text(json.dumps(gold), encoding="utf-8")
+    items = [("s1", "사기 하나"), ("s2", "사기 둘"), ("n1", "정상 하나"), ("n2", "정상 둘")]
+    monkeypatch.setattr(CS, "folder_items", lambda d: items)
+
+    class Local:
+        threshold = 0.5
+
+        def prob(self, text):
+            return {"사기 하나": 0.9, "사기 둘": 0.4, "정상 하나": 0.6, "정상 둘": 0.1}[text]
+
+    score_dir = tmp_path / "claude-score"
+    score_dir.mkdir()
+    load = CS.load
+    monkeypatch.setattr(CS, "load", lambda d: load(d, score_dir))
+    pm = CS.prompt_mark()
+    (score_dir / "threshold.json").write_text(json.dumps({"threshold": 0.720000001, "prompt": pm}), encoding="utf-8")
+    probs = {"s1": 0.95, "s2": 0.72, "n1": 0.1, "n2": None}
+    (folder / "a2" / "prob_claude.json").write_text(json.dumps(
+        {k: {"prob": v, "mark": "m", "prompt": pm, "s": 1.0, "calls": 2 if v is None else 1} for k, v in probs.items()}),
+        encoding="utf-8")
+    out = SG.run([folder], tmp_path / "out", local=Local())
+    rows = out["sets"][0]["rows"]
+    assert set(rows) == {"local", "claude"} and out["claude_model"] == CLAUDE_MODEL
+    assert (rows["local"]["TP"], rows["local"]["FP"], rows["local"]["auroc"]) == (1, 1, 0.75)
+    # 72점(0.72)은 기준값 0.720000001을 못 넘음, 답 못 한 글은 사기 아님으로 셈
+    claude = rows["claude"]
+    assert (claude["TP"], claude["FN"], claude["FP"]) == (1, 1, 0) and claude["failed"] == ["n2"]
+    assert claude["auroc"] == 1.0 and claude["calls_per_text"] == 1.25 and claude["missed"] == ["s2"]
+    md = (tmp_path / "out" / "signal.md").read_text(encoding="utf-8")
+    assert "0.72 (73점 이상)" in md and "학습 데이터와 같은 출처" in md and "OpenAI" not in md
+    # Claude 점수가 없는 폴더는 '아직 없음'
+    (folder / "a2" / "prob_claude.json").unlink()
+    assert "absent" in SG.run([folder], tmp_path / "out2", local=Local())["sets"][0]["rows"]["claude"]
