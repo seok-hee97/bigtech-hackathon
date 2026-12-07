@@ -22,8 +22,8 @@ from agent.graph import build, choose_mode, run_config, system_mode
 from agent.models import (EXAMPLES, NER_MODEL, ClaudeFailed, NerFailed, check_image, fake_names, load_claude,
                           load_kcelectra, load_ner)
 from agent.nodes import answer_problem, first_steps
-from agent.privacy import (TOOL_LABELS, check_links, confirmed_line, level_line, md_plain, screen_result_line,
-                           screen_text, unmask, unsure_line)
+from agent.privacy import (FROM_WORDS, GRADE_WORDS, TOOL_LABELS, check_links, confirmed_line, level_items, md_plain,
+                           progress_line, screen_result_line, screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
 from agent.state import (CELL_ASK_BACK, CLAUDE_MODES, LOCAL_MODES, Handed, Reason, Sent, Situation, SituationIn,
                          check_situations, check_text)
@@ -76,14 +76,35 @@ def new_graph(tools_mode: str | None = None):
 
 def state():
     ss = st.session_state
-    ss.setdefault("phase", "input")  # input → question → done
+    ss.setdefault("phase", "input")  # input → running → question → running → done
     ss.setdefault("graph", None)
     ss.setdefault("config", None)
     ss.setdefault("shown_at", 0.0)
     ss.setdefault("error", "")
+    ss.setdefault("error_detail", "")  # 예외 원문 (접힌 칸에만, 2026-12-07 화면 검토)
     ss.setdefault("last_form", {})
     ss.setdefault("restore_text", False)
+    ss.setdefault("pending", None)  # 그래프에 넣을 값 (처음 입력 또는 질문의 답). 실행이 끊기면 이어 갈 때 씀
+    ss.setdefault("elapsed", 0.0)  # 에이전트가 돈 시간 (질문에 답하는 시간은 빼고)
     return ss
+
+
+def set_error(ss, message: str, detail: str = "") -> None:
+    ss.error, ss.error_detail = message, detail
+
+
+def friendly_error(e: BaseException) -> str:
+    """예외를 사용자 문장으로 (2026-12-07 화면 검토: 'APIConnectionError: …'처럼 원문이 보였음). 원문은 접힌 칸에."""
+    name, text = type(e).__name__, str(e)
+    if "Authentication" in name or "api_key" in text.lower() or "API key" in text:
+        why = "Claude API 키를 읽지 못했습니다 (.env의 ANTHROPIC_API_KEY)."
+    elif any(k in name for k in ("RateLimit", "Overloaded", "InternalServer", "ServiceUnavailable")) or "529" in text:
+        why = "Claude 서버가 바쁩니다. 잠시 뒤 다시 확인해 주세요."
+    elif any(k in name for k in ("Connection", "Timeout")):
+        why = "인터넷 연결이 불안정하거나 응답이 늦습니다. 연결을 확인하고 다시 확인해 주세요."
+    else:
+        why = "확인하는 중에 문제가 생겼습니다. 다시 확인해 주세요."
+    return why + " 넣었던 글과 입력은 그대로 두었습니다."
 
 
 # ── 입력 ─────────────────────────────────────────────────
@@ -117,9 +138,10 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
         check_links(inputs["links"])
         check_situations([SituationIn.model_validate(s) for s in situations])
     except ValueError as e:  # pydantic ValidationError도 ValueError
-        ss.error = str(e).splitlines()[0] if "validation error" not in str(e) else "함께 고르는 것을 골라 주세요"
+        set_error(ss, str(e).splitlines()[0] if "validation error" not in str(e) else "함께 고르는 것을 골라 주세요")
         return
-    ss.error = ""
+    set_error(ss, "")
+    ss.elapsed = 0.0
     if system_mode() == "C":
         run_baseline(ss, text, inputs, situations)
         return
@@ -129,7 +151,9 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     # TOOL_MODE=fixed에서 예시가 아닌 글은 고정 결과가 없어 조사 단계에서 오류로 멈췄음 (2026-12-06 검토) → 그 글만 실제 조회
     ss.tools_mode = "live" if tool_mode() == "fixed" and example is None else tool_mode()
     ss.graph = new_graph(ss.tools_mode)
-    ss.config = run_config(str(uuid.uuid4()), fixed_results=example["fixed_results"] if example else {})
+    # 저장해 둔 결과는 고정 결과 모드에서만 넘김 (도구가 그때만 쓰고, 그 조사는 남은 시간을 따지지 않음: nodes.tool_min_left)
+    ss.config = run_config(str(uuid.uuid4()),
+                           fixed_results=example["fixed_results"] if example and ss.tools_mode == "fixed" else {})
     first = {"raw_text": text, "inputs": inputs, "situations": situations,
              "mode": system_mode(), "choose_mode": choose_mode()}
     advance(ss, first)
@@ -143,24 +167,51 @@ def same_inputs(a: dict, b: dict) -> bool:
 
 
 def advance(ss, value) -> None:
-    # 분석과 조사는 20~40초 걸림. 안내가 없으면 시연에서 화면이 멈춘 것처럼 보였음 (2026-12-06 화면 검토)
+    """에이전트를 돌림. 단계를 먼저 'running'으로 두어, 기다리는 동안 버튼을 한 번 더 눌러 Streamlit이 이 실행을 끊고
+    다시 실행해도 마지막 체크포인트에서 이어 감 (run_graph). 2026-12-07 검토: 전에는 스피너를 닫을 때 다시 실행하라는
+    예외(BaseException)가 나 단계가 '질문'에 남았고, 진행을 단계마다 보이면 끊기는 곳이 더 많아짐."""
+    ss.phase, ss.pending = "running", value
+    run_graph(ss)
+
+
+def resume_value(ss):
+    """이번 실행에 넣을 값. 체크포인트가 없으면(시작 전에 끊김) 처음 입력, 질문이 아직 남았는데 답을 넣는 중이면 그 답,
+    그 밖에는 None (LangGraph가 마지막 체크포인트에서 이어 감)."""
+    snap = ss.graph.get_state(ss.config)
+    if not snap.values:
+        return ss.pending
+    if snap.interrupts and isinstance(ss.pending, Command):
+        return ss.pending
+    return None
+
+
+def run_graph(ss) -> None:
+    value = resume_value(ss)
     wait = ("답을 반영해 다시 판단하는 중입니다..." if isinstance(value, Command)
             else "받은 글을 분석하고 회사·링크·근무지를 확인하는 중입니다 (최대 40초)...")
-    with st.spinner(wait), tracing_context(enabled=False):  # LangSmith에 보내지 않음 (아래 TRACING_KEYS)
-        # 다음 단계와 오류 알림을 모두 스피너 안에서 정함 (2026-12-07 검토): 기다리는 동안 버튼을 한 번 더 누르면 Streamlit이
-        # 스피너를 닫을 때 다시 실행하라는 예외(BaseException)를 내어, 그 뒤의 줄이 돌지 않고 단계가 '질문'에 남았음.
-        # 최종 검토: 오류를 스피너 밖에서 잡으면 그 예외가 오류를 덮어 알림·단계·넣었던 값이 모두 사라졌음
+    rmap, last, t0 = {}, {}, time.monotonic()
+    with st.status(wait, expanded=True) as status, tracing_context(enabled=False):  # LangSmith에 보내지 않음 (TRACING_KEYS)
+        # 다음 단계와 오류 알림을 모두 이 안에서 정함 (2026-12-07 검토, 최종 검토: 밖에서 잡으면 다시 실행 예외가 오류를 덮었음)
         try:
-            ss.graph.invoke(value, ss.config)
+            for chunk in ss.graph.stream(value, ss.config, stream_mode="updates"):
+                for node, update in chunk.items():
+                    if isinstance(update, dict) and update.get("redaction_map"):
+                        rmap = update["redaction_map"]
+                    if line := progress_line(node, update, rmap, last):
+                        status.write(line)
+            ss.elapsed += time.monotonic() - t0
             snap = ss.graph.get_state(ss.config)
             if snap.next:
                 ss.phase, ss.shown_at = "question", time.monotonic()
+                status.update(label="하나만 더 물어볼게요", state="complete", expanded=False)
             else:
                 ss.phase = "done"
+                status.update(label=f"확인을 마쳤습니다 ({ss.elapsed:.0f}초)", state="complete", expanded=False)
         except Exception as e:  # noqa: BLE001 - 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
-            ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
+            set_error(ss, friendly_error(e), f"{type(e).__name__}: {e}")
             ss.phase = "input"
             ss.restore_text = True  # 질문 화면을 거치면 입력 칸이 비므로 넣었던 값을 다시 채움
+            status.update(label="확인하지 못했습니다", state="error", expanded=False)
 
 
 # C는 시험(EVAL_CONFIG)과 같이 한 번에 30초. 서비스의 8초(LIVE_CONFIG)로는 T1에서 C의 답 180개 중 106개가 8초를 넘어
@@ -182,7 +233,7 @@ def run_baseline(ss, text, inputs, situations) -> None:
             ss.baseline_map = redaction
             ss.phase = "baseline"
         except Exception as e:  # noqa: BLE001 - 화면에서는 멈추지 않고 알림 (advance와 같음, 2026-12-07 세 번째 검토: C 화면만 오류 화면으로 멈췄음)
-            ss.error = f"실행 중 오류: {type(e).__name__}: {e}"
+            set_error(ss, friendly_error(e), f"{type(e).__name__}: {e}")
             ss.phase = "input"
             ss.restore_text = True
 
@@ -202,7 +253,7 @@ def capture_view(ss) -> None:
                     check_image(image.getvalue(), media_type(image))
                     text = ocr.transcribe(image.getvalue())
                 except (ValueError, ocr.OcrFailed) as e:
-                    ss.error = f"캡처를 글로 옮기지 못했습니다: {e}"
+                    set_error(ss, f"캡처를 글로 옮기지 못했습니다: {e}")
                 else:
                     put_transcript(ss, text)
                 st.rerun()
@@ -218,7 +269,7 @@ def capture_view(ss) -> None:
             try:
                 text = load_claude().transcribe(image.getvalue(), media_type(image)).value["글"]
             except (ValueError, ClaudeFailed) as e:
-                ss.error = f"캡처를 글로 옮기지 못했습니다: {getattr(e, 'reason', e)}"
+                set_error(ss, f"캡처를 글로 옮기지 못했습니다: {getattr(e, 'reason', e)}")
             else:
                 put_transcript(ss, text)
             st.rerun()
@@ -230,7 +281,7 @@ def media_type(image) -> str:
 
 def put_transcript(ss, text: str) -> None:
     st.session_state.text = text
-    ss.error = "" if text.strip() else "캡처에서 글을 찾지 못했습니다."
+    set_error(ss, "" if text.strip() else "캡처에서 글을 찾지 못했습니다.")
 
 
 def input_view(ss) -> None:
@@ -239,8 +290,12 @@ def input_view(ss) -> None:
     cols = st.columns(len(EXAMPLES))
     for col, (key, ex) in zip(cols, EXAMPLES.items()):
         if col.button(f"예시 {key[-1]} 넣기", key=f"example_{key}"):
+            # 따로 넣을 칸을 모두 예시 값으로 (2026-12-07 화면 검토: 글·회사만 바꿔, 앞에 넣은 링크·사업자번호가 남으면
+            # 예시와 입력이 달라져 저장해 둔 결과 대신 지어낸 회사·주소를 실제로 조회했음)
             st.session_state.text = ex["text"]
-            st.session_state.company = ex["inputs"]["company"]
+            st.session_state.links = ", ".join(ex["inputs"]["links"])
+            for name in ("company", "biz_no", "country"):
+                st.session_state[name] = ex["inputs"][name]
     if line := mode_line():
         st.caption(line)
     capture_view(ss)
@@ -269,6 +324,9 @@ def input_view(ss) -> None:
     )
     if ss.error:
         st.error(ss.error)
+        if ss.error_detail:
+            with st.expander("자세한 오류"):
+                st.code(ss.error_detail, language=None, wrap_lines=True)
     if st.button("확인하기", type="primary", disabled=not agree, key="go"):
         ss.last_form = {k: st.session_state.get(k) for k in FORM_KEYS}
         inputs = {"links": [x.strip() for x in links.split(",") if x.strip()], "company": company.strip(),
@@ -303,12 +361,18 @@ def fake_banner() -> None:
 
 def question_view(ss) -> None:
     snap = ss.graph.get_state(ss.config)
-    if not snap.interrupts:  # 물을 것이 없는데 질문 단계에 남은 경우 (위 advance의 다시 누르기): 결과로
-        ss.phase = "done" if not snap.next else "input"
+    if not snap.interrupts:  # 물을 것이 없는데 질문 단계에 남은 경우 (다시 누르기): 끝났으면 결과로, 아니면 이어 감
+        ss.phase = "done" if not snap.next else "running"
         st.rerun()
     q = snap.interrupts[0].value
+    v = snap.values
     st.subheader("하나만 더 물어볼게요")
     st.write(q["question"])
+    # 왜 묻는지와 지금까지의 위험도 (2026-12-07 화면 검토: 질문 문장만 보였음). 정해진 순서로 고른 때는 이유 문장이 없음
+    reason = v.get("next_reason") or ""
+    why = (screen_text(reason, v.get("redaction_map") or {}) if reason and not CODE_REASON.search(reason)
+           else "받은 글에 없는 사실 하나를 알면 판단이 더 정확해집니다")
+    st.caption(f"묻는 이유: {why} · 지금까지의 위험도: {v.get('level', '-')} (답에 따라 바뀔 수 있음)")
     if q["multi"]:
         picked = st.multiselect("답 (여러 개 고를 수 있음)", q["buttons"], key="answer_multi", **PICK)
     else:
@@ -326,7 +390,15 @@ def question_view(ss) -> None:
         st.rerun()
 
 
+# choose가 Claude 없이 정한 이유 (agent/nodes.py): 질문 화면에 '묻는 이유'로 적지 않음
+CODE_REASON = re.compile(r"정해진 순서|고를 것이 하나|열린 조사 없음|남은 시간")
+
+
 # ── 결과 ─────────────────────────────────────────────────
+
+# 받은 글의 근거 색 (2026-12-07 화면 검토: 모든 근거가 같은 색이고 요소 이름은 마우스를 올려야 보였음)
+MARK_COLORS = {"강": "#ffcdd2", "보통": "#ffe0b2", "약함": "#fff9c4"}
+MARK_LEGEND = "색칠: 빨강은 강한 요소, 주황은 보통 요소, 노랑은 약한 요소의 근거 (글자 위에 마우스를 올리면 요소 이름)"
 
 
 def highlighted(masked_text: str, factors: dict, redaction_map: dict) -> str:
@@ -339,13 +411,14 @@ def highlighted(masked_text: str, factors: dict, redaction_map: dict) -> str:
         for ev in f["evidence"]:
             span = score.evidence_span(shown, unmask(ev, redaction_map)) if ev else None
             if span:
-                spans.append((*span, f["name"]))
+                spans.append((*span, f["name"], f["grade"]))
     out, end = [], 0
-    for start, stop, name in sorted(spans):
+    for start, stop, name, grade in sorted(spans):
         if start < end:  # 겹치면 앞의 것만
             continue
+        color = MARK_COLORS.get(grade, MARK_COLORS["약함"])
         out += [html_text(shown[end:start]),
-                f"<mark title='{html_text(name)}'>{html_text(shown[start:stop])}</mark>"]
+                f"<mark title='{html_text(name)}' style='background:{color}'>{html_text(shown[start:stop])}</mark>"]
         end = stop
     out.append(html_text(shown[end:]))
     return "<div>" + "".join(out).replace("\n", "<br>") + "</div>"
@@ -381,60 +454,38 @@ def source_links(sources: list[dict], limit: int | None = None, link: bool = Tru
     return out + (f" 외 {len(sources) - len(shown)}건" if len(sources) > len(shown) else "")
 
 
+def level_band(level: str, extra: str = "") -> None:
+    """위험도 띠. 글자를 크게 (2026-12-07 화면 검토: '주의'의 주황(#ef6c00)과 흰 글자는 대비 3.1:1이라 보통 글자의 4.5:1에
+    못 미침. 굵은 1.35rem(약 22px)은 큰 글자라 3:1이면 됨). 점수는 적지 않음 (같은 2점이 강한 요소가 있으면 높음, 없으면 주의)."""
+    st.markdown(f"<div style='padding:12px 16px;border-radius:8px;background:{LEVEL_COLORS[level]};color:white;"
+                f"font-size:1.35rem;font-weight:700'>위험도: {level}{extra}</div>", unsafe_allow_html=True)
+
+
+# 결과에 따로 보이는 메모: 이름이 규칙으로만 가려졌는지, 나라 이름을 어떻게 읽었는지. 그 밖의 메모(웹 검색이 버린 주소,
+# 조회 실패의 자세한 이유 등)는 '검증 메모'로 접음 (2026-12-07 화면 검토: 내부 메모가 '참고:'로 그대로 보였음)
+USER_NOTES = ("이름 인식 실패", "해외 확인:")
+
+
+def run_line(ss, v: dict) -> str:
+    """걸린 시간과 조사 수 (2026-12-07 화면 검토). Claude 호출 수는 적지 않음: 고정 결과의 웹 검색도 2번으로 셈 (명세 3.1)."""
+    counts = v.get("counts") or {}
+    parts = [f"걸린 시간 {ss.elapsed:.0f}초 (질문에 답한 시간 빼고)", f"조사 {counts.get('lookups', 0)}번"]
+    if v.get("answers"):
+        parts.append(f"질문 {len(v['answers'])}번")
+    return " · ".join(parts)
+
+
 def result_view(ss) -> None:
     v = ss.graph.get_state(ss.config).values
     level = v["level"]
-    st.markdown(
-        f"<div style='padding:12px;border-radius:8px;background:{LEVEL_COLORS[level]};color:white'>"
-        f"<b>위험도: {level}</b></div>",  # 점수는 빼고 아래 줄로 설명: 같은 2점이 강한 요소가 있으면 높음, 없으면 주의라 헷갈렸음
-        unsafe_allow_html=True,
-    )
-    if v.get("level_reason"):
-        st.write(screen_text(level_line(v), v["redaction_map"]))
+    level_band(level)
+    if items := level_items(v):  # 위험도를 정한 이유를 목록으로 (2026-12-07 화면 검토: 쉼표로 이은 한 줄이었음)
+        st.markdown(f"**이렇게 판단했습니다** → {level}\n\n"
+                    + "\n".join(f"- {screen_text(x, v['redaction_map'])}" for x in items))
     if line := unsure_line(v):  # '확인 부족'이면 무엇을 확인하지 못했는지 위험도 바로 아래에
         st.write(line)
     type_line(v.get("analysis"))
-    steps, note = first_steps(v["guidance"])
-    if steps:
-        with st.container(border=True):
-            st.markdown("**먼저 할 일** (전체 목록과 근거는 아래 '할 일')")
-            if note:
-                st.caption(note)
-            for row in steps:
-                st.markdown(f"- {step_text(row)}")
-                ask_back_box(row)
-
-    st.subheader("위험 요소와 근거")
-    table = rules.factors()
-    if not v["factors"]:
-        st.write("찾은 위험 요소가 없습니다.")
-    for name, f in v["factors"].items():
-        with st.container(border=True):
-            st.markdown(f"**{name}** ({f['grade']}, 찾은 곳: {'·'.join(f['sources'])})")
-            for ev in f["evidence"]:
-                st.write(f"근거: {screen_text(ev, v['redaction_map'])}")
-            if f.get("detail"):
-                st.write(screen_text(f["detail"], v["redaction_map"]))
-            st.caption(f"{table[name]['meaning']} — 공식 근거: {source_links(table[name]['sources'])}")
-            if table[name].get("quote"):  # 법령·공식 안내 문구는 바꾸지 않고 그대로 인용 (기획서 A.2, A.6)
-                st.caption(f"“{table[name]['quote']}”")
-    st.markdown("**받은 글** (색칠한 곳이 근거. 원래 값은 이 화면에서만 보이고 Claude에는 가린 글만 보냈습니다)")
-    st.markdown(highlighted(v["masked_text"], v["factors"], v["redaction_map"]), unsafe_allow_html=True)
-
-    st.subheader("조사 결과")
-    actions = [d for d in v["done"] if d["action"] in TOOL_LABELS]
-    if not actions:
-        st.write("조사를 하지 않았습니다.")
-    for d in actions:
-        with st.container(border=True):
-            st.write(screen_text(screen_result_line(d["action"], v), v["redaction_map"]))
-            reason = screen_text(d["reason"], v["redaction_map"])
-            st.caption(f"고른 이유: {reason} · 위험도 {d['level_before']} → {d['level_after']}")
-            envelope = v.get("results", {}).get(d["action"])
-            if envelope:
-                when = envelope["queried_at"] or FIXED_NOTE
-                found = source_links(envelope["sources"], SHOWN_SOURCES, link=d["action"] != "search_web")
-                st.caption(f"조회 시각: {when} · 출처: {found or '없음'}")
+    st.caption(run_line(ss, v))
     company = (v.get("results", {}).get("check_company") or {}).get("result") or {}
     if found := confirmed_line(company):
         st.info(f"확인된 것: {found}. 회사는 있지만 연락한 사람이 그 회사 직원인지는 모릅니다. "
@@ -443,26 +494,85 @@ def result_view(ss) -> None:
         overseas = (v.get("results", {}).get("check_overseas") or {}).get("result") or {}
         page = mofa_page(overseas.get("국가") or v.get("targets", {}).get("country", ""))
         st.warning(f"{TRAVEL_NOTE}: [외교부 해외안전여행]({page})에서 그 나라의 경보 지역을 보세요.")
-    for note in v.get("notes", []):
-        if note != TRAVEL_NOTE:
-            # 국가·도메인 문자열이 링크로 보이지 않게 (2026-12-07 검토). 'HTTP://'처럼 대문자로 쓴 주소도 (2026-12-07 세 번째 검토)
-            st.caption(f"참고: {screen_text(note, {})}")
+    steps, note = first_steps(v["guidance"])
+    if steps:
+        with st.container(border=True):
+            st.markdown("**먼저 할 일** (전체 목록과 근거는 아래 '할 일 전체')")
+            if note:
+                st.caption(note)
+            for row in steps:
+                st.markdown(f"- {step_text(row)}")
+                ask_back_box(row)
 
-    st.subheader("할 일")
-    cell = None
-    for row in v["guidance"]:
-        if row["cell"] != cell:
-            cell = row["cell"]
-            st.markdown(f"**{cell}**")
-        line = f"- {step_text(row)}"
-        if row["sources"]:
-            line += f"  \n  근거: {source_links(row['sources'])}"
-        st.markdown(line)
-        ask_back_box(row)
-    guides_view(v)
+    # 나머지는 탭으로 (2026-12-07 화면 검토: 한 화면에 모두 이어져 길게 내려야 했음)
+    tab_factors, tab_checks, tab_text, tab_steps = st.tabs(["위험 요소", "에이전트가 한 조사", "받은 글", "할 일 전체"])
+    with tab_factors:
+        factors_view(v)
+    with tab_checks:
+        checks_view(v)
+    with tab_text:
+        st.markdown("**받은 글** (색칠한 곳이 근거. 원래 값은 이 화면에서만 보이고 Claude에는 가린 글만 보냈습니다)")
+        st.markdown(highlighted(v["masked_text"], v["factors"], v["redaction_map"]), unsafe_allow_html=True)
+        st.caption(MARK_LEGEND)
+    with tab_steps:
+        cell = None
+        for row in v["guidance"]:
+            if row["cell"] != cell:
+                cell = row["cell"]
+                st.markdown(f"**{cell}**")
+            line = f"- {step_text(row)}"
+            if row["sources"]:
+                line += f"  \n  근거: {source_links(row['sources'])}"
+            st.markdown(line)
+            ask_back_box(row)
+        guides_view(v)
     if st.button("다른 글 확인하기", key="again"):
         ss.phase = "input"
         st.rerun()
+
+
+def factors_view(v: dict) -> None:
+    table = rules.factors()
+    if not v["factors"]:
+        st.write("찾은 위험 요소가 없습니다.")
+    for name, f in v["factors"].items():
+        with st.container(border=True):
+            # 등급과 찾은 곳을 사용자 말로 (2026-12-07 화면 검토: '보통, 찾은 곳: 글·코드'처럼 내부 이름이 보였음)
+            where = "·".join(FROM_WORDS.get(s, s) for s in f["sources"])
+            st.markdown(f"**{name}** ({GRADE_WORDS.get(f['grade'], f['grade'])}, 찾은 곳: {where})")
+            for ev in f["evidence"]:
+                st.write(f"근거: {screen_text(ev, v['redaction_map'])}")
+            if f.get("detail"):
+                st.write(screen_text(f["detail"], v["redaction_map"]))
+            st.caption(f"{table[name]['meaning']} — 공식 근거: {source_links(table[name]['sources'])}")
+            if table[name].get("quote"):  # 법령·공식 안내 문구는 바꾸지 않고 그대로 인용 (기획서 A.2, A.6)
+                st.caption(f"“{table[name]['quote']}”")
+
+
+def checks_view(v: dict) -> None:
+    """에이전트가 고른 조사와 질문을 고른 순서대로, 고른 이유와 위험도 변화와 함께."""
+    actions = [d for d in v["done"] if d["action"] in TOOL_LABELS]
+    if not actions:
+        st.write("조사를 하지 않았습니다.")
+    for i, d in enumerate(actions, 1):
+        with st.container(border=True):
+            st.write(f"{i}. " + screen_text(screen_result_line(d["action"], v), v["redaction_map"]))
+            reason = screen_text(d["reason"], v["redaction_map"])
+            st.caption(f"고른 이유: {reason} · 위험도 {d['level_before']} → {d['level_after']}")
+            envelope = v.get("results", {}).get(d["action"])
+            if envelope:
+                when = envelope["queried_at"] or FIXED_NOTE
+                found = source_links(envelope["sources"], SHOWN_SOURCES, link=d["action"] != "search_web")
+                st.caption(f"조회 시각: {when} · 출처: {found or '없음'}")
+    notes = [n for n in v.get("notes", []) if n != TRAVEL_NOTE]
+    # 국가·도메인 문자열이 링크로 보이지 않게 screen_text (2026-12-07 검토, 세 번째 검토: 'HTTP://'처럼 대문자로 쓴 주소도)
+    for note in (n for n in notes if n.startswith(USER_NOTES)):
+        st.caption(f"참고: {screen_text(note, {})}")
+    other = [n for n in notes if not n.startswith(USER_NOTES)]
+    if other:
+        with st.expander(f"검증 메모 ({len(other)}건)"):
+            for note in other:
+                st.caption(screen_text(note, {}))
 
 
 def ask_back_box(row: dict) -> None:
@@ -522,11 +632,7 @@ def baseline_view(ss) -> None:
         st.error(f"Claude가 답하지 못했습니다 ({why}).")
     else:
         level = answer["위험도"]
-        st.markdown(
-            f"<div style='padding:12px;border-radius:8px;background:{LEVEL_COLORS[level]};color:white'>"
-            f"<b>위험도: {level}</b> &nbsp; (Claude가 정함)</div>",
-            unsafe_allow_html=True,
-        )
+        level_band(level, " <span style='font-size:0.9rem;font-weight:400'>(Claude가 정함)</span>")
         type_line(answer)
         st.subheader("위험 요소와 근거")
         if not answer["위험요소"]:
@@ -589,7 +695,10 @@ fake_banner()
 if problem := rules_problem() or model_problem():
     st.error(problem)
     st.stop()
-if ss.phase == "question":
+if ss.phase == "running":  # 실행이 다시 실행 요청으로 끊긴 경우: 마지막 체크포인트에서 이어 감 (advance)
+    run_graph(ss)
+    st.rerun()
+elif ss.phase == "question":
     question_view(ss)
 elif ss.phase == "done":
     result_view(ss)

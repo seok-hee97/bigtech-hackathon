@@ -126,12 +126,7 @@ def company_name(state: dict) -> str:
     월드잡플러스로 나갔음 (가린 회사 칸은 사람 이름을 빼고 번호를 가린 값, privacy.mask)."""
     given = (state.get("masked_inputs") or {}).get("company", "")
     for value in [given, *state["targets"].get("companies", [])]:
-        # 첫 가린 표시 앞까지를 회사 이름으로 ('가나물류 [이름1] 과장 카톡 [메신저1]' → '가나물류', 2026-12-07 세 번째 검토:
-        # 회사 칸도 이름·메신저를 가리게 되어, 표시만 지우면 '가나물류 과장 카톡'으로 조회했음). 앞이 비면 표시만 지운 전체
-        value = value or ""
-        first = privacy.LABEL.search(value)
-        name = " ".join(value[:first.start()].split()).rstrip("([{（·,:;/- ") if first else ""  # '가나물류 ([링크1: …])'
-        name = name or " ".join(privacy.LABEL.sub(" ", value).split())
+        name = privacy.lookup_name(value or "")
         if name:
             return name
     return ""
@@ -396,7 +391,9 @@ class Tools:
             return FAILED
         full, cut = self.kisa
         key = url_key(url)
-        return "적중" if key in full or any(key.startswith(c) for c in cut) else "없음"
+        # 목록의 약 44%는 호스트만 적힌 줄이라 경로가 붙은 링크는 호스트로도 찾음 (2026-12-07 서비스 검토: 'http://그호스트/login'이 '없음')
+        host = re.split(r"[/?#]", key, maxsplit=1)[0]
+        return "적중" if key in full or host in full or any(key.startswith(c) for c in cut) else "없음"
 
     def rdap_servers(self, budget=no_limit) -> dict[str, str] | None:
         """IANA RDAP 목록 (TLD → 서버). data/rdap/dns.json에 저장하고 하루 한 번 갱신. 갱신에 실패하면 한 시간 동안

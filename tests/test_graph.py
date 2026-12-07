@@ -328,6 +328,11 @@ def test_long_tools_need_enough_time_left():
     assert after_choose({**left_3, **biz_only, "next_action": "check_company"}, cfg) == "respond"
     assert after_choose({"started_at": time.monotonic(), "next_action": "search_web"}, cfg) == "search_web"
     assert after_choose({**left_10, "next_action": "search_web"}, {"configurable": {"time_limit": None}}) == "search_web"
+    # 저장해 둔 결과(고정 결과 모드의 예시)가 있는 조사는 조회하지 않으므로 기다리지 않음 (2026-12-07 서비스 검토)
+    stored = {"configurable": {"time_limit": 40, "fixed_results": {"search_web": {}, "check_company": {}}}}
+    assert after_choose({**left_13, "next_action": "search_web"}, stored) == "search_web"
+    assert after_choose({**left_10, **named, "next_action": "check_company"}, stored) == "check_company"
+    assert after_choose({**left_3, "next_action": "search_web"}, stored) == "respond"  # 5초 미만이면 그래도 끝냄
     assert TOOL_MIN_LEFT["search_web"] > TOOL_MIN_LEFT["check_company"]
 
 

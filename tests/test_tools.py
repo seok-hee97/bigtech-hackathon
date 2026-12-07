@@ -311,6 +311,16 @@ def test_check_url_without_kisa_file(tmp_path):
     assert result["[링크1]"]["KISA"] == "조회 실패" and result["[링크1]"]["등록일수"] > 5000
 
 
+def test_kisa_host_only_rows_match_links_with_a_path(tmp_path):
+    # 목록의 약 44%는 호스트만 적힌 줄 (2026-12-07 서비스 검토: 경로가 붙은 링크는 '없음'이라 '피싱 주소'가 빠졌음)
+    kisa_file(tmp_path, "xnr.bad-job.yachts", "http://other.com/a")
+    t = tools(tmp_path)
+    assert t.kisa_hit("http://xnr.bad-job.yachts/login?id=1") == "적중"
+    assert t.kisa_hit("https://www.xnr.bad-job.yachts") == "적중"
+    assert t.kisa_hit("http://other.com/b") == "없음"  # 경로까지 적힌 줄은 그 경로만
+    assert t.kisa_hit("http://bad-job.yachts/login") == "없음"  # 위 도메인으로 넓히지 않음
+
+
 def test_kisa_file_cp949_and_wrong_columns(tmp_path):
     """받을 2024 파일이 cp949여도 읽고, 열 이름이 다르면 모두 '없음'이 아니라 '조회 실패'."""
     d = tmp_path / "kisa_phishing_url"
@@ -427,6 +437,16 @@ def test_country_lookup():
     # 낱말로는 한국어 이름만, 둘 이상이면 고르지 않음 (다른 나라의 경보로 조회하지 않게)
     for text in ("Atlanta, Georgia", "New Mexico", "Hong Kong, China", "North Korea", "중국 홍콩"):
         assert rules.country(text) is None, text
+    # 한국·국내는 대한민국 (2026-12-07 서비스 검토: '조회 실패'로 '확인 부족'이 되었음). 다른 나라와 함께면 그 나라
+    for text in ("한국", "국내", "South Korea", "대한민국 서울"):
+        assert rules.country(text)["iso2"] == "KR", text
+    assert rules.country("한국 회사, 베트남 근무")["iso2"] == "VN"
+
+
+def test_overseas_check_for_korea_is_level_zero(tmp_path):
+    t = tools(tmp_path, {})
+    result, *_ = t.check_overseas(make_state("서울 근무 안내", {"country": "한국"}), {})
+    assert result["국가"] == "대한민국" and result["단계"] == 0 and t.http.calls == []
 
 
 def test_overseas_result_line():

@@ -287,7 +287,7 @@ def ner_name_ok(view: str, start: int, end: int, company: str = "") -> bool:
     value = view[start:end]
     if not re.fullmatch(r"[가-힣]{2,4}", value) or value in NOT_NAMES:
         return False
-    if company and (value in company or company in value):
+    if company and (value in company or (len(company) >= 2 and company in value)):  # '박' 한 글자 회사가 모든 '박○○'을 풀지 않게
         return False
     if start > 0 and _WORD_CHAR.match(view[start - 1]):
         return False
@@ -575,7 +575,8 @@ def company_people(company: str, names) -> list[str]:
     본문의 같은 이름도 '회사 이름의 일부'라 가리지 않았음."""
     if names is None or not company:
         return []
-    tokens = {m.span(): m.group() for m in re.finditer(r"\S+", company)}
+    # 한글 덩어리마다 (2026-12-07 서비스 검토: 빈칸으로만 나눠 '가나물류(김민수 과장)'의 '김민수'가 낱말 하나로 보이지 않았음)
+    tokens = {m.span(): m.group() for m in re.finditer(r"[가-힣]+", company)}
     out = []
     for start, end in names(company):
         value = tokens.get((start, end))
@@ -584,6 +585,48 @@ def company_people(company: str, names) -> list[str]:
         if value and whole_ok and re.fullmatch(r"[가-힣]{2,4}", value) and value not in NOT_NAMES:
             out.append(value)
     return out
+
+
+_PERSON_IN_FIELD = rf"(?:\s?(?:{'|'.join(TITLES)}))?(?![가-힣])"
+_COMPANY_FORMS = {"주", "주식회사", "유한회사", "합자회사", "재단법인", "사단법인", "학교법인", "사회적협동조합"}
+
+
+def drop_people(company: str, people: list[str]) -> str:
+    """회사 칸에서 사람 이름(과 바로 뒤 호칭)을 빼고, 비게 된 괄호도 뺌: '가나물류(김민수 과장)' → '가나물류'."""
+    for person in people:
+        company = re.sub(rf"(?<![가-힣]){re.escape(person)}{_PERSON_IN_FIELD}", " ", company)
+    company = re.sub(r"[(\[（【]\s*[)\]）】]", " ", company)
+    return " ".join(company.split())
+
+
+def company_core(company: str) -> str:
+    """본문 가리기의 '회사 이름의 일부' 예외에 쓰는 회사 이름 (2026-12-07 서비스 검토). 전에는 회사 칸 전체라, 칸에 함께 적은
+    담당자 이름('가나물류(김민수 과장)', '가나물류 김서연')이 본문에서도 회사 이름의 일부로 보여 가리지 않고 Claude에 갔음.
+    ① 회사 칸을 칸과 같은 규칙으로 가려 보고 첫 가린 표시 앞까지만 (`tools.company_name`과 같음). ② 거기서도 첫 낱말이 아닌
+    한글 3자 낱말이 흔한 성씨로 시작하고 회사 이름 끝이 아니면 사람 이름으로 보고 뺌 (이름 인식이 없을 때: 시험·학습, 모델을
+    불러오지 못한 화면). 회사 칸 자체(조회·Claude에 가는 값)는 바꾸지 않음."""
+    if not company.strip():
+        return ""
+    t = _Masker()
+    value = EMAIL.sub(lambda x: t.put("이메일", x.group().lower(), x.group()), company.strip())
+    shown = t.render(t.words(t.numbers(t.links(value))))
+    first = LABEL.search(shown)
+    core = (shown[:first.start()] if first else shown).rstrip("([{（·,:;/- ")
+    words = [w for w in re.findall(r"[가-힣]+", core) if w not in _COMPANY_FORMS]
+    people = [w for w in words[1:] if len(w) == 3 and w[0] in SURNAMES and w not in NOT_NAMES
+              and not w.endswith(NOT_NAME_ENDINGS)]
+    for person in people:
+        core = re.sub(rf"(?<![가-힣]){re.escape(person)}(?![가-힣])", " ", core)
+    return " ".join(core.split())
+
+
+def lookup_name(value: str) -> str:
+    """가린 회사 값에서 조회·웹 검색에 쓸 회사 이름: 첫 가린 표시 앞까지 ('가나물류 [이름1] 과장 카톡 [메신저1]' → '가나물류',
+    2026-12-07 세 번째 검토: 표시만 지우면 '가나물류 과장 카톡'으로 조회했음). 앞이 비면 표시만 지운 전체에서 호칭은 뺌
+    ('[이름1] 가나물류' → '가나물류', '[이름2] 대표' → 없음. 2026-12-07 서비스 검토: '대표'로 국민연금·월드잡플러스·웹 검색을 했음)."""
+    first = LABEL.search(value)
+    name = " ".join(value[:first.start()].split()).rstrip("([{（·,:;/- ") if first else ""  # '가나물류 ([링크1: …])'
+    return name or " ".join(w for w in LABEL.sub(" ", value).split() if w not in TITLES)
 
 
 def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
@@ -598,16 +641,17 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
               else PRIVATE_USE.sub("", v or "").translate(FULLWIDTH) for k, v in inputs.items()}
     m = _Masker()
     people = company_people(inputs["company"].strip(), names)
-    company = " ".join(t for t in inputs["company"].split() if t not in people)  # 회사 칸에서 사람 이름을 뺀 것
+    company = drop_people(inputs["company"], people)  # 회사 칸에서 사람 이름을 뺀 것
+    core = company_core(company)  # 본문의 '회사 이름의 일부' 예외는 칸에서 이름·번호·호칭 앞까지만
 
     text = SENDER_TAGS.sub("", PRIVATE_USE.sub("", raw_text)).translate(FULLWIDTH)
     m.skip_numbers(" ".join([text, *[x for v in inputs.values() for x in (v if isinstance(v, list) else [v])]]))
     text = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), text)
     text = m.links(text)
     text = m.numbers(text)
-    text = m.words(text, company)
+    text = m.words(text, core)
     if names is not None:
-        text = m.ner_names(text, names, company)
+        text = m.ner_names(text, names, core)
     text_links = [m.shown[ord(c) - _BASE] for c in PRIVATE_USE.findall(text) if m.shown[ord(c) - _BASE].startswith("[링크")]
     masked_text = m.render(text).strip()
 
@@ -618,6 +662,10 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
         value = EMAIL.sub(lambda x: m.put("이메일", x.group().lower(), x.group()), value.strip())
         return m.render(m.words(m.numbers(m.links(value)))).strip()
 
+    # 본문에서 사람 이름으로 가린 낱말은 회사 칸에서도 뺌 (2026-12-07 서비스 검토: 이름 인식이 없으면 '가나물류 김서연'의
+    # '김서연'이 본문에서는 가려져도 회사 이름으로 Claude·국민연금·웹 검색에 갔음)
+    named = {v for k, v in m.redaction_map.items() if k.startswith("[이름")}
+    company = drop_people(company, [w for w in dict.fromkeys(re.findall(r"[가-힣]+", company)) if w in named])
     link_slots = [m.put_link(link) for link in inputs["links"] if link.strip()]
     biz = inputs["biz_no"].strip()
     biz_slot = m.put("사업자", _digits(biz) or biz, _digits(biz) or biz) if biz else ""
@@ -636,7 +684,7 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
         hosts.setdefault(f"[{name}]", host)
     biz_nos = list(dict.fromkeys(k for k in m.redaction_map if k.startswith("[사업자")))
     targets = {
-        "companies": [masked_inputs["company"]] if masked_inputs["company"] else [],
+        "companies": [masked_inputs["company"]] if lookup_name(masked_inputs["company"]) else [],  # 조회할 이름이 있을 때만
         "links": list(hosts),
         "hosts": hosts,
         "biz_nos": biz_nos,
@@ -844,12 +892,57 @@ def result_line(action: str, state: dict) -> str:
     return f"{label}: {r}"
 
 
+# 화면의 진행 표시 (app.run_graph, 2026-12-07 화면 검토: 12~40초 동안 스피너만 돌아 에이전트가 무엇을 하는지 보이지 않았음)
+NODE_WORDS = {"intake": "받은 글과 지금 상황을 확인", "respond": "할 일을 정리"}
+
+
+def progress_line(node: str, update, rmap: dict, last: dict) -> str:
+    """그래프의 단계 하나(stream_mode='updates')를 화면의 한 줄로. 확률·기준값은 적지 않음 (위험도는 규칙이 정함)."""
+    if node == "__interrupt__":
+        return "질문 하나를 준비했습니다"
+    if not isinstance(update, dict):
+        return ""
+    if node == "mask":
+        n = len(update.get("redaction_map") or {})
+        return f"개인정보 가리기: {n}곳을 가림" if n else "개인정보 가리기: 가릴 것 없음"
+    if node == "analyze":
+        a = update.get("analysis")
+        if a is None:
+            return "Claude 분석: 실패 (찾은 것만으로 계속)"
+        return f"Claude 분석: 위험 요소 후보 {len(a.get('위험요소') or [])}개"
+    if node == "verify":
+        return f"근거 확인: 글에서 확인한 위험 요소 {len(update.get('factors') or {})}개"
+    if node == "score":
+        level, before = update.get("level"), last.get("level")
+        last["level"] = level or before
+        if not level or level == before:
+            return ""
+        return f"위험도: {level}" if before is None else f"위험도: {before} → {level}"
+    if node == "choose":
+        action, reason = update.get("next_action"), screen_text(update.get("next_reason") or "", rmap)
+        if action in TOOL_LABELS:
+            return f"다음: {TOOL_LABELS[action]}" + (f" — {reason}" if reason else "")
+        return "조사를 마침" + (f" — {reason}" if reason else "")
+    if node == "ask_user":
+        return "답을 반영함"
+    if node in TOOL_LABELS:
+        return f"{TOOL_LABELS[node]}: 끝"
+    return NODE_WORDS.get(node, "")
+
+
 GRADE_WORDS = {"강": "강한 요소", "보통": "보통 요소", "약함": "약한 요소"}
-FROM_WORDS = {"글": "글", "코드": "코드 계산", "답": "사용자 답", "상황": "고른 상황", "도구": "조사 결과"}
+# 찾은 곳을 사용자 말로 (화면의 위험 요소 카드와 위험도 이유. 2026-12-07 화면 검토: 카드에 '글·코드'가 그대로 보였음)
+FROM_WORDS = {"글": "받은 글", "코드": "자동 계산", "답": "사용자 답", "상황": "고른 상황", "도구": "조사 결과"}
 
 
 def level_line(v: dict) -> str:
-    """위험도를 정한 요소 (기획서 A.3): 강한 요소 '돈 먼저 요구' (근거: '…') → 높음."""
+    """위험도를 정한 요소 (기획서 A.3): 강한 요소 '돈 먼저 요구' (근거: '…') → 높음. 채점 파일과 같은 한 줄."""
+    parts = level_items(v)
+    return ", ".join(parts) + f" → {v['level']}" if parts else ""
+
+
+def level_items(v: dict) -> list[str]:
+    """위험도를 정한 요소를 항목으로 (화면은 목록, level_line은 쉼표로 이음). A2·B가 올렸으면 그 이유를 끝에."""
     parts = []
     for name in v.get("level_reason") or []:
         f = v["factors"][name]
@@ -861,7 +954,7 @@ def level_line(v: dict) -> str:
         parts.append(LOCAL_REASON)
     if parts and v.get("claude_raised"):  # B: Claude 확률로 '낮음'을 '주의'로 올림 (기획서 6.2 'B')
         parts.append(CLAUDE_REASON)
-    return ", ".join(parts) + f" → {v['level']}" if parts else ""
+    return parts
 
 
 def unsure_line(v: dict) -> str:

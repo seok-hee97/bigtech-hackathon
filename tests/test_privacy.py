@@ -439,6 +439,30 @@ def test_company_field_uses_the_same_rules_as_the_text():
     assert company_name({"masked_inputs": {"company": "[이름1] 가나물류"}, "targets": {}}) == "가나물류"
 
 
+def test_name_written_in_the_company_field_is_still_masked_in_the_text():
+    # 2026-12-07 서비스 검토: 회사 칸에 함께 적은 담당자 이름은 본문에서도 '회사 이름의 일부'라 가리지 않고 Claude에 갔음
+    def finder(text):  # 이름 인식 대신: '김민수'·'박민수'만 사람으로 봄
+        return [(text.find(w), text.find(w) + len(w)) for w in ("김민수", "박민수") if w in text]
+
+    out = privacy.mask("담당 김민수 과장입니다", {"company": "가나물류(김민수 과장)"}, names=finder)
+    assert "김민수" not in out["masked_text"] and out["masked_inputs"]["company"] == "가나물류"
+    # 이름 인식이 없어도: 호칭이 붙은 이름은 칸에서 가려지고, 본문에서 이름으로 가린 낱말은 칸에서도 뺌
+    plain = privacy.mask("담당 김민수 과장입니다", {"company": "가나물류(김민수 과장)"})
+    assert "김민수" not in plain["masked_text"] and "김민수" not in plain["masked_inputs"]["company"]
+    plain = privacy.mask("인사팀 김서연 대리입니다", {"company": "가나물류 김서연"})
+    assert "김서연" not in plain["masked_text"] and plain["masked_inputs"]["company"] == "가나물류"
+    # 한 글자 회사가 그 글자로 시작하는 모든 이름을 풀지 않음
+    assert "박민수" not in privacy.mask("박민수 과장입니다", {"company": "박"}, names=finder)["masked_text"]
+    # 회사 이름 자체는 그대로 ('김가네 대표'의 김가네, '(주) 김가네')
+    assert privacy.mask("김가네 대표 직접 면접", {"company": "(주) 김가네"})["masked_text"] == "김가네 대표 직접 면접"
+    # 이름으로 시작하는 회사 칸은 호칭으로 조회하지 않음 ('[이름1] 대표' → 회사 조회 없음)
+    from agent.tools import company_name
+
+    out = privacy.mask("재택 부업", {"company": "김가네 대표"})
+    assert out["masked_inputs"]["company"] == "[이름1] 대표" and out["targets"]["companies"] == []
+    assert company_name({"masked_inputs": out["masked_inputs"], "targets": out["targets"]}) == ""
+
+
 def test_company_field_that_is_only_a_person_name():
     def finder(text):  # 이름 인식 대신: '김민수'와 '한솔물류'를 사람으로 봄
         return [(text.find(w), text.find(w) + len(w)) for w in ("김민수", "한솔물류") if w in text]
@@ -475,3 +499,31 @@ def test_inputs_and_overseas_country_and_hangul_hosts_are_wrapped():
     # 화면에는 감싼 태그가 보이지 않음
     assert "<받은글>" not in privacy.screen_result_line("check_overseas", state)
     assert "<받은글>" not in privacy.screen_result_line("check_url", state)
+
+
+def test_level_items_are_the_parts_of_level_line():
+    from agent.privacy import level_items, level_line
+
+    v = {"level": "높음", "level_reason": ["현금 수거·전달"], "redaction_map": {},
+         "factors": {"현금 수거·전달": {"grade": "강", "sources": ["답"], "evidence": []}}}
+    assert level_items(v) == ["강한 요소 '현금 수거·전달' (사용자 답)"]
+    assert level_line(v) == ", ".join(level_items(v)) + " → 높음"
+
+
+def test_progress_lines_show_the_agent_steps():
+    from agent.privacy import progress_line
+
+    last: dict = {}
+    assert progress_line("mask", {"redaction_map": {"[전화1]": "010"}}, {}, last) == "개인정보 가리기: 1곳을 가림"
+    assert progress_line("analyze", {"analysis": {"위험요소": [1, 2]}}, {}, last) == "Claude 분석: 위험 요소 후보 2개"
+    assert progress_line("analyze", {"analysis": None}, {}, last).startswith("Claude 분석: 실패")
+    assert progress_line("score", {"level": "낮음"}, {}, last) == "위험도: 낮음"
+    assert progress_line("score", {"level": "낮음"}, {}, last) == ""  # 바뀌지 않으면 적지 않음
+    assert progress_line("score", {"level": "주의"}, {}, last) == "위험도: 낮음 → 주의"
+    line = progress_line("choose", {"next_action": "check_url", "next_reason": "[링크1] 확인"},
+                         {"[링크1]": "https://a.example.com"}, last)
+    assert line.startswith("다음: 링크 확인 — ") and "a.example.com" in line and "[링크1]" not in line
+    assert progress_line("choose", {"next_action": None, "next_reason": "열린 조사 없음"}, {}, last) == "조사를 마침 — 열린 조사 없음"
+    assert progress_line("__interrupt__", (), {}, last) == "질문 하나를 준비했습니다"
+    assert progress_line("check_company", {"results": {}}, {}, last) == "회사 확인: 끝"
+    assert progress_line("ask_user", {"answers": {}}, {}, last) == "답을 반영함"

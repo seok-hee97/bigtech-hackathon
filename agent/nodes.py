@@ -306,7 +306,7 @@ def after_choose(state: dict, config: RunnableConfig) -> str:
     if action in (None, "finish") or (action != "ask_user" and over_time(state, config)):
         return "respond"
     left = time_left(state, conf(config))
-    if left is not None and left < tool_min_left(action, state):  # 끝내지 못할 조사는 시작하지 않음
+    if left is not None and left < tool_min_left(action, state, config):  # 끝내지 못할 조사는 시작하지 않음
         return "respond"
     return action
 
@@ -316,13 +316,16 @@ def startable(actions: list[str], state: dict, config: RunnableConfig | None) ->
     left = time_left(state, conf(config))
     if left is None:
         return list(actions)
-    return [a for a in actions if a == "ask_user" or (left >= MIN_LEFT and left >= tool_min_left(a, state))]
+    return [a for a in actions if a == "ask_user" or (left >= MIN_LEFT and left >= tool_min_left(a, state, config))]
 
 
-def tool_min_left(action: str, state: dict) -> float:
+def tool_min_left(action: str, state: dict, config: RunnableConfig | None = None) -> float:
     """조사를 시작하려면 남아 있어야 하는 시간. 회사 확인은 국민연금을 조회할 때(회사 이름이 있을 때)만 12초이고,
     사업자번호만 있으면 국세청 조회(최대 5초)라 MIN_LEFT로 충분함 (2026-12-07 검토: 사업자번호만 있을 때도 12초를 봐서
-    남은 5~12초에 국세청 조회를 건너뛰었음)."""
+    남은 5~12초에 국세청 조회를 건너뛰었음). 저장해 둔 결과(`fixed_results`, 고정 결과 모드의 예시)가 있는 조사는 조회하지
+    않으므로 0초 (2026-12-07 서비스 검토: 예시도 웹 검색 18초를 기다려, Claude가 느리면 조사 카드가 빠질 수 있었음)."""
+    if action in (conf(config).get("fixed_results") or {}):
+        return 0.0
     if action == "check_company" and not (state.get("targets") or {}).get("companies"):
         return 0.0
     return TOOL_MIN_LEFT.get(action, 0.0)

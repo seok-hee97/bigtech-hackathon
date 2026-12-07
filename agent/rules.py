@@ -111,6 +111,8 @@ def country(name: str) -> dict | None:
         for row in countries():
             if word and word in _country_names(row, english=False):
                 found[row["iso2"]] = row
+    if len(found) > 1:  # '한국 회사, 베트남 근무'는 베트남 (한국·국내는 다른 나라와 함께면 근무지가 아님, 2026-12-07)
+        found.pop("KR", None)
     return next(iter(found.values())) if len(found) == 1 else None
 
 

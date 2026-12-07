@@ -36,7 +36,8 @@ def test_example_1_question_then_result(app):
     assert app.session_state.phase == "done"
     page = " ".join(m.value for m in app.markdown)
     assert "위험도: 높음" in page
-    assert "강한 요소 '현금 수거·전달' (사용자 답) → 높음" in page  # 기획서 4.1의 예시 1
+    # 기획서 4.1의 예시 1. 이유는 목록으로 (2026-12-07 화면 검토)
+    assert "이렇게 판단했습니다** → 높음" in page and "- 강한 요소 '현금 수거·전달' (사용자 답)" in page
     assert "거래 중단 및 검증: 현금 수거·전달" in page
     assert "q_courier" not in page and "근거: 질문 “모르는 사람에게서" in page  # 내부 질문 이름은 보이지 않음
     shown = next(m.value for m in app.markdown if "<mark" in m.value)  # 받은 글: 마크다운 기호는 글자 그대로
@@ -173,7 +174,9 @@ def test_text_is_kept_after_error(app, monkeypatch):
     monkeypatch.setattr(agent.nodes, "parse_answer", broken)
     app.multiselect(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
-    assert app.session_state.phase == "input" and "시험 오류" in app.error[0].value
+    # 사용자 문장으로 알리고 예외 원문은 접힌 칸에 (2026-12-07 화면 검토)
+    assert app.session_state.phase == "input" and "다시 확인해 주세요" in app.error[0].value
+    assert "시험 오류" not in app.error[0].value and any("RuntimeError: 시험 오류" in c.value for c in app.code)
     assert app.text_area(key="text").value == EXAMPLES["tune_example_1"]["text"]
     # 2026-12-07 검토: 회사 칸과 상황도 다시 채움 (전에는 글만, 상황이 '연락만 받음'으로 돌아갔음)
     assert app.text_input(key="company").value == EXAMPLES["tune_example_1"]["inputs"]["company"]
@@ -196,6 +199,44 @@ def interrupted_spinner(*args, **kwargs):
     return spin()
 
 
+def interrupted_status(*args, **kwargs):
+    """진행 표시(st.status)를 닫을 때 실행 제어 예외 (interrupted_spinner와 같음, 에이전트는 2026-12-07부터 st.status)."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from streamlit.runtime.scriptrunner_utils.exceptions import StopException
+
+    @contextmanager
+    def box():
+        try:
+            yield SimpleNamespace(write=lambda *a, **k: None, update=lambda *a, **k: None)
+        finally:
+            raise StopException()
+
+    return box()
+
+
+class StatusStoppedOnWrite:
+    """진행 표시에 한 줄을 쓰는 순간 실행 제어 예외: 에이전트가 도는 중간에 버튼을 한 번 더 누른 것처럼."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def write(self, *args, **kwargs):
+        from streamlit.runtime.scriptrunner_utils.exceptions import StopException
+
+        raise StopException()
+
+    def update(self, *args, **kwargs):
+        pass
+
+
 def test_error_survives_second_click_during_wait(app, monkeypatch):
     # 2026-12-07 최종 검토: 오류를 스피너 밖에서 잡아, 스피너를 닫을 때 난 실행 제어 예외가 오류를 덮었음
     # (알림·단계·넣었던 값이 모두 사라지고 빈 입력 화면으로 돌아감)
@@ -209,11 +250,26 @@ def test_error_survives_second_click_during_wait(app, monkeypatch):
         raise RuntimeError("시험 오류")
 
     monkeypatch.setattr(agent.nodes, "parse_answer", broken)
-    monkeypatch.setattr(streamlit, "spinner", interrupted_spinner)
+    monkeypatch.setattr(streamlit, "status", interrupted_status)
     app.multiselect(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     assert app.session_state.phase == "input" and app.session_state.restore_text
-    assert "시험 오류" in app.session_state.error
+    assert "시험 오류" in app.session_state.error_detail and app.session_state.error
+
+
+def test_second_click_during_progress_continues_the_run(app, monkeypatch):
+    # 2026-12-07: 진행을 단계마다 보이면 도는 중간에 끊길 수 있음 → 단계 'running'에서 마지막 체크포인트부터 이어 감
+    import streamlit
+
+    real = streamlit.status
+    app.button(key="example_tune_example_1").click().run()
+    app.checkbox(key="agree").check().run()
+    monkeypatch.setattr(streamlit, "status", StatusStoppedOnWrite)
+    app.button(key="go").click().run()
+    assert app.session_state.phase == "running"
+    monkeypatch.setattr(streamlit, "status", real)
+    app.run()
+    assert app.session_state.phase == "question" and not app.exception and not app.error
 
 
 def test_c_error_survives_second_click_during_wait(app, monkeypatch):
@@ -231,7 +287,7 @@ def test_c_error_survives_second_click_during_wait(app, monkeypatch):
     app.checkbox(key="agree").check().run()
     monkeypatch.setattr(streamlit, "spinner", interrupted_spinner)
     app.button(key="go").click().run()
-    assert app.session_state.phase == "input" and "C 시험 오류" in app.session_state.error
+    assert app.session_state.phase == "input" and "C 시험 오류" in app.session_state.error_detail
 
 
 def test_situations_are_restored_after_error(app, monkeypatch):
@@ -481,7 +537,7 @@ def test_c_mode_error_returns_to_input(monkeypatch):
     at.run()
     submit(at, "tune_example_1")
     assert not at.exception and at.session_state.phase == "input"
-    assert "실행 중 오류: RuntimeError: 깨짐" in at.error[0].value
+    assert "다시 확인해 주세요" in at.error[0].value and any("RuntimeError: 깨짐" in c.value for c in at.code)
 
 
 def test_c_mode_screen_uses_the_map_of_the_c_masking(monkeypatch):
@@ -513,3 +569,68 @@ def test_broken_model_is_reported_on_the_first_screen(monkeypatch):
     at.run()
     assert not at.exception and "KcELECTRA 모델을 읽지 못했습니다" in at.error[0].value
     assert not at.button
+
+
+def test_result_screen_summary_tabs_and_legend(app):
+    # 2026-12-07 화면 검토: 위쪽은 위험도·이유·시간·먼저 할 일, 나머지는 탭. 근거 색은 등급마다, 범례
+    submit(app, "tune_example_1")
+    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "done" and not app.exception
+    assert [t.label for t in app.tabs] == ["위험 요소", "에이전트가 한 조사", "받은 글", "할 일 전체"]
+    captions = " ".join(c.value for c in app.caption)
+    assert "걸린 시간" in captions and "조사 0번 · 질문 1번" in captions  # 예시 1은 질문부터 (답으로 높음)
+    assert "빨강은 강한 요소" in captions
+    page = " ".join(m.value for m in app.markdown)
+    assert "font-size:1.35rem" in page and "찾은 곳: 사용자 답" in page and "찾은 곳: 글" not in page
+    shown = next(m.value for m in app.markdown if "<mark" in m.value)
+    assert "background:#" in shown
+
+
+def test_question_screen_says_why(app):
+    submit(app, "tune_example_1")
+    assert app.session_state.phase == "question"
+    line = next(c.value for c in app.caption if c.value.startswith("묻는 이유:"))
+    assert "지금까지의 위험도:" in line
+
+
+def test_internal_notes_are_folded(app, monkeypatch):
+    # 내부 메모(웹 검색이 버린 주소, 조회 실패의 자세한 이유 등)는 '참고:'로 보이지 않고 '검증 메모'에 접힘
+    import requests
+
+    def offline(*args, **kwargs):
+        raise requests.ConnectionError("시험: 네트워크 없음")
+
+    monkeypatch.setattr(requests.Session, "request", offline)
+    app.text_area(key="text").input("재택 부업 모집. 회사 oo물류. 링크 https://oo-job.example.com 카톡 abc_123").run()
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    while app.session_state.phase == "question":
+        app.button(key="skip").click().run()
+    assert app.session_state.phase == "done" and not app.exception
+    shown = [c.value for c in app.caption if c.value.startswith("참고:")]
+    assert all(c.startswith(("참고: 이름 인식 실패", "참고: 해외 확인:")) for c in shown)
+
+
+def test_example_button_resets_other_inputs(app):
+    # 2026-12-07 화면 검토: 앞에 넣은 링크·사업자번호가 남으면 예시와 입력이 달라져 지어낸 회사·주소를 실제로 조회했음
+    app.text_input(key="links").input("https://other.example.com").run()
+    app.text_input(key="biz_no").input("123-45-67890").run()
+    app.button(key="example_tune_example_2").click().run()
+    assert app.text_input(key="links").value == "" and app.text_input(key="biz_no").value == ""
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    assert app.session_state.tools_mode == "fixed"
+
+
+def test_interrupted_answer_continues_from_checkpoint(app):
+    # 기다리는 동안 다시 누르면 Streamlit이 실행을 끊음: 단계를 'running'으로 두고 다음 실행에서 이어 감 (2026-12-07)
+    from langgraph.types import Command
+
+    submit(app, "tune_example_1")
+    assert app.session_state.phase == "question"
+    app.session_state["pending"] = Command(resume={"buttons": ["현금·물건 전달"], "waited": 1.0})
+    app.session_state["phase"] = "running"
+    app.run()
+    assert app.session_state.phase == "done" and not app.exception
+    assert "위험도: 높음" in " ".join(m.value for m in app.markdown)
