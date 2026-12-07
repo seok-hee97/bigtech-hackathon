@@ -31,7 +31,7 @@ def test_example_1_question_then_result(app):
     submit(app, "tune_example_1")
     assert not app.exception
     assert app.session_state.phase == "question"
-    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     assert app.session_state.phase == "done"
     page = " ".join(m.value for m in app.markdown)
@@ -55,7 +55,7 @@ def test_example_1_question_then_result(app):
 def test_example_2_reaches_question_after_tools(app):
     submit(app, "tune_example_2")
     assert app.session_state.phase == "question"
-    app.multiselect(key="answer_multi").select("해당 없음").run()
+    app.pills(key="answer_multi").select("해당 없음").run()
     app.button(key="answer").click().run()
     page = " ".join(m.value for m in app.markdown)
     assert app.session_state.phase == "done" and "위험도: 주의" in page  # 답으로 요소가 생기지 않음 → 2점
@@ -72,7 +72,7 @@ def test_example_2_reaches_question_after_tools(app):
 
 def test_answer_with_exclusive_button_is_blocked(app):
     submit(app, "tune_example_1")
-    app.multiselect(key="answer_multi").select("현금·물건 전달").select("모르겠음").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").select("모르겠음").run()
     assert app.button(key="answer").disabled
     assert "'모르겠음'는 다른 답과 함께 고를 수 없습니다" in [w.value for w in app.warning]
 
@@ -172,7 +172,7 @@ def test_text_is_kept_after_error(app, monkeypatch):
         raise RuntimeError("시험 오류")
 
     monkeypatch.setattr(agent.nodes, "parse_answer", broken)
-    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     # 사용자 문장으로 알리고 예외 원문은 접힌 칸에 (2026-12-07 화면 검토)
     assert app.session_state.phase == "input" and "다시 확인해 주세요" in app.error[0].value
@@ -251,7 +251,7 @@ def test_error_survives_second_click_during_wait(app, monkeypatch):
 
     monkeypatch.setattr(agent.nodes, "parse_answer", broken)
     monkeypatch.setattr(streamlit, "status", interrupted_status)
-    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     assert app.session_state.phase == "input" and app.session_state.restore_text
     assert "시험 오류" in app.session_state.error_detail and app.session_state.error
@@ -309,7 +309,7 @@ def test_situations_are_restored_after_error(app, monkeypatch):
 def test_question_phase_without_question_goes_to_result(app):
     """기다리는 동안 버튼을 다시 누르면 그래프는 끝났는데 단계가 '질문'에 남아 IndexError로 멈췄음 (2026-12-07 검토)."""
     submit(app, "tune_example_1")
-    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     assert app.session_state.phase == "done"
     app.session_state.phase = "question"  # 다시 누르기로 단계를 정하는 줄이 돌지 않은 상태
@@ -398,11 +398,11 @@ def test_official_guides_shown_when_fetched(monkeypatch, tmp_path):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
     submit(at, "tune_example_1")
-    at.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    at.pills(key="answer_multi").select("현금·물건 전달").run()
     at.button(key="answer").click().run()
     page = " ".join(m.value for m in at.markdown)
     assert "위험도: 높음" in page
-    assert "비슷한 공식 안내" in " ".join(h.value for h in at.subheader)
+    assert "**비슷한 공식 안내 (참고)**" in page
     assert "\\[카드뉴스\\] 현금 수거책 모집 주의](https://a.go.kr/1) — 경찰청" in page
     assert "위험도에는 쓰지 않았고" in " ".join(c.value for c in at.caption)
 
@@ -410,10 +410,10 @@ def test_official_guides_shown_when_fetched(monkeypatch, tmp_path):
 def test_no_guides_section_without_fetched_pages(app, monkeypatch, tmp_path):
     monkeypatch.setenv("RAG_DOCS", str(tmp_path / "없음.jsonl"))
     submit(app, "tune_example_1")
-    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     assert app.session_state.phase == "done"
-    assert "비슷한 공식 안내" not in " ".join(h.value for h in app.subheader)
+    assert "비슷한 공식 안내" not in " ".join(m.value for m in app.markdown)
 
 def test_long_source_list_is_cut_to_three(app, monkeypatch):
     # 실제 웹 검색은 결과 URL을 15개까지 돌려줌: 조사 결과의 출처는 3개만 보이고 나머지는 건수로
@@ -421,7 +421,7 @@ def test_long_source_list_is_cut_to_three(app, monkeypatch):
     urls = [f"https://news{i}.example.com/a" for i in range(5)]
     monkeypatch.setitem(EXAMPLES["tune_example_2"]["fixed_results"]["search_web"], "출처", urls)
     submit(app, "tune_example_2")
-    app.multiselect(key="answer_multi").select("해당 없음").run()
+    app.pills(key="answer_multi").select("해당 없음").run()
     app.button(key="answer").click().run()
     line = next(c.value for c in app.caption if "news0.example.com" in c.value)
     assert "news2.example.com" in line and "news3.example.com" not in line and line.endswith("외 2건")
@@ -435,7 +435,7 @@ def test_previous_text_is_not_put_back_after_other_errors(app):
     # 결과 뒤 '다른 글 확인하기'로 빈 칸이 된 다음, 실행 오류가 아닌 알림(캡처 옮기기 실패, 글 확인)에는
     # 앞 검사의 글을 다시 채우지 않음 (2026-12-06 검토: 그대로 '확인하기'를 누르면 앞 글을 다시 분석함)
     submit(app, "tune_example_1")
-    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     app.button(key="again").click().run()
     assert app.session_state.phase == "input" and not app.text_area(key="text").value
@@ -574,7 +574,7 @@ def test_broken_model_is_reported_on_the_first_screen(monkeypatch):
 def test_result_screen_summary_tabs_and_legend(app):
     # 2026-12-07 화면 검토: 위쪽은 위험도·이유·시간·먼저 할 일, 나머지는 탭. 근거 색은 등급마다, 범례
     submit(app, "tune_example_1")
-    app.multiselect(key="answer_multi").select("현금·물건 전달").run()
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
     app.button(key="answer").click().run()
     assert app.session_state.phase == "done" and not app.exception
     assert [t.label for t in app.tabs] == ["위험 요소", "에이전트가 한 조사", "받은 글", "할 일 전체"]
@@ -634,3 +634,97 @@ def test_interrupted_answer_continues_from_checkpoint(app):
     app.run()
     assert app.session_state.phase == "done" and not app.exception
     assert "위험도: 높음" in " ".join(m.value for m in app.markdown)
+
+
+def test_screen_tidy_question_chips_reasons_and_report_line(app):
+    # 2026-12-07 실제 화면 검토: 예시 단추 이름, 답은 칩, 고른 답이 없으면 답하기를 막음, 조사 카드의 이유는 사용자 말,
+    # 높음의 '먼저 할 일'에 신고 번호, 데이터 출처는 접힘
+    assert "예시 1: 서류 전달 고액 알바 문자" in [b.label for b in app.button]
+    assert "데이터 출처와 모델" in [e.label for e in app.expander]
+    submit(app, "tune_example_1")
+    assert app.session_state.config["configurable"]["fixed_question"] == "q_courier"  # 예시 1은 질문을 정해 둠
+    assert app.button(key="answer").disabled  # 고른 답이 없음 (건너뛰기와 같아짐)
+    app.pills(key="answer_multi").select("현금·물건 전달").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "done" and not app.exception
+    page = " ".join(m.value for m in app.markdown)
+    box = page[page.index("먼저 할 일"):page.index("먼저 할 일") + 600]
+    assert "112" in box and "1394" in box
+
+
+def test_code_reasons_are_in_user_words(app, monkeypatch):
+    # 조사 카드에 '정해진 순서', '고를 것이 하나'가 그대로 보였음 (질문 화면만 바꿔 보였음). 위험도가 같으면 '그대로'
+    monkeypatch.setenv("CHOOSE_MODE", "fixed")
+    app.run()
+    submit(app, "tune_example_2")
+    app.button(key="skip").click().run()
+    reasons = [c.value for c in app.caption if c.value.startswith("고른 이유:")]
+    assert reasons and not any("정해진 순서" in r or "고를 것이 하나" in r for r in reasons)
+    assert any(r.startswith("고른 이유: 정해 둔 순서대로") for r in reasons)
+    assert any(r.startswith("고른 이유: 받은 글에 없는 사실 하나를 알면") for r in reasons)  # 질문
+    assert any("위험도 그대로 (" in r for r in reasons) and not any("낮음 → 낮음" in r for r in reasons)
+
+
+def test_example_2_has_no_fixed_question(app):
+    submit(app, "tune_example_2")
+    assert "fixed_question" not in app.session_state.config["configurable"]
+
+
+def test_progress_has_its_own_screen(app, monkeypatch):
+    # 2026-12-07: 진행 상자가 입력 칸 전체 아래에 나왔음 → 확인하기를 누르면 진행 상자만 있는 화면
+    import streamlit
+
+    app.button(key="example_tune_example_1").click().run()
+    app.checkbox(key="agree").check().run()
+    monkeypatch.setattr(streamlit, "status", StatusStoppedOnWrite)
+    app.button(key="go").click().run()
+    assert app.session_state.phase == "running" and not app.text_area and not app.checkbox
+
+
+def finish_example_1(at, answer="현금·물건 전달"):
+    submit(at, "tune_example_1")
+    at.pills(key="answer_multi").select(answer).run()
+    at.button(key="answer").click().run()
+    assert at.session_state.phase == "done"
+
+
+def test_history_keeps_checks_in_this_window_only(app):
+    # 2026-12-07: 질문과 답을 지난 확인으로 다시 보고 지움 (이 창의 Session State에만, 파일에 쓰지 않음)
+    assert not app.sidebar.markdown  # 첫 화면에는 옆 칸이 없음
+    finish_example_1(app)
+    app.button(key="again").click().run()
+    submit(app, "tune_example_2")
+    app.button(key="skip").click().run()
+    history = app.session_state.history
+    assert len(history) == 2 and app.session_state.phase == "done"
+    first, second = history[1], history[0]  # 새 것이 위
+    side = " ".join(c.value for c in app.sidebar.caption)
+    assert "질문: 모르는 사람에게서 현금이나 물건을 받아" in side and "→ 현금·물건 전달" in side and "→ 건너뜀" in side
+    assert "김민수" not in side  # 옆 칸의 글은 가린 모양
+    app.button(key=f"open_{first['id']}").click().run()
+    assert app.session_state.phase == "done" and "위험도: 높음" in " ".join(m.value for m in app.markdown)
+    app.button(key=f"drop_{second['id']}").click().run()
+    assert [r["id"] for r in app.session_state.history] == [first["id"]] and app.session_state.phase == "done"
+    app.button(key=f"drop_{first['id']}").click().run()  # 보고 있던 확인을 지우면 입력 화면
+    assert app.session_state.history == [] and app.session_state.phase == "input" and not app.exception
+
+
+def test_reanswer_rejudges_from_the_question(app):
+    # 2026-12-07: 결과에서 질문에 다시 답하면 질문을 고른 자리에서 갈라져 그 뒤만 다시 판단 (앞의 분석은 그대로)
+    finish_example_1(app)
+    calls = dict(app.session_state.graph.get_state(app.session_state.config).values["counts"])
+    assert app.button(key="reanswer").disabled  # 새 답을 고르지 않음
+    app.pills(key="reanswer0_multi").select("아니요").run()
+    app.button(key="reanswer").click().run()
+    v = app.session_state.graph.get_state(app.session_state.config).values
+    assert app.session_state.phase == "done" and not app.exception
+    assert v["answers"] == {"q_courier": ["아니요"]} and v["level"] == "주의"
+    assert "위험도: 주의" in " ".join(m.value for m in app.markdown)
+    assert v["counts"]["claude"] >= calls["claude"]  # 앞의 분석 호출은 다시 세지 않고 이어서 셈
+    rec = app.session_state.history[0]
+    assert len(app.session_state.history) == 1 and rec["edited"] == 1
+    assert "다시 답함 1번" in " ".join(m.value for m in app.sidebar.markdown)
+    app.pills(key="reanswer1_multi").select("현금·물건 전달").run()  # 다시 처음 답으로 (칩은 새로)
+    app.button(key="reanswer").click().run()
+    v = app.session_state.graph.get_state(app.session_state.config).values
+    assert v["answers"] == {"q_courier": ["현금·물건 전달"]} and v["level"] == "높음"

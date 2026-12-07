@@ -21,7 +21,7 @@ from agent import ocr, rag, rules, score
 from agent.graph import build, choose_mode, run_config, system_mode
 from agent.models import (EXAMPLES, NER_MODEL, ClaudeFailed, NerFailed, check_image, fake_names, load_claude,
                           load_kcelectra, load_ner)
-from agent.nodes import answer_problem, first_steps
+from agent.nodes import answer_problem, first_steps, question_payload
 from agent.privacy import (FROM_WORDS, GRADE_WORDS, TOOL_LABELS, check_links, confirmed_line, level_items, md_plain,
                            progress_line, screen_result_line, screen_text, unmask, unsure_line)
 from agent.score import TRAVEL_NOTE
@@ -86,6 +86,9 @@ def state():
     ss.setdefault("restore_text", False)
     ss.setdefault("pending", None)  # 그래프에 넣을 값 (처음 입력 또는 질문의 답). 실행이 끊기면 이어 갈 때 씀
     ss.setdefault("elapsed", 0.0)  # 에이전트가 돈 시간 (질문에 답하는 시간은 빼고)
+    ss.setdefault("question", None)  # 이번 확인의 질문 자리 {config, shown_at, elapsed}: 질문에 다시 답할 때 씀
+    ss.setdefault("edited", 0)  # 질문에 다시 답한 횟수
+    ss.setdefault("history", [])  # 지난 확인 (이 창의 Session State에만. 서버·파일에 저장하지 않음)
     return ss
 
 
@@ -141,22 +144,31 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
         set_error(ss, str(e).splitlines()[0] if "validation error" not in str(e) else "함께 고르는 것을 골라 주세요")
         return
     set_error(ss, "")
-    ss.elapsed = 0.0
+    ss.elapsed, ss.question, ss.edited = 0.0, None, 0
     if system_mode() == "C":
         run_baseline(ss, text, inputs, situations)
         return
     # 글과 따로 넣은 입력이 모두 같을 때만 예시의 고정 결과를 씀 (입력을 바꾸면 고정 결과가 맞지 않음, 2026-12-06 코드 검토)
-    example = next((e for e in EXAMPLES.values()
-                    if e["text"] == text.strip() and same_inputs(e["inputs"], inputs)), None)
+    key = next((k for k, e in EXAMPLES.items()
+                if e["text"] == text.strip() and same_inputs(e["inputs"], inputs)), None)
+    example = EXAMPLES.get(key)
     # TOOL_MODE=fixed에서 예시가 아닌 글은 고정 결과가 없어 조사 단계에서 오류로 멈췄음 (2026-12-06 검토) → 그 글만 실제 조회
     ss.tools_mode = "live" if tool_mode() == "fixed" and example is None else tool_mode()
     ss.graph = new_graph(ss.tools_mode)
     # 저장해 둔 결과는 고정 결과 모드에서만 넘김 (도구가 그때만 쓰고, 그 조사는 남은 시간을 따지지 않음: nodes.tool_min_left)
+    # 예시 1은 질문을 정해 둠 (FIXED_QUESTION)
+    extra = {"fixed_question": FIXED_QUESTION[key]} if key in FIXED_QUESTION else {}
     ss.config = run_config(str(uuid.uuid4()),
-                           fixed_results=example["fixed_results"] if example and ss.tools_mode == "fixed" else {})
+                           fixed_results=example["fixed_results"] if example and ss.tools_mode == "fixed" else {}, **extra)
     first = {"raw_text": text, "inputs": inputs, "situations": situations,
              "mode": system_mode(), "choose_mode": choose_mode()}
     advance(ss, first)
+
+
+# 예시 1의 질문 (2026-12-07: 실제 Claude가 유형을 '모름'으로 보면 현금 전달 대신 '돈·통장·신분증' 질문을 해, 같은
+# 예시가 높음·주의로 갈렸음). 예시 글로 알아볼 때만 (nodes.ask_user가 유형 대신 이 질문을 씀)
+FIXED_QUESTION = {"tune_example_1": "q_courier"}
+EXAMPLE_LABELS = {"tune_example_1": "예시 1: 서류 전달 고액 알바 문자", "tune_example_2": "예시 2: 면접 일정 링크 문자"}
 
 
 def same_inputs(a: dict, b: dict) -> bool:
@@ -167,11 +179,10 @@ def same_inputs(a: dict, b: dict) -> bool:
 
 
 def advance(ss, value) -> None:
-    """에이전트를 돌림. 단계를 먼저 'running'으로 두어, 기다리는 동안 버튼을 한 번 더 눌러 Streamlit이 이 실행을 끊고
-    다시 실행해도 마지막 체크포인트에서 이어 감 (run_graph). 2026-12-07 검토: 전에는 스피너를 닫을 때 다시 실행하라는
-    예외(BaseException)가 나 단계가 '질문'에 남았고, 진행을 단계마다 보이면 끊기는 곳이 더 많아짐."""
+    """에이전트를 돌릴 값만 정함. 부른 쪽이 st.rerun()하면 다음 실행이 진행 화면(running_view)에서 돌림 (2026-12-07 화면 검토:
+    진행 상자가 입력 칸 전체 아래에 나와 내려야 보였고, 도는 동안 입력 칸을 고칠 수 있었음). 단계를 'running'으로 두어
+    기다리는 동안 버튼을 한 번 더 눌러 실행이 끊겨도 마지막 체크포인트에서 이어 감 (run_graph)."""
     ss.phase, ss.pending = "running", value
-    run_graph(ss)
 
 
 def resume_value(ss):
@@ -203,15 +214,32 @@ def run_graph(ss) -> None:
             snap = ss.graph.get_state(ss.config)
             if snap.next:
                 ss.phase, ss.shown_at = "question", time.monotonic()
+                ss.question = {"config": snap.config, "shown_at": ss.shown_at, "elapsed": ss.elapsed}
                 status.update(label="하나만 더 물어볼게요", state="complete", expanded=False)
             else:
                 ss.phase = "done"
+                save_history(ss)
                 status.update(label=f"확인을 마쳤습니다 ({ss.elapsed:.0f}초)", state="complete", expanded=False)
         except Exception as e:  # noqa: BLE001 - 화면에서는 멈추지 않고 알림 (고정 결과 없음, 키 없음 등)
             set_error(ss, friendly_error(e), f"{type(e).__name__}: {e}")
             ss.phase = "input"
             ss.restore_text = True  # 질문 화면을 거치면 입력 칸이 비므로 넣었던 값을 다시 채움
             status.update(label="확인하지 못했습니다", state="error", expanded=False)
+
+
+STALE_SLOTS = 40  # 앞 화면의 맨 위 요소 수보다 넉넉히 (입력 화면 약 16, 결과 화면 약 20)
+
+
+def running_view(ss) -> None:
+    """진행 화면: 입력 칸 없이 진행 상자만 (2026-12-07 화면 검토). Streamlit은 실행이 끝날 때까지 앞 화면의 요소를 흐리게
+    남겨 두므로(실제 브라우저에서 입력 칸이 진행 상자 아래에 흐리게 보였음), 진행 상자 아래 자리를 빈 요소로 먼저 덮음."""
+    st.title("구직 사기 검증")
+    box = st.container()
+    for _ in range(STALE_SLOTS):
+        st.empty()
+    with box:
+        run_graph(ss)
+    st.rerun()
 
 
 # C는 시험(EVAL_CONFIG)과 같이 한 번에 30초. 서비스의 8초(LIVE_CONFIG)로는 T1에서 C의 답 180개 중 106개가 8초를 넘어
@@ -287,9 +315,10 @@ def put_transcript(ss, text: str) -> None:
 def input_view(ss) -> None:
     st.title("구직 사기 검증")
     st.caption("받은 구인 글을 넣으면 위험 요소를 찾고, 회사·링크·해외 근무지를 확인한 뒤 할 일을 알려 줍니다.")
-    cols = st.columns(len(EXAMPLES))
-    for col, (key, ex) in zip(cols, EXAMPLES.items()):
-        if col.button(f"예시 {key[-1]} 넣기", key=f"example_{key}"):
+    with st.container(horizontal=True):  # 무슨 글인지 적고 나란히 (2026-12-07 화면 검토: '예시 1 넣기'만 화면 양끝에)
+        for key, ex in EXAMPLES.items():
+            if not st.button(EXAMPLE_LABELS.get(key, f"예시 {key[-1]}"), key=f"example_{key}"):
+                continue
             # 따로 넣을 칸을 모두 예시 값으로 (2026-12-07 화면 검토: 글·회사만 바꿔, 앞에 넣은 링크·사업자번호가 남으면
             # 예시와 입력이 달라져 저장해 둔 결과 대신 지어낸 회사·주소를 실제로 조회했음)
             st.session_state.text = ex["text"]
@@ -369,29 +398,55 @@ def question_view(ss) -> None:
     st.subheader("하나만 더 물어볼게요")
     st.write(q["question"])
     # 왜 묻는지와 지금까지의 위험도 (2026-12-07 화면 검토: 질문 문장만 보였음). 정해진 순서로 고른 때는 이유 문장이 없음
-    reason = v.get("next_reason") or ""
-    why = (screen_text(reason, v.get("redaction_map") or {}) if reason and not CODE_REASON.search(reason)
-           else "받은 글에 없는 사실 하나를 알면 판단이 더 정확해집니다")
+    why = reason_text("ask_user", v.get("next_reason") or "", v.get("redaction_map") or {}) or QUESTION_WHY
     st.caption(f"묻는 이유: {why} · 지금까지의 위험도: {v.get('level', '-')} (답에 따라 바뀔 수 있음)")
-    if q["multi"]:
-        picked = st.multiselect("답 (여러 개 고를 수 있음)", q["buttons"], key="answer_multi", **PICK)
-    else:
-        one = st.radio("답 (하나만)", q["buttons"], index=None, key="answer_one")
-        picked = [one] if one else []
+    picked = answer_pills(q, "answer")
     problem = answer_problem(picked, q)
     if problem:
         st.warning(problem)
-    left, right = st.columns(2)
-    if left.button("답하기", type="primary", key="answer", disabled=bool(problem)):
-        advance(ss, Command(resume={"buttons": picked, "waited": time.monotonic() - ss.shown_at}))
-        st.rerun()
-    if right.button("건너뛰기", key="skip"):
-        advance(ss, Command(resume={"buttons": [], "waited": time.monotonic() - ss.shown_at}))
+    with st.container(horizontal=True):  # 나란히 (2026-12-07 화면 검토: 두 단추가 화면 양끝에)
+        # 고른 답이 없으면 답하기를 막음 (건너뛰기와 같아짐, 2026-12-07 화면 검토)
+        answer = st.button("답하기", type="primary", key="answer", disabled=bool(problem) or not picked)
+        skip = st.button("건너뛰기", key="skip")
+    if answer or skip:
+        advance(ss, Command(resume={"buttons": picked if answer else [], "waited": time.monotonic() - ss.shown_at}))
         st.rerun()
 
 
-# choose가 Claude 없이 정한 이유 (agent/nodes.py): 질문 화면에 '묻는 이유'로 적지 않음
+def answer_pills(q: dict, key: str, label: str = "답") -> list[str]:
+    """답을 칩으로 바로 보이게 (2026-12-07 화면 검토: 드롭다운이라 눌러야 보기가 보였음). 고른 답 목록."""
+    if q["multi"]:
+        return list(st.pills(f"{label} (여러 개 고를 수 있음)", q["buttons"], selection_mode="multi", key=f"{key}_multi") or [])
+    one = st.pills(f"{label} (하나만)", q["buttons"], selection_mode="single", key=f"{key}_one")
+    return [one] if one else []
+
+
+# choose가 Claude 없이 정한 이유 (agent/nodes.py): 그대로 적지 않고 사용자 말로 (reason_text)
 CODE_REASON = re.compile(r"정해진 순서|고를 것이 하나|열린 조사 없음|남은 시간")
+QUESTION_WHY = "받은 글에 없는 사실 하나를 알면 판단이 더 정확해집니다"
+
+
+def reason_text(action: str, reason: str, rmap: dict) -> str:
+    """고른 이유. Claude가 적은 이유는 그대로(가린 표시는 되살림), 코드가 정한 이유는 사용자 말로 (2026-12-07 화면 검토:
+    조사 카드에 '고를 것이 하나'가 그대로 보였음. 질문 화면은 이미 바꿔 보였음)."""
+    if not reason:
+        return ""
+    if not CODE_REASON.search(reason):
+        return screen_text(reason, rmap)
+    if action == "ask_user":
+        return QUESTION_WHY
+    if "남은 시간" in reason:
+        return "남은 시간 안에 끝낼 수 있는 조사"
+    if "고를 것이 하나" in reason:
+        return "지금 할 수 있는 조사가 이것 하나"
+    return "정해 둔 순서대로"
+
+
+def level_change(before: str | None, after: str) -> str:
+    """조사 카드의 위험도 변화. 같으면 '그대로' (2026-12-07 화면 검토: '낮음 → 낮음')."""
+    if before is None:
+        return f"위험도 {after}"
+    return f"위험도 그대로 ({after})" if before == after else f"위험도 {before} → {after}"
 
 
 # ── 결과 ─────────────────────────────────────────────────
@@ -458,7 +513,8 @@ def level_band(level: str, extra: str = "") -> None:
     """위험도 띠. 글자를 크게 (2026-12-07 화면 검토: '주의'의 주황(#ef6c00)과 흰 글자는 대비 3.1:1이라 보통 글자의 4.5:1에
     못 미침. 굵은 1.35rem(약 22px)은 큰 글자라 3:1이면 됨). 점수는 적지 않음 (같은 2점이 강한 요소가 있으면 높음, 없으면 주의)."""
     st.markdown(f"<div style='padding:12px 16px;border-radius:8px;background:{LEVEL_COLORS[level]};color:white;"
-                f"font-size:1.35rem;font-weight:700'>위험도: {level}{extra}</div>", unsafe_allow_html=True)
+                f"font-size:1.35rem;font-weight:700;margin-bottom:0.75rem'>위험도: {level}{extra}</div>",
+                unsafe_allow_html=True)
 
 
 # 결과에 따로 보이는 메모: 이름이 규칙으로만 가려졌는지, 나라 이름을 어떻게 읽었는지. 그 밖의 메모(웹 검색이 버린 주소,
@@ -494,7 +550,7 @@ def result_view(ss) -> None:
         overseas = (v.get("results", {}).get("check_overseas") or {}).get("result") or {}
         page = mofa_page(overseas.get("국가") or v.get("targets", {}).get("country", ""))
         st.warning(f"{TRAVEL_NOTE}: [외교부 해외안전여행]({page})에서 그 나라의 경보 지역을 보세요.")
-    steps, note = first_steps(v["guidance"])
+    steps, note = first_steps(v["guidance"], level=level)  # 높음이면 112·1394 신고 줄이 상자에 꼭 들어감
     if steps:
         with st.container(border=True):
             st.markdown("**먼저 할 일** (전체 목록과 근거는 아래 '할 일 전체')")
@@ -512,8 +568,8 @@ def result_view(ss) -> None:
         checks_view(v)
     with tab_text:
         st.markdown("**받은 글** (색칠한 곳이 근거. 원래 값은 이 화면에서만 보이고 Claude에는 가린 글만 보냈습니다)")
+        st.caption(MARK_LEGEND)  # 글 위에 (2026-12-07 화면 검토: 글 바로 아래에 붙어 글의 일부처럼 보였음)
         st.markdown(highlighted(v["masked_text"], v["factors"], v["redaction_map"]), unsafe_allow_html=True)
-        st.caption(MARK_LEGEND)
     with tab_steps:
         cell = None
         for row in v["guidance"]:
@@ -526,9 +582,44 @@ def result_view(ss) -> None:
             st.markdown(line)
             ask_back_box(row)
         guides_view(v)
+    reanswer_view(ss, v)
     if st.button("다른 글 확인하기", key="again"):
         ss.phase = "input"
         st.rerun()
+
+
+def reanswer_view(ss, v: dict) -> None:
+    """질문에 다시 답하기 (2026-12-07). 질문을 고른 자리에서 갈라져 나와 새 답으로 그 뒤만 다시 판단합니다: 앞의 분석·조사는
+    그대로 쓰고(Claude·조회를 다시 부르지 않음), 답 뒤의 조사는 새로 함. 남은 시간은 처음 질문을 보였을 때와 같음."""
+    if not ss.question or not v.get("answers"):
+        return
+    qid, old = next(iter(v["answers"].items()))
+    q = question_payload("", qid)
+    with st.expander("질문에 다시 답하기 (답을 바꾸면 그 뒤를 다시 판단합니다)"):
+        st.write(q["question"])
+        st.caption(f"지금 답: {', '.join(old) or '건너뜀'}")
+        picked = answer_pills(q, f"reanswer{ss.edited}", "새 답")  # 다시 답한 뒤에는 새 칩 (앞의 고름이 남지 않게)
+        problem = answer_problem(picked, q)
+        if problem:
+            st.warning(problem)
+        same = sorted(picked) == sorted(old)
+        if st.button("이 답으로 다시 판단", key="reanswer", disabled=bool(problem) or not picked or same):
+            branch(ss)
+            ss.edited += 1
+            advance(ss, Command(resume={"buttons": picked, "waited": 0.0}))
+            st.rerun()
+
+
+def branch(ss) -> None:
+    """질문을 고른 체크포인트에서 새 가지를 만들고 질문에서 멈춤 (LangGraph update_state). 그 체크포인트에 바로 새 답을 넣으면
+    저장된 앞의 답이 다시 쓰여, 먼저 같은 자리에서 갈라져 나옴. 질문을 보인 뒤 지난 시간은 기다린 시간(waited)에 더해
+    남은 시간이 처음 질문 때와 같게. 질문 노드는 API를 부르지 않음."""
+    base = ss.question["config"]
+    waited = (ss.graph.get_state(base).values.get("waited") or 0.0) + time.monotonic() - ss.question["shown_at"]
+    fork = ss.graph.update_state(base, {"waited": waited}, as_node="choose")
+    for _ in ss.graph.stream(None, fork, stream_mode="updates"):
+        pass
+    ss.elapsed = ss.question["elapsed"]  # 걸린 시간도 질문 때부터 다시 셈
 
 
 def factors_view(v: dict) -> None:
@@ -557,8 +648,8 @@ def checks_view(v: dict) -> None:
     for i, d in enumerate(actions, 1):
         with st.container(border=True):
             st.write(f"{i}. " + screen_text(screen_result_line(d["action"], v), v["redaction_map"]))
-            reason = screen_text(d["reason"], v["redaction_map"])
-            st.caption(f"고른 이유: {reason} · 위험도 {d['level_before']} → {d['level_after']}")
+            reason = reason_text(d["action"], d["reason"], v["redaction_map"]) or "-"
+            st.caption(f"고른 이유: {reason} · {level_change(d['level_before'], d['level_after'])}")
             envelope = v.get("results", {}).get(d["action"])
             if envelope:
                 when = envelope["queried_at"] or FIXED_NOTE
@@ -603,7 +694,7 @@ def guides_view(v: dict) -> None:
     found = index.search(v["masked_text"], kind=(v.get("analysis") or {}).get("유형"))
     if not found:
         return
-    st.subheader("비슷한 공식 안내 (참고)")
+    st.markdown("**비슷한 공식 안내 (참고)**")  # 참고 자료라 할 일 칸 제목과 같은 크기 (2026-12-07 화면 검토)
     st.caption("추정한 유형과 같은 주제이거나 받은 글과 글자가 비슷한 공공기관 예방 안내입니다. "
                "위험도에는 쓰지 않았고, 아래 글은 원문 그대로의 짧은 발췌입니다.")
     for g in found:
@@ -649,10 +740,84 @@ def baseline_view(ss) -> None:
 
 def footer() -> None:
     st.divider()
-    st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() in LOCAL_MODES else "")
-               + (f" {NER_SOURCES}" if name_model() is not None else ""))
+    with st.expander("데이터 출처와 모델"):  # 모든 화면 아래의 긴 문단을 접음 (2026-12-07 화면 검토)
+        st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() in LOCAL_MODES else "")
+                   + (f" {NER_SOURCES}" if name_model() is not None else ""))
     st.caption("이 결과는 법률 자문이 아닙니다. 법률 상담은 132(대한법률구조공단), 급하면 112, "
                "사기 상담은 1394(피싱안심SOS)로 연락하세요.")
+
+
+# ── 지난 확인 (2026-12-07) ─────────────────────────────────
+
+HISTORY_LIMIT = 20
+
+
+def thread_of(config: dict | None) -> str:
+    return ((config or {}).get("configurable") or {}).get("thread_id", "")
+
+
+def save_history(ss) -> None:
+    """끝난 확인을 '지난 확인' 맨 위에 (다시 답했으면 같은 칸을 고침). 이 창의 Session State에만 두고 서버·파일에 저장하지
+    않음 (입력 화면의 동의: '받은 글은 저장하지 않습니다'). 그래프를 함께 두어 다시 보거나 질문에 다시 답할 수 있음."""
+    rid = thread_of(ss.config)
+    rec = next((r for r in ss.history if r["id"] == rid), None)
+    if rec is None:
+        rec = {"id": rid, "at": time.strftime("%H:%M")}
+        ss.history.insert(0, rec)
+        del ss.history[HISTORY_LIMIT:]
+    rec.update(graph=ss.graph, config=ss.config, tools_mode=ss.get("tools_mode"), elapsed=ss.elapsed,
+               question=ss.question, edited=ss.edited)
+
+
+def open_record(ss, rec: dict) -> None:
+    ss.graph, ss.config, ss.tools_mode = rec["graph"], rec["config"], rec["tools_mode"]
+    ss.elapsed, ss.question, ss.edited = rec["elapsed"], rec["question"], rec["edited"]
+    ss.phase = "done"
+
+
+def drop_record(ss, rec: dict) -> None:
+    ss.history.remove(rec)
+    if thread_of(ss.config) == rec["id"]:  # 보고 있던 확인이면 입력 화면으로 (그래프도 놓아 메모리에서 지움)
+        ss.graph, ss.config, ss.question, ss.phase = None, None, None, "input"
+
+
+def qa_lines(v: dict) -> list[str]:
+    questions = rules.questions()
+    return [f"질문: {questions[qid]['question'] if qid in questions else qid} → {', '.join(picked) or '건너뜀'}"
+            for qid, picked in (v.get("answers") or {}).items()]
+
+
+def history_view(ss, busy: bool = False) -> None:
+    """옆 칸의 '지난 확인': 위험도, 시각, 가린 글 앞부분, 질문과 답. 보기·삭제 (질문에 다시 답하기는 결과 화면에서).
+    busy(진행 중)이면 단추를 막음 (누르면 도는 실행이 끊김. 그리지 않으면 옆 칸이 흐리게 남음)."""
+    if not ss.history:  # 첫 화면에는 옆 칸을 열지 않음
+        return
+    with st.sidebar:
+        st.subheader("지난 확인")
+        st.caption("이 창에서 확인한 글과 질문·답입니다. 서버나 파일에 저장하지 않아, 새로고침하거나 창을 닫으면 사라집니다. "
+                   "글은 가린 모양으로 보입니다.")
+        showing = thread_of(ss.config) if ss.phase == "done" else ""
+        for rec in list(ss.history):
+            v = rec["graph"].get_state(rec["config"]).values
+            with st.container(border=True):
+                head = f"**{v.get('level', '-')}** · {rec['at']}"
+                head += f" · 다시 답함 {rec['edited']}번" if rec["edited"] else ""
+                st.markdown(head + (" · 보는 중" if rec["id"] == showing else ""))
+                text = " ".join((v.get("masked_text") or "").split())
+                st.caption(md_plain(text[:60] + ("…" if len(text) > 60 else "")))
+                for line in qa_lines(v):
+                    st.caption(md_plain(line))
+                with st.container(horizontal=True):
+                    if st.button("보기", key=f"open_{rec['id']}", disabled=busy or rec["id"] == showing):
+                        open_record(ss, rec)
+                        st.rerun()
+                    if st.button("삭제", key=f"drop_{rec['id']}", disabled=busy):
+                        drop_record(ss, rec)
+                        st.rerun()
+        if st.button("모두 삭제", key="drop_all", disabled=busy):
+            for rec in list(ss.history):
+                drop_record(ss, rec)
+            st.rerun()
 
 
 # 받은 글(가리기 전 원문, 번호표의 원래 값)이 State에 있으므로 화면에서는 LangSmith 추적을 늘 끔 (2026-12-07 검토:
@@ -695,9 +860,9 @@ fake_banner()
 if problem := rules_problem() or model_problem():
     st.error(problem)
     st.stop()
-if ss.phase == "running":  # 실행이 다시 실행 요청으로 끊긴 경우: 마지막 체크포인트에서 이어 감 (advance)
-    run_graph(ss)
-    st.rerun()
+history_view(ss, busy=ss.phase == "running")
+if ss.phase == "running":  # 확인하기·답하기 뒤, 또는 실행이 다시 실행 요청으로 끊긴 경우: 마지막 체크포인트에서 이어 감
+    running_view(ss)
 elif ss.phase == "question":
     question_view(ss)
 elif ss.phase == "done":

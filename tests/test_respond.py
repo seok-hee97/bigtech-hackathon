@@ -137,3 +137,20 @@ def test_ask_back_only_when_low_and_no_company():
     assert cells(sent) == ["안내: 낮음의 예방 조치", "긴급: 개인정보를 보냄", ask, "추가 확인 사항"]
     assert rules.ask_back().startswith("안녕하세요") and "#" not in rules.ask_back()
 
+
+
+def test_first_steps_add_a_report_line_when_high():
+    # 2026-12-07 화면 검토: 예시 1의 높음에서 '먼저 할 일'에 신고 번호가 없었음 (할 일 전체에만)
+    rows = build_guidance([{"name": "연락만 받음"}], "높음", "현금 수거·전달", [])
+    high, _ = first_steps(rows, level="높음")
+    assert any(c["id"] in ("police", "counterscam") for r in high for c in r["contacts"])
+    plain, _ = first_steps(rows)
+    assert len(plain) == len(high) - 1  # 위험도를 넘기지 않으면 그대로
+    assert first_steps(rows, level="주의")[0] == plain  # 높음에서만 더함
+
+
+def test_question_payload_by_qid():
+    from agent.nodes import question_payload
+
+    assert question_payload("모름", "q_courier")["qid"] == "q_courier"  # 예시 1의 정한 질문
+    assert question_payload("모름")["qid"] == "q_unknown" and question_payload("모름", "없는질문")["qid"] == "q_unknown"

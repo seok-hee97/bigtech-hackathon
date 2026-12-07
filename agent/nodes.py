@@ -184,8 +184,10 @@ class Nodes:
         return node
 
     def ask_user(self, state: dict, config: RunnableConfig) -> dict:
-        """유형에 맞는 질문 1개로 멈춤 (명세 6.6). interrupt 앞에서 API를 부르거나 State를 바꾸지 않음."""
-        q = question_payload((state.get("analysis") or {}).get("유형") or "모름")
+        """유형에 맞는 질문 1개로 멈춤 (명세 6.6). interrupt 앞에서 API를 부르거나 State를 바꾸지 않음.
+        설정의 fixed_question(화면의 예시 1)이 있으면 그 질문 (2026-12-07: 실제 Claude가 유형을 '모름'으로 보면 예시 1이
+        현금 전달 대신 다른 질문을 해 시연마다 결과가 달랐음)."""
+        q = question_payload((state.get("analysis") or {}).get("유형") or "모름", conf(config).get("fixed_question", ""))
         picked, waited = parse_answer(interrupt(q), q)
         return {"answers": {q["qid"]: picked}, "waited": state.get("waited", 0.0) + waited}
 
@@ -371,14 +373,18 @@ def build_guidance(situations: list[dict], level: str, type_: str, missing: list
             if not r.get("country") or r["country"] == iso]
 
 
-def first_steps(guidance: list[dict], limit: int = 3) -> tuple[list[dict], str]:
+REPORT_CONTACTS = ("police", "counterscam")  # 112, 1394
+
+
+def first_steps(guidance: list[dict], limit: int = 3, level: str = "") -> tuple[list[dict], str]:
     """결과 화면 맨 위의 '먼저 할 일': 칸마다 첫 줄을 build_guidance의 순서(급한 것 먼저)대로 limit칸까지.
 
     긴급 칸의 첫 줄에 연락처가 없으면 그 칸에서 연락처가 있는 첫 줄(112·은행 신고)도 함께 보임. '돈을 보냄 (일·수익)'의
     첫 줄은 '추가 입금을 멈추기'이고 거래정지 요청은 둘째 줄이라, 첫 줄만 보이면 가장 급한 신고가 상자에서 빠졌음
     (2026-12-06 코드 검토). '낮음의 예방 조치' 안내는 할 일이 아니라 아래 긴급 대응을 읽는 법이라 따로 돌려주고,
     '확인하지 못한 것' 줄은 뺌. 전에는 할 일이 위험 요소·받은 글·조사 결과 아래에 있어 두세 화면을 내려야 보였음
-    (2026-12-06 화면 검토)."""
+    (2026-12-06 화면 검토). 높음인데 고른 줄에 연락처가 없으면 112·1394 신고 줄을 하나 더 (2026-12-07 화면 검토: 예시 1의
+    높음에서 상자에 신고 번호가 없고 '할 일 전체'에만 있었음)."""
     note = next((r["step"] for r in guidance if r["cell"] == NOTE_LOW), "")
     rows = [r for r in guidance if r["cell"] != NOTE_LOW and not r["step"].startswith("확인하지 못한 것: ")]
     cells = list(dict.fromkeys(r["cell"] for r in rows))[:limit]
@@ -388,6 +394,8 @@ def first_steps(guidance: list[dict], limit: int = 3) -> tuple[list[dict], str]:
         out.append(in_cell[0])
         if cell.startswith("긴급:") and not in_cell[0]["contacts"]:
             out += [r for r in in_cell if r["contacts"]][:1]
+    if level == Level.HIGH and not any(r["contacts"] for r in out):
+        out += [r for r in rows if any(c.get("id") in REPORT_CONTACTS for c in r["contacts"])][:1]
     return out, note
 
 
@@ -451,8 +459,8 @@ def unchecked(state: dict, tool_mode: str) -> list[str]:
     return out
 
 
-def question_payload(type_: str) -> dict:
-    q = rules.question_for(type_)
+def question_payload(type_: str, qid: str = "") -> dict:
+    q = rules.questions()[qid] if qid in rules.questions() else rules.question_for(type_)
     return {
         "qid": q["qid"],
         "question": q["question"],
