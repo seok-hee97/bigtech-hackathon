@@ -2,7 +2,7 @@
 
 받은 채용공고·문자·메신저 대화·링크를 넣으면, 에이전트가 회사·링크·근무지를 공공 데이터로 확인하고 **위험도, 근거와 출처, 상황별 대응 절차**를 보여 줍니다.
 
-설계와 평가: [기획서](docs/project_plan.md) · 구현: [구현 상세 명세](docs/implementation_spec.md)
+설계와 평가: [기획서](docs/project_plan.md) · 구현: [구현 상세 명세](docs/implementation_spec.md) · 발표: [발표 자료](docs/last.pdf)
 
 ## 한눈에
 
