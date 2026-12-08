@@ -160,7 +160,7 @@ data/       데이터 출처와 받는 방법 (data/README.md)
 |---|---|
 | [youth-job-scam-kcelectra](https://huggingface.co/cycloevan/youth-job-scam-kcelectra) | KcELECTRA, 기준값 |
 | [youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | 가린 학습·조정·시험 글, 합성 글, 원본 |
-| [youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | 시험 글, 결과와 사례별 기록 |
+| [youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | 시험 글, 결과와 사례별 기록 (Gemma 4 결과는 `gemma/`) |
 
 라이선스: 코드 Apache-2.0, 데이터·모델·평가 결과 CC BY-NC 4.0. 출처는 [data/README.md](data/README.md).
 
