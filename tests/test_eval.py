@@ -371,6 +371,50 @@ def test_out_folders_and_meta(tmp_path):
             write_meta(tmp_path / "o", other)
 
 
+def test_meta_names_a_non_claude_model(tmp_path, monkeypatch):
+    # 2026-12-07: Gemma·GPT로 돈 기록이 Claude 폴더에 섞이지 않게 run.json에 모델을 적음. Claude는 예전 run.json 그대로
+    import json
+
+    from eval.run import write_meta
+
+    meta = {"set": "t2", "fake": False, "thresholds": {}}
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
+    write_meta(tmp_path / "c", meta)
+    assert json.loads((tmp_path / "c" / "run.json").read_text(encoding="utf-8")) == meta
+    monkeypatch.setenv("LLM_PROVIDER", "gemma")
+    monkeypatch.setenv("GEMMA_MODEL", "gemma4:e2b")
+    monkeypatch.delenv("GEMMA_TEMPERATURE", raising=False)
+    with pytest.raises(SystemExit, match="다른 설정"):
+        write_meta(tmp_path / "c", meta)
+    write_meta(tmp_path / "g", meta)
+    assert json.loads((tmp_path / "g" / "run.json").read_text(encoding="utf-8"))["llm"] == "gemma:gemma4:e2b"
+    monkeypatch.setenv("GEMMA_TEMPERATURE", "0")  # 온도를 정하면 적어 기본 온도의 폴더와 섞이지 않게 (2026-12-08)
+    with pytest.raises(SystemExit, match="다른 설정"):
+        write_meta(tmp_path / "g", meta)
+    write_meta(tmp_path / "g0", meta)
+    assert json.loads((tmp_path / "g0" / "run.json").read_text(encoding="utf-8"))["temperature"] == 0
+    monkeypatch.delenv("GEMMA_TEMPERATURE")
+    write_meta(tmp_path / "f", {**meta, "fake": True})  # 가짜 모델이면 적지 않음
+    assert "llm" not in json.loads((tmp_path / "f" / "run.json").read_text(encoding="utf-8"))
+
+
+def test_wait_option_changes_waits_and_meta(tmp_path, monkeypatch):
+    # --wait (2026-12-08): 느린 로컬 모델의 시간 초과가 정확도로 섞이지 않게. 주면 run.json에 적어 30초 기록과 섞이지 않음
+    import json
+
+    from eval import run as R
+
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
+    assert R.WAIT is None and R.wait_conf() == {}
+    monkeypatch.setattr(R, "WAIT", 90.0)
+    assert R.wait_conf() == {"claude_timeout": 90.0, "analyze_timeout": 90.0}
+    R.write_meta(tmp_path / "w", {"set": "t2", "fake": False, "thresholds": {}})
+    assert json.loads((tmp_path / "w" / "run.json").read_text(encoding="utf-8"))["wait"] == 90.0
+    monkeypatch.setattr(R, "WAIT", None)
+    with pytest.raises(SystemExit, match="다른 설정"):
+        R.write_meta(tmp_path / "w", {"set": "t2", "fake": False, "thresholds": {}})
+
+
 def test_fake_models_in_env_stop_real_runs(monkeypatch):
     from eval import run as R
 
@@ -1801,3 +1845,13 @@ def test_signal_only_report(tmp_path, monkeypatch):
     # Claude 점수가 없는 폴더는 '아직 없음'
     (folder / "a2" / "prob_claude.json").unlink()
     assert "absent" in SG.run([folder], tmp_path / "out2", local=Local())["sets"][0]["rows"]["claude"]
+
+
+def test_a2_table_names_the_model_that_ran():
+    # 2026-12-08: Gemma로 돈 폴더도 'C: Claude만'으로 보였음 → run.json의 llm으로 C 행과 묶음 이름에 적음
+    from eval.a2 import llm_label
+
+    assert llm_label({}) == "Claude" and llm_label({"llm": ""}) == "Claude"
+    assert llm_label({"llm": "gemma:gemma4:e2b-it-qat"}) == "Gemma 4 gemma4:e2b-it-qat"
+    assert llm_label({"llm": "gpt:gpt-5.4-mini"}) == "GPT gpt-5.4-mini"
+    assert llm_label({"llm": "gemma:gemma4:e4b-it-qat", "temperature": 0.0}) == "Gemma 4 gemma4:e4b-it-qat (온도 0)"

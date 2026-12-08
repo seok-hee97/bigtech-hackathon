@@ -121,7 +121,7 @@ class Nodes:
         out["counts"] = {"claude": calls}
         if state.get("mode") in LOCAL_MODES and self.kcelectra is not None:
             # 학습·시험 글처럼 규칙으로만 가린 글의 확률 (2026-12-07 세 번째 검토: 서비스는 이름 인식으로 더 가린 글을 넣어, 학습 글과 모양이
-            # 달랐음. 시험은 이름 인식 없이 돌아 같음). 이 글은 노트북 안에서만 쓰고 Claude에 보내거나 State에 넣지 않음
+            # 달랐음. 시험은 이름 인식 없이 돌아 같음). 이 글은 서비스 안에서만 쓰고 언어 모델에 보내거나 State에 넣지 않음
             model_text = privacy.mask(state["raw_text"], state["inputs"])["masked_text"]
             try:
                 out["prob"] = float(self.kcelectra.prob(model_text))

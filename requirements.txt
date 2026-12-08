@@ -1,11 +1,11 @@
 # 청년 구직 사기 탐지·검증 에이전트
 # Python 3.11. 버전은 docs/project_plan.md 4.3 기술 스택과 같습니다.
 #
-# 노트북 (서비스·시연)과 RunPod (학습) 모두: pip install -r requirements.txt
-#   학습 반복은 torch로 직접 씁니다 (train/kcelectra.py). 노트북에서는 학습하지 않습니다.
+# 서비스와 학습 모두: pip install -r requirements.txt
+#   학습 반복은 torch로 직접 씁니다 (train/kcelectra.py). 서비스에서는 학습하지 않습니다.
 #
-# pip로 깔지 않는 것: Ollama와 Gemma 4 모델. RunPod에서 합성 글을 만들 때(Gemma 4 31B)와, 서비스의 언어 모델을
-#   로컬 Gemma 4로 고를 때(LLM_PROVIDER=gemma, 노트북은 gemma4:e2b)만 씀. https://ollama.com 에서 깔고 ollama pull.
+# pip로 깔지 않는 것: Ollama와 Gemma 4 모델. 학습용 합성 글을 만들 때(Gemma 4 31B)와, 서비스의 언어 모델을
+#   로컬 Gemma 4로 고를 때(LLM_PROVIDER=gemma, gemma4:e4b-it-qat)만 씀. https://ollama.com 에서 깔고 ollama pull.
 # 키는 .env에 둡니다 (.env.example 참고).
 
 # 에이전트
@@ -22,7 +22,7 @@ langchain-ollama==1.2.0
 transformers==5.17.0
 torch==2.14.1
 
-# 캡처 글 옮기기 (노트북 안, macOS만). 다른 컴퓨터에서는 깔리지 않고 화면은 Claude로 옮기기만 보임
+# 캡처 글 옮기기 (로컬, macOS만). 다른 컴퓨터에서는 깔리지 않고 화면은 언어 모델로 옮기기만 보임
 pyobjc-framework-Vision==13.1 ; sys_platform == "darwin"
 
 # TF-IDF: 공식 안내 찾기(RAG, 선택). 학습 때 TF-IDF + 로지스틱 회귀를 참고 값으로만 적음 (비교 기준 아님, 기획서 6.1)

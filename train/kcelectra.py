@@ -1,6 +1,6 @@
-"""KcELECTRA 학습 (TF-IDF + 로지스틱 회귀는 참고 값으로만 함께 학습 (기획서 6.1, 부록 D 7단계). **RunPod에서만 돌립니다.**
+"""KcELECTRA 학습 (TF-IDF + 로지스틱 회귀는 참고 값으로만 함께 학습 (기획서 6.1, 부록 D 7단계). **학습 환경에서만 돌립니다.**
 
-읽는 것 (모두 가린 글. RunPod에는 가린 글만 올림, 부록 D.1):
+읽는 것 (모두 가린 글. 학습 환경에는 가린 글만 올림, 부록 D.1):
   data/processed/{train,tune,test}.jsonl   train/split.py가 만든 공개 데이터
   data/synthetic/synth.jsonl               train/synth.py가 만든 합성 글 (있으면 학습 쪽에만)
   data/synthetic/extra.jsonl               추가 학습용 헷갈리는 정상 글 (--extra, 있으면 학습 쪽에만. check_extra.csv를 사람이 모두 표시)
@@ -8,15 +8,15 @@
                                            check_laworder.csv를 모두 표시, train/laworder_extra.py)
   data/upload/normal50.jsonl               팀이 쓴 정상 50건을 가린 것 (기준값에만, 학습에 넣지 않음)
   data/upload/refs.json                    시나리오·조정 글과 새 시험 글(hard_eval)을 가린 것, T1 정상 글의 기관 이름 (--final에서 빼는 데만)
-  data/upload/은 노트북에서 `--prepare`로 만듭니다 (data/eval/의 원래 글을 서비스와 같은 mask로 가림).
+  data/upload/은 로컬에서 `--prepare`로 만듭니다 (data/eval/의 원래 글을 서비스와 같은 mask로 가림).
 
-쓰는 것 (노트북의 models/로 옮김):
+쓰는 것 (로컬의 models/로 옮김):
   models/kcelectra/       모델과 토크나이저
   models/tfidf.joblib     참고 값만 (기획서 6.1: 비교 기준으로 쓰지 않음)
   models/threshold.json   {"kcelectra": 기준값, "tfidf": 기준값}
   models/report.json      설정, 건수(쪽마다 '출처:라벨'), 시험 쪽·T2의 재현율과 오경보율, 정상 글의 확률 분포
 
-python -m train.kcelectra --prepare  # 노트북: 팀이 쓴 글을 가려 data/upload/에 (RunPod에 올림)
+python -m train.kcelectra --prepare  # 로컬: 팀이 쓴 글을 가려 data/upload/에 (학습 환경에 올림)
 python -m train.kcelectra            # 1차 (시나리오 전)
 python -m train.kcelectra --final    # 최종: 시나리오·조정 글과 85% 이상 비슷한 학습 글, T1에 쓴 잡알리오 기관의 공고를 뺌
 python -m train.kcelectra --final --laworder-extra --out models/candidate-2026-12-07-laworder   # 추가 학습 2 (6.1)
@@ -87,10 +87,10 @@ def same_inst(a: str, b: str) -> bool:
 
 
 def prepare(data: Path = DATA) -> dict:
-    """노트북에서: 팀이 쓴 정상 50건과 시나리오·조정 글을 서비스의 mask로 가려 data/upload/에 적음.
+    """로컬에서: 팀이 쓴 정상 50건과 시나리오·조정 글을 서비스의 mask로 가려 data/upload/에 적음.
 
     기준값은 서비스처럼 가린 글로 정해야 하고(전화번호·메신저 ID가 그대로면 모양이 다름, 5장 전처리 4),
-    RunPod에는 가린 글만 올립니다 (부록 D.1). 원래 글(data/eval/)은 노트북에만 둡니다.
+    학습 환경에는 가린 글만 올립니다 (부록 D.1). 원래 글(data/eval/)은 로컬에만 둡니다.
     """
     normal = [{"id": r["id"], "text": mask(r["text"])["masked_text"]} for r in read_jsonl(data / "eval" / "normal50.jsonl")]
     t1 = [{"id": s["id"], "text": mask(s["text"], s.get("inputs"))["masked_text"]}
@@ -171,7 +171,7 @@ def gather(final: bool, data: Path = DATA, extra_laworder: bool = False) -> tupl
         scen, insts = loaded.get("texts", []), set(loaded.get("t1_insts", []))
         if not scen:
             raise SystemExit("--final인데 data/upload/refs.json에 시나리오가 없습니다 "
-                             "(노트북에서 8단계 시나리오를 쓴 뒤 python -m train.kcelectra --prepare)")
+                             "(로컬에서 8단계 시나리오를 쓴 뒤 python -m train.kcelectra --prepare)")
         refs += scen
         before = len(sets["train"])
         sets["train"] = [r for r in sets["train"]
@@ -221,11 +221,11 @@ def train_ids(sets: dict[str, list[dict]]) -> str:
 
 
 def check_retrain(models: Path = MODELS, data: Path = DATA, prob=None) -> dict:
-    """노트북: 팀 확인으로 시나리오·정상 50건을 고치고 --prepare를 다시 한 뒤, 최종 학습을 다시 해야 하는지.
+    """로컬: 팀 확인으로 시나리오·정상 50건을 고치고 --prepare를 다시 한 뒤, 최종 학습을 다시 해야 하는지.
 
     학습 쪽 글(85% 이상 비슷한 글, T1 정상 기관의 잡알리오 공고를 뺀 뒤)이 학습 때와 같으면 같은 모델이 나오므로
-    다시 학습하지 않아도 됨. 기준값은 정상 50건에 따라 바뀌므로 지금 모델로 노트북에서 다시 계산해 저장된 값과 비교
-    (노트북 CPU의 확률은 RunPod 값과 2.7e-8 안에서 같음, 2026-12-06). report.json에 train_ids가 없으면(그 전에 학습)
+    다시 학습하지 않아도 됨. 기준값은 정상 50건에 따라 바뀌므로 지금 모델로 로컬에서 다시 계산해 저장된 값과 비교
+    (로컬 CPU의 확률은 학습 환경 값과 2.7e-8 안에서 같음, 2026-12-06). report.json에 train_ids가 없으면(그 전에 학습)
     빠진 건수·출처별 건수로 비교."""
     from agent.models import load_threshold
 
@@ -300,7 +300,7 @@ def fit_kcelectra(rows: list[dict], base: str = BASE_MODEL, cfg: dict = CONFIG):
     random.seed(cfg["seed"])
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device != "cuda":
-        raise SystemExit("GPU가 없습니다. KcELECTRA 학습은 RunPod에서만 합니다")
+        raise SystemExit("GPU가 없습니다. KcELECTRA 학습은 학습 환경에서만 합니다")
     tok = AutoTokenizer.from_pretrained(base)
     model = AutoModelForSequenceClassification.from_pretrained(base, num_labels=2).to(device)
 
@@ -368,9 +368,9 @@ def main() -> None:
     import joblib
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--prepare", action="store_true", help="노트북: 팀이 쓴 글을 가려 data/upload/에 (학습 안 함)")
+    parser.add_argument("--prepare", action="store_true", help="로컬: 팀이 쓴 글을 가려 data/upload/에 (학습 안 함)")
     parser.add_argument("--check", action="store_true",
-                        help="노트북: --prepare 뒤 최종 학습을 다시 해야 하는지 (학습 글과 기준값을 학습 때와 비교)")
+                        help="로컬: --prepare 뒤 최종 학습을 다시 해야 하는지 (학습 글과 기준값을 학습 때와 비교)")
     parser.add_argument("--final", action="store_true")
     parser.add_argument("--laworder-extra", action="store_true",
                         help="Law&Order 다른 분류의 구인·계좌 매입 글을 학습 쪽에 (추가 학습 2, train/laworder_extra.py)")
@@ -391,9 +391,9 @@ def main() -> None:
         if r["same_train"] and r["same_threshold"]:
             print("다시 학습하지 않아도 됩니다")
             return
-        raise SystemExit("RunPod에서 final을 다시 합니다 (README '학습': --prepare 뒤 bundle을 올리고 final, back)"
+        raise SystemExit("학습 환경에서 final을 다시 합니다 (README '학습': --prepare 뒤 bundle을 올리고 final, back)"
                          if not r["same_train"] else
-                         "학습 글은 같고 기준값만 다릅니다 (정상 50건이 바뀜). RunPod에서 final을 다시 하거나, "
+                         "학습 글은 같고 기준값만 다릅니다 (정상 50건이 바뀜). 학습 환경에서 final을 다시 하거나, "
                          "팀이 정해 models/threshold.json의 kcelectra를 위 값으로 바꿉니다")
 
     sets, removed = gather(args.final, extra_laworder=args.laworder_extra)
@@ -403,7 +403,7 @@ def main() -> None:
     if not sets["normal50"]:
         print("주의: 팀이 쓴 정상 50건이 없어 조정 쪽 정상만으로 기준값을 정합니다 (1차만 허용)")
         if args.final:
-            raise SystemExit("--final에는 data/upload/normal50.jsonl이 필요합니다 (노트북에서 --prepare)")
+            raise SystemExit("--final에는 data/upload/normal50.jsonl이 필요합니다 (로컬에서 --prepare)")
     if not removed["synthetic"]:
         print("주의: 합성 글 없이 학습합니다 (정상 쪽이 공문 말투뿐이라 모델이 약할 수 있음. 6.1)")
     args.out.mkdir(parents=True, exist_ok=True)

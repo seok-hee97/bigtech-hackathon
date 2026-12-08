@@ -1,4 +1,4 @@
-"""노트북: 추가 학습한 KcELECTRA를 백업한 모델과 비교 (학습하지 않음, 추론만. 2026-12-06 검토 뒤 준비).
+"""로컬: 추가 학습한 KcELECTRA를 백업한 모델과 비교 (학습하지 않음, 추론만. 2026-12-06 검토 뒤 준비).
 
 python -m train.compare                                    # 이전: models/backup-2026-12-06, 새: models
 python -m train.compare --old models/backup-2026-12-06 --new models

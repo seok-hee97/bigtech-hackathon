@@ -203,6 +203,160 @@ def test_llm_settings(monkeypatch):
     assert M.Claude()._llm("analyze", timeout=30).reasoning_effort == "medium"
 
 
+# ── 언어 모델 고르기: Claude, GPT, 로컬 Gemma 4 (LLM_PROVIDER, 2026-12-07) ──
+
+
+@pytest.fixture
+def no_env(monkeypatch):
+    """.env를 읽지 않고 이 시험의 값만."""
+    monkeypatch.setattr(M, "load_dotenv", lambda *_: None)
+    for name in ("FAKE_MODELS", "GPT_MODEL", "GEMMA_MODEL", "OLLAMA_URL", "GEMMA_TEMPERATURE"):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_llm_provider_picks_the_model(no_env):
+    no_env.delenv("LLM_PROVIDER", raising=False)
+    assert M.llm_provider() == "claude" and type(M.load_claude()) is M.Claude  # 비우면 Claude
+    no_env.setenv("LLM_PROVIDER", "GPT")
+    gpt = M.load_claude()
+    assert type(gpt) is M.Gpt and gpt.model == M.GPT_MODEL == M.llm_model() and gpt.can_search
+    no_env.setenv("GPT_MODEL", "gpt-5.4-nano")
+    assert M.load_claude().model == "gpt-5.4-nano"
+    no_env.setenv("LLM_PROVIDER", "gemma")
+    gemma = M.load_claude()
+    assert type(gemma) is M.Gemma and gemma.model == M.GEMMA_MODEL and not gemma.can_search
+    assert gemma.url == M.OLLAMA_URL and M.llm_name() == "Gemma 4" and M.llm_local()
+    no_env.setenv("GEMMA_MODEL", "gemma4:e2b-it-qat")
+    no_env.setenv("OLLAMA_URL", "http://127.0.0.1:9")
+    assert M.load_claude().model == "gemma4:e2b-it-qat" and M.load_claude().url == "http://127.0.0.1:9"
+    no_env.setenv("FAKE_MODELS", "claude")  # 가짜는 어느 모델이든
+    assert isinstance(M.load_claude(), M.FakeClaude)
+    no_env.delenv("FAKE_MODELS")
+    no_env.setenv("LLM_PROVIDER", "gemini")
+    with pytest.raises(ValueError, match="LLM_PROVIDER"):
+        M.load_claude()
+    assert [M.llm_name(p) for p in M.PROVIDERS] == ["Claude", "GPT", "Gemma 4"]
+    assert not M.llm_local("claude") and not M.llm_local("gpt")
+
+
+def test_gpt_and_gemma_settings(no_env):
+    no_env.setenv("OPENAI_API_KEY", "test")
+    llm = M.Gpt()._llm("choose", timeout=8)
+    assert llm.model_name == M.GPT_MODEL and llm.reasoning_effort == "low" and llm.max_tokens == 1000
+    assert llm.request_timeout == 8 and llm.max_retries == 0  # 다시 시도는 _structured가 셈
+    assert M.Gpt()._llm("analyze", timeout=30).reasoning_effort == "medium"
+    local = M.Gemma()._llm("analyze", timeout=15)
+    assert local.model == M.GEMMA_MODEL and local.reasoning is False and local.num_predict == 4000
+    assert local.num_ctx == M.GEMMA_CTX and local.client_kwargs == {"timeout": 15} and local.base_url == M.OLLAMA_URL
+    assert local.temperature is None  # 비우면 보내지 않음 (모델 기본값)
+
+
+def test_gemma_temperature(no_env):
+    # 2026-12-08: 온도를 낮춘 시험용. 0~2의 숫자만
+    no_env.setenv("GEMMA_TEMPERATURE", "0")
+    assert M.gemma_temperature() == 0 and M.Gemma()._llm("analyze", timeout=15).temperature == 0
+    for bad in ("낮게", "3", "-1"):
+        no_env.setenv("GEMMA_TEMPERATURE", bad)
+        with pytest.raises(ValueError, match="GEMMA_TEMPERATURE"):
+            M.gemma_temperature()
+
+
+def test_gemma_waits_longer_for_capture(no_env):
+    # 2026-12-08: 긴 공고 캡처를 옮기는 데 30초를 넘겨, Gemma만 기본 대기가 김 (화면은 대기를 넘기지 않음)
+    seen = []
+    gemma = M.Gemma()
+    no_env.setattr(gemma, "_structured", lambda call, schema, system, user, timeout: seen.append(timeout))
+    gemma.transcribe(b"\x89PNG\r\n\x1a\n" + b"0" * 100, "image/png")
+    assert seen == [M.GEMMA_TRANSCRIBE_TIMEOUT] and M.GEMMA_TRANSCRIBE_TIMEOUT > M.TRANSCRIBE_TIMEOUT
+
+
+def _with(model, monkeypatch, outs):
+    runnable = _Runnable(outs)
+    monkeypatch.setattr(model, "_llm", lambda *a, **k: _LLM(runnable))
+    return model, runnable
+
+
+class _Meta:
+    def __init__(self, **meta):
+        self.response_metadata = meta
+
+
+def _ok_meta(**meta):
+    return {"raw": _Meta(**meta), "parsed": Analysis.model_validate(EX1["analysis"]), "parsing_error": None}
+
+
+def test_gpt_failures_are_claude_failed(no_env):
+    import httpx
+    import openai
+
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    gpt, _ = _with(M.Gpt(), no_env, [openai.APITimeoutError(request), _ok_meta(finish_reason="stop")])
+    assert gpt.analyze("x", timeout=8).calls == 2
+    gpt, _ = _with(M.Gpt(), no_env, [openai.APIConnectionError(request=request)] * 2)
+    with pytest.raises(M.ClaudeFailed, match="API 오류"):
+        gpt.analyze("x", timeout=8)
+    gpt, runnable = _with(M.Gpt(), no_env, [_ok_meta(finish_reason="length"), _ok_meta()])
+    with pytest.raises(M.ClaudeFailed, match="max_tokens") as e:  # 다시 해도 같아 바로 실패
+        gpt.analyze("x", timeout=8)
+    assert e.value.calls == 1 and runnable.n == 1
+    gpt, _ = _with(M.Gpt(), no_env, [_ok_meta(finish_reason="content_filter"), _ok_meta(finish_reason="stop")])
+    assert gpt.analyze("x", timeout=8).calls == 2  # 거절은 한 번 다시
+
+
+def test_gemma_failures_are_claude_failed(no_env):
+    import httpx
+    import ollama
+
+    gemma, _ = _with(M.Gemma(), no_env, [httpx.ReadTimeout("느림"), _ok_meta(done_reason="stop")])
+    assert gemma.analyze("x", timeout=8).calls == 2
+    gemma, _ = _with(M.Gemma(), no_env, [ConnectionError("Ollama 꺼짐")] * 2)  # ollama가 내는 연결 실패
+    with pytest.raises(M.ClaudeFailed, match=r"API 오류 \(ConnectionError\)"):
+        gemma.analyze("x", timeout=8)
+    gemma, _ = _with(M.Gemma(), no_env, [ollama.ResponseError("model not found")] * 2)
+    with pytest.raises(M.ClaudeFailed, match="ResponseError"):
+        gemma.analyze("x", timeout=8)
+    gemma, runnable = _with(M.Gemma(), no_env, [_ok_meta(done_reason="length")])
+    with pytest.raises(M.ClaudeFailed, match="max_tokens"):
+        gemma.analyze("x", timeout=8)
+    with pytest.raises(M.ClaudeFailed, match="웹 검색") as e:  # 웹 검색 도구가 없음: 부르지 않고 실패
+        M.Gemma().search("회사 이름: ○○전자", timeout=8)
+    assert e.value.calls == 0
+
+
+def test_gpt_and_gemma_send_images_as_data_url(no_env):
+    for model in (M.Gpt(), M.Gemma()):
+        blocks = model._image(b"\x89PNG", "image/png")
+        assert blocks[0] == {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}}
+    assert M.Claude()._image(b"\x89PNG", "image/png")[0]["type"] == "image"  # Claude는 그대로
+
+
+def test_b_threshold_of_other_models_falls_back_to_claude(no_env):
+    # GPT·Gemma로 정한 기준값이 없으면 Claude로 정한 값 (참고용)
+    assert M.Gpt().score_threshold == M.Gemma().score_threshold == M.Claude().score_threshold
+    assert M.Claude().score_threshold == float(rules.score_config()["claude_score"]["threshold"])
+
+
+def test_parse_gpt_search():
+    content = [
+        {"type": "reasoning", "id": "r1"},
+        {"type": "web_search_call", "id": "w1", "status": "completed",
+         "action": {"type": "search", "query": "q", "sources": [
+             {"type": "url", "url": "https://oo.co.kr/recruit?utm_source=openai"},
+             {"type": "url", "url": "https://news.example.com/a?id=3&utm_source=openai"}]}},
+        {"type": "text", "text": "찾음", "annotations": [
+            {"type": "url_citation", "url": "https://oo.co.kr/recruit?utm_source=openai", "title": "○○전자 채용"}]},
+    ]
+    text, sources = M.parse_gpt_search(content, "찾음")
+    assert text == "찾음" and sources == [{"url": "https://oo.co.kr/recruit", "title": "○○전자 채용"},
+                                          {"url": "https://news.example.com/a?id=3", "title": ""}]
+    failed = [{"type": "web_search_call", "id": "w2", "status": "failed"}]
+    with pytest.raises(M.ClaudeFailed, match="웹 검색 오류"):
+        M.parse_gpt_search(failed, "")
+    assert M.parse_gpt_search(content + failed, "찾음")[1] == sources  # 앞 검색이 끝났으면 그 결과로
+    assert M.strip_tracking("https://a.kr/x?utm_source=openai") == "https://a.kr/x"
+
+
 def test_parse_search():
     content = [
         {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "q"}},

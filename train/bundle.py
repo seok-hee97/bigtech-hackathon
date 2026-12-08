@@ -1,14 +1,14 @@
-"""RunPod에 올리고 받는 묶음 (기획서 부록 D.1의 '지키는 것', README '학습').
+"""학습 환경에 올리고 받는 묶음 (기획서 부록 D.1의 '지키는 것', README '학습').
 
-저장소가 비공개라 RunPod에서 git clone 대신 이 묶음 하나를 올립니다. 올리는 것은 git이 관리하는 코드와
+학습할 때는 저장소가 비공개라 학습 환경에서 git clone 대신 이 묶음 하나를 올립니다. 올리는 것은 git이 관리하는 코드와
 아래의 가린 데이터뿐이고, 원래 글(data/laworder, data/jobalio, data/eval 등)과 .env는 넣지 않습니다.
 
-  올림 (노트북 → RunPod): git 파일(data/split/ 포함) + data/processed/, data/upload/, data/cards.jsonl,
+  올림 (로컬 → 학습 환경): git 파일(data/split/ 포함) + data/processed/, data/upload/, data/cards.jsonl,
                           data/synthetic/ (만든 합성 글과 사람이 표시한 check.csv, 있으면)
-  받음 (RunPod → 노트북): data/synthetic/, models/
+  받음 (학습 환경 → 로컬): data/synthetic/, models/
 
-python -m train.bundle            # 노트북: data/bundle/runpod_upload.tar.gz
-python -m train.bundle --back     # RunPod: data/bundle/runpod_back.tar.gz
+python -m train.bundle            # 로컬: data/bundle/runpod_upload.tar.gz
+python -m train.bundle --back     # 학습 환경: data/bundle/runpod_back.tar.gz
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def pack(names: list[str], out: Path, root: Path = ROOT) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--back", action="store_true", help="RunPod에서: 합성 글과 모델을 노트북으로 가져갈 묶음")
+    parser.add_argument("--back", action="store_true", help="학습 환경에서: 합성 글과 모델을 로컬으로 가져갈 묶음")
     args = parser.parse_args()
     if args.back:
         names = files_under(BACK)

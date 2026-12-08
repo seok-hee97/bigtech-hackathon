@@ -134,9 +134,11 @@ def test_level_line_has_grade_and_evidence():
     assert level_line({"level": "낮음", "level_reason": [], "factors": {}, "redaction_map": {}}) == ""
 
 
-def test_level_line_names_local_model_when_a2_raised():
+def test_level_line_names_local_model_when_a2_raised(monkeypatch):
     # A2: 로컬 모델이 '낮음'을 '주의'로 올리면 요소 뒤에 따로 적음 (공식 출처가 아님을 보이게, 기획서 6.2)
     from agent.privacy import level_line
+
+    monkeypatch.setenv("LLM_PROVIDER", "claude")  # .env가 다른 모델이어도 같게
 
     v = {"level": "주의", "level_reason": ["회사 정보 숨김"], "redaction_map": {}, "local_raised": True,
          "factors": {"회사 정보 숨김": {"grade": "약함", "sources": ["코드"], "evidence": ["회사 이름·사업자번호·주소 없음"]}}}
@@ -146,6 +148,8 @@ def test_level_line_names_local_model_when_a2_raised():
     # B: Claude 확률로 올리면 'Claude 판단 참고'로 따로 적음 (기획서 6.2 'B')
     w = {**v, "local_raised": False, "claude_raised": True}
     assert level_line(w).endswith("(Claude 판단 참고) → 주의") and "로컬 모델" not in level_line(w)
+    monkeypatch.setenv("LLM_PROVIDER", "gpt")  # 고른 언어 모델의 이름 (2026-12-07)
+    assert level_line(w).endswith("(GPT 판단 참고) → 주의")
 
 
 def test_unsure_line_names_what_was_not_checked():
@@ -510,13 +514,16 @@ def test_level_items_are_the_parts_of_level_line():
     assert level_line(v) == ", ".join(level_items(v)) + " → 높음"
 
 
-def test_progress_lines_show_the_agent_steps():
+def test_progress_lines_show_the_agent_steps(monkeypatch):
     from agent.privacy import progress_line
 
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
     last: dict = {}
     assert progress_line("mask", {"redaction_map": {"[전화1]": "010"}}, {}, last) == "개인정보 가리기: 1곳을 가림"
     assert progress_line("analyze", {"analysis": {"위험요소": [1, 2]}}, {}, last) == "Claude 분석: 위험 요소 후보 2개"
     assert progress_line("analyze", {"analysis": None}, {}, last).startswith("Claude 분석: 실패")
+    monkeypatch.setenv("LLM_PROVIDER", "gemma")
+    assert progress_line("analyze", {"analysis": {"위험요소": []}}, {}, {}) == "Gemma 4 분석: 위험 요소 후보 0개"
     assert progress_line("score", {"level": "낮음"}, {}, last) == "위험도: 낮음"
     assert progress_line("score", {"level": "낮음"}, {}, last) == ""  # 바뀌지 않으면 적지 않음
     assert progress_line("score", {"level": "주의"}, {}, last) == "위험도: 낮음 → 주의"

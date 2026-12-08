@@ -21,6 +21,10 @@ from agent.tools import Tools
 # 사기 글이었음. 서비스의 8초로는 두 번 모두 넘으면 분석 실패로 '확인 부족'이 됨). 두 번 물어도 30초라 40초 한도 안
 LIVE_CONFIG = {"time_limit": 40, "claude_timeout": 8, "analyze_timeout": 15, "pay_check": True}  # 서비스 (명세 3.4)
 EVAL_CONFIG = {"time_limit": None, "claude_timeout": 30, "analyze_timeout": 30, "pay_check": True}  # 시험
+# 로컬 Gemma 4 (LLM_PROVIDER=gemma, 2026-12-08)는 사기 글 분석이 15초를 자주 넘김. T2 사기 20건, 다른 일 없이:
+# e4b-it-qat 중간 22.8초·상위 10% 33.1초·최대 50.7초 (17건이 15초 넘음), e2b-it-qat 14.3·25.7·31.6초 (9건). 정상 글은 둘 다 15초 안.
+# 15초면 두 번 다 넘겨 분석 실패('확인 부족')가 되므로 이 모델에만 대기와 한도를 늘림 (Claude·GPT는 LIVE_CONFIG 그대로)
+LOCAL_LLM_CONFIG = {"time_limit": 90, "claude_timeout": 20, "analyze_timeout": 60}
 
 
 def build(claude=None, kcelectra=None, tools: Tools | None = None, checkpointer=None, ner=None,
@@ -47,6 +51,13 @@ def build(claude=None, kcelectra=None, tools: Tools | None = None, checkpointer=
         g.add_edge(name, "score")
     g.add_edge("respond", END)
     return g.compile(checkpointer=checkpointer if checkpointer is not None else InMemorySaver())
+
+
+def service_waits() -> dict:
+    """서비스(화면)의 대기: 진짜 로컬 Gemma 4면 LOCAL_LLM_CONFIG, 아니면 없음 (LIVE_CONFIG 그대로). 가짜 모델은 그대로."""
+    from agent.models import fake_names, llm_provider
+
+    return dict(LOCAL_LLM_CONFIG) if llm_provider() == "gemma" and "claude" not in fake_names() else {}
 
 
 def run_config(thread_id: str, live: bool = True, **extra) -> dict:

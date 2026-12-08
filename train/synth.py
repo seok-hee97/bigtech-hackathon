@@ -1,4 +1,4 @@
-"""합성 글 만들기 (기획서 부록 B.3, 부록 D 7단계). **RunPod에서 Ollama + Gemma 4로만 돌립니다.**
+"""합성 글 만들기 (기획서 부록 B.3, 부록 D 7단계). **학습 환경에서 Ollama + Gemma 4로만 돌립니다.**
 
 Claude가 만든 글은 학습에 쓰지 않습니다 (6.1). 합성 글은 KcELECTRA 학습 쪽에만 들어갑니다.
 
@@ -17,7 +17,7 @@ python -m train.synth --model gemma4:31b --restart --first 100   # 카드·문�
 python -m train.synth --model gemma4:31b --extra      # 추가 학습 (2026-12-06 검토 뒤 준비): 헷갈리는 정상 100건을 따로
                                                         # → 사람이 check_extra.csv를 모두 표시 (600건의 계획은 그대로)
 '틀림'으로 표시한 글은 학습에서 뺍니다 (train/kcelectra.py). 카드가 바뀌면 만든 글의 계획과 달라지므로 --restart로 다시 만듭니다.
-모델 이름은 RunPod에서 `ollama list`로 확인합니다.
+모델 이름은 학습 환경에서 `ollama list`로 확인합니다.
 """
 
 from __future__ import annotations

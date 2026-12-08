@@ -2,7 +2,7 @@
 
 공개 데이터(Law&Order 구인구직 문자, 잡알리오 공고)를 가린 뒤 묶고, 처음에 한 번만
 학습 80 / 조정 10 / 시험 10으로 나눕니다. 글 ID만 data/split/에 적고(git에 올림),
-가린 글은 data/processed/에 적습니다(git에 올리지 않음, RunPod에 올리는 것).
+가린 글은 data/processed/에 적습니다(git에 올리지 않음, 학습 환경에 올리는 것).
 
 - 묶음: mask 뒤 group_key가 같은 글. 한 묶음에서 최대 3건 (전처리 3)
 - 나누는 단위: 묶음끼리 group_key가 85% 이상 비슷하면 한 덩이 (rapidfuzz fuzz.ratio).

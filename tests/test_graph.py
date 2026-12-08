@@ -65,6 +65,27 @@ def test_example_1_end_to_end():
     assert claude.choices[0] == ["check_company", "search_web", "ask_user", "finish"]
 
 
+class NoSearch(Spy):
+    """웹 검색 도구가 없는 모델 (로컬 Gemma 4)."""
+
+    can_search = False
+
+
+def test_model_without_web_search_does_not_choose_it():
+    # 2026-12-07: Gemma 4는 웹 검색이 없어 고르면 늘 '조회 실패'('낮음' → '확인 부족'). 저장해 둔 결과가 없으면 고를 것에서 빼고
+    # '확인하지 못한 것'에 남김. 저장해 둔 결과(시연 예시)가 있으면 그대로 씀
+    no_stored = {**EX1, "fixed_results": {"check_company": EX1["fixed_results"]["check_company"]}}
+    graph, cfg, start, claude = make(no_stored, claude=NoSearch())
+    graph.invoke(start, cfg)
+    assert claude.choices[0] == ["check_company", "ask_user", "finish"]
+    from agent.nodes import unchecked
+
+    assert "웹 검색" in unchecked(graph.get_state(cfg).values, "fixed")
+    graph, cfg, start, claude = make(EX1, claude=NoSearch())
+    graph.invoke(start, cfg)
+    assert claude.choices[0] == ["check_company", "search_web", "ask_user", "finish"]
+
+
 def test_example_2_end_to_end():
     graph, cfg, start, claude = make(EX2)
     out = run(graph, cfg, start, EX2["answers"])
@@ -534,3 +555,21 @@ def test_intake_rejects_a_biz_no_that_is_not_ten_digits():
     state = {"raw_text": "서류 전달 알바 일당 15만 원, 카톡으로 연락 주세요", "inputs": {"biz_no": "없음"}}
     with pytest.raises(ValueError, match="10자리"):
         Nodes(claude=None).intake(state, {"configurable": {}})
+
+
+def test_service_waits_longer_only_for_real_local_gemma(monkeypatch):
+    # 2026-12-08: 로컬 Gemma 4는 사기 글 분석이 15초를 자주 넘겨 두 번 다 실패('확인 부족') → 이 모델만 대기·한도를 늘림
+    from agent import models
+    from agent.graph import LIVE_CONFIG, run_config, service_waits
+
+    monkeypatch.setattr(models, "load_dotenv", lambda *_: None)
+    monkeypatch.setenv("FAKE_MODELS", "")
+    for provider in ("claude", "gpt"):
+        monkeypatch.setenv("LLM_PROVIDER", provider)
+        assert service_waits() == {}
+    monkeypatch.setenv("LLM_PROVIDER", "gemma")
+    conf = run_config("x", **service_waits())["configurable"]
+    assert conf["time_limit"] == 90 and conf["analyze_timeout"] == 60 and conf["claude_timeout"] == 20
+    assert LIVE_CONFIG["time_limit"] == 40 and LIVE_CONFIG["analyze_timeout"] == 15  # 다른 모델은 그대로
+    monkeypatch.setenv("FAKE_MODELS", "claude")  # 가짜 모델(화면 시험)은 그대로
+    assert service_waits() == {}

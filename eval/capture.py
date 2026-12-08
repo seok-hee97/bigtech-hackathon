@@ -5,7 +5,7 @@
 캡처는 지어낸 대화로 만들고 실제 사람의 이름·번호를 넣지 않습니다 (원래 이미지가 Claude에 감).
 
 python -m eval.capture            # data/eval/captures, Claude로 옮김 (원래 이미지가 Claude에 감)
-python -m eval.capture --local    # 노트북 안에서 옮김 (macOS Vision, agent/ocr.py. 화면의 기본 방법)
+python -m eval.capture --local    # 이 컴퓨터 안에서 옮김 (macOS Vision, agent/ocr.py. 화면의 기본 방법)
 python -m eval.capture --fake     # 가짜 Claude로 흐름만
 
 맞음 = 띄어쓰기를 뺀 두 글의 비슷한 정도(rapidfuzz ratio)가 95 이상.
@@ -66,13 +66,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path, nargs="?", default=CAPTURE_DIR)
     parser.add_argument("--fake", action="store_true")
-    parser.add_argument("--local", action="store_true", help="노트북 안에서 옮김 (macOS Vision)")
+    parser.add_argument("--local", action="store_true", help="이 컴퓨터 안에서 옮김 (macOS Vision)")
     args = parser.parse_args()
     if not args.directory.exists():
         raise SystemExit(f"캡처 폴더가 없습니다: {args.directory}")
     if args.local:
         if not ocr.available():
-            raise SystemExit("이 컴퓨터에서는 노트북 안 글 옮기기(macOS의 Vision)를 쓸 수 없습니다")
+            raise SystemExit("이 컴퓨터에서는 컴퓨터 안 글 옮기기(macOS의 Vision)를 쓸 수 없습니다")
         rows = check(args.directory, LocalReader())
         result = args.directory / "result_local.json"
     elif not args.fake and "claude" in fake_names():  # eval.run과 같이: 가짜 Claude의 결과를 실제 결과로 적지 않음

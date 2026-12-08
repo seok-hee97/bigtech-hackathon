@@ -70,10 +70,23 @@ def write_meta(out_dir: Path, meta: dict) -> None:
     """폴더마다 한 설정. 이미 다른 설정(묶음, 가짜 모델, 기준값)으로 돌린 기록이 있으면 이어 쓰지 않고 멈춤.
     이어 돌리기는 C까지 적은 사례를 건너뛰고 prob.json의 확률을 다시 쓰므로, 섞이면 조용히 틀어지기 때문."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    meta = {**meta, **llm_meta(meta), **({"wait": WAIT} if WAIT else {})}
     old = read_meta(out_dir)
     if old and old != meta:
         raise SystemExit(f"{out_dir}에는 다른 설정으로 돌린 기록이 있습니다: {old} (지금 {meta}). --out으로 다른 폴더를 쓰세요")
     (out_dir / META).write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def llm_meta(meta: dict) -> dict:
+    """Claude가 아닌 언어 모델(LLM_PROVIDER=gpt·gemma, 2026-12-07)로 돌리면 run.json에 모델을 적음: 같은 폴더에 Claude 기록과
+    섞이면 멈추게. Claude는 적지 않음 (전에 돌린 폴더의 run.json과 같게). 가짜 모델이면 적지 않음."""
+    from agent.models import gemma_temperature, llm_model, llm_provider
+
+    provider = llm_provider()
+    if meta.get("fake") or provider == "claude":
+        return {}
+    temperature = gemma_temperature() if provider == "gemma" else None  # 정했을 때만 (2026-12-08)
+    return {"llm": f"{provider}:{llm_model(provider)}", **({"temperature": temperature} if temperature is not None else {})}
 
 
 def check_fake(fake: bool, needed: set[str]) -> None:
@@ -110,9 +123,18 @@ def record(values: dict, system: str, case_id: str, run: int, prob, threshold, e
     }
 
 
+# --wait: 언어 모델 호출 한 번의 대기 (기본은 EVAL_CONFIG와 C의 30초). 로컬 Gemma 4처럼 느린 모델에서 시간 초과가
+# 정확도로 섞이지 않게 (2026-12-08). 주면 run.json에 적어 다른 대기의 기록과 섞이지 않게 함
+WAIT: float | None = None
+
+
+def wait_conf() -> dict:
+    return {"claude_timeout": WAIT, "analyze_timeout": WAIT} if WAIT else {}
+
+
 def c_record(case: dict, run: int, claude) -> dict:
     t0 = time.monotonic()
-    out = baseline.run(case, claude=claude, timeout=30)
+    out = baseline.run(case, claude=claude, timeout=WAIT or 30)
     return {"run": run, "case": case["id"], **{k: out[k] for k in
             ("system", "level", "type", "raw_factors", "response", "parse_ok", "counts", "notes")},
             "elapsed_s": round(time.monotonic() - t0, 2)}
@@ -140,7 +162,8 @@ def run_case(case: dict, run: int, claude, prob: float | None, threshold: float 
              systems=ALL_SYSTEMS) -> list[dict]:
     graph = build(claude=claude, kcelectra=None, tools=Tools(mode="fixed", claude=claude),
                   checkpointer=InMemorySaver())
-    cfg = run_config(f"{case['id']}-{run}", live=False, fixed_results=case["fixed_results"], threshold=threshold)
+    cfg = run_config(f"{case['id']}-{run}", live=False, fixed_results=case["fixed_results"], threshold=threshold,
+                     **wait_conf())
     start = {"raw_text": case["text"], "inputs": case["inputs"], "situations": case["situations"],
              "mode": "B", "choose_mode": "claude"}
     out = []
@@ -397,7 +420,7 @@ def run_public(cases: list[dict], gold: dict[str, dict], out_dir: Path, claude, 
     def attempt(case: dict, n: int) -> list[dict]:
         # 다시 돌릴 때는 새 스레드 (같은 스레드면 앞 시도의 notes·counts에 덧붙음)
         cfg = run_config(f"public-{case['id']}" + (f"-retry{n}" if n else ""), live=False, threshold=threshold,
-                         pay_check=pay_check)
+                         pay_check=pay_check, **wait_conf())
         start = {"raw_text": case["text"], "inputs": case["inputs"], "situations": case["situations"],
                  "mode": "B", "choose_mode": "claude"}
         t0 = time.monotonic()
@@ -506,7 +529,10 @@ def main() -> None:
                         help="KcELECTRA 없이 (기획서 7.2의 12/6 12:00 마감선): T1은 B, B-정해진 순서, C, "
                              "T2는 B·C만, --timing은 B·B-정해진 순서만")
     parser.add_argument("--half", action="store_true", help="30건 대안: 개수를 절반으로 확인 (기획서 7.3)")
+    parser.add_argument("--wait", type=float, help="언어 모델 호출 한 번의 대기 초 (기본 30. 느린 로컬 모델용, run.json에 적음)")
     args = parser.parse_args()
+    global WAIT
+    WAIT = args.wait
 
     if args.no_a and args.set not in ("t1", "t2", "team", "hard"):
         raise SystemExit("--no-a는 T1·T2·팀 글·새 시험 글과 --timing에만 씁니다")

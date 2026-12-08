@@ -1,4 +1,4 @@
-"""캡처 → 글을 노트북 안에서 (agent/ocr.py, macOS Vision, 2026-12-06 검토)."""
+"""캡처 → 글을 이 컴퓨터 안에서 (agent/ocr.py, macOS Vision, 2026-12-06 검토)."""
 
 from pathlib import Path
 

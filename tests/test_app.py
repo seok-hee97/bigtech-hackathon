@@ -16,6 +16,7 @@ def app(monkeypatch):
     monkeypatch.setenv("TOOL_MODE", "fixed")
     monkeypatch.setenv("SYSTEM_MODE", "B")
     monkeypatch.setenv("CHOOSE_MODE", "claude")
+    monkeypatch.setenv("LLM_PROVIDER", "claude")  # .env가 다른 언어 모델이어도 화면 문장이 같게 (2026-12-07)
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
     return at
@@ -384,8 +385,54 @@ def test_capture_needs_image_and_its_own_consent(app):
     assert app.button(key="transcribe").disabled  # 이미지가 없음
 
 
+def provider_app(monkeypatch, provider: str):
+    monkeypatch.setenv("FAKE_MODELS", "claude,kcelectra,ner")
+    monkeypatch.setenv("TOOL_MODE", "fixed")
+    monkeypatch.setenv("SYSTEM_MODE", "A2")
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.delenv("GPT_MODEL", raising=False)
+    monkeypatch.delenv("GEMMA_MODEL", raising=False)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    return at
+
+
+def test_screen_names_the_chosen_model(monkeypatch):
+    # 2026-12-07: 언어 모델을 GPT·로컬 Gemma 4로 고를 수 있음. 동의·캡처·출처 문장이 고른 모델을 말함
+    from agent.models import GEMMA_MODEL, GPT_MODEL
+
+    gpt = provider_app(monkeypatch, "gpt")
+    assert "GPT(OpenAI)에 보내 분석" in gpt.checkbox(key="agree").label
+    assert "GPT로 글로 옮기기" in [b.label for b in gpt.button] and "OpenAI" in gpt.checkbox(key="agree_capture").label
+    captions = " ".join(c.value for c in gpt.caption)
+    assert f"언어 모델: GPT ({GPT_MODEL}, OpenAI)" in captions and "GPT 웹 검색" in captions
+    gemma = provider_app(monkeypatch, "gemma")
+    consent = gemma.checkbox(key="agree").label
+    assert "이 컴퓨터의 Gemma 4(Ollama)로 분석" in consent and "밖으로 보내지 않음" in consent and "웹 검색" not in consent
+    # 이미지가 밖으로 나가지 않아 캡처 동의를 따로 받지 않음 (이미지가 없어 단추는 막힘)
+    assert not [c for c in gemma.checkbox if c.key == "agree_capture"] and gemma.button(key="transcribe").disabled
+    captions = " ".join(c.value for c in gemma.caption)
+    assert f"언어 모델: Gemma 4 ({GEMMA_MODEL}, 이 컴퓨터, Ollama)" in captions and "Gemma 4 웹 검색" not in captions
+    gemma.button(key="example_demo_scam").click().run()
+    gemma.checkbox(key="agree").check().run()
+    gemma.button(key="go").click().run()
+    assert gemma.session_state.phase in ("question", "done") and not gemma.exception
+
+
+def test_gemma_without_ollama_says_so(monkeypatch):
+    # 실제 Gemma(가짜가 아님)인데 Ollama가 꺼져 있으면 처음 화면에서 알림 (확인마다 '분석 실패'가 되지 않게)
+    monkeypatch.setenv("OLLAMA_URL", "http://127.0.0.1:9")  # 아무것도 듣지 않는 곳
+    at = provider_app(monkeypatch, "gemma")
+    monkeypatch.setenv("FAKE_MODELS", "kcelectra,ner")
+    at.run()
+    assert any("ollama serve" in e.value for e in at.error)
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    at.run()
+    assert any("LLM_PROVIDER" in e.value for e in at.error)
+
+
 def test_capture_is_local_first(app):
-    # 노트북 안에서 옮기는 단추는 이미지만 있으면 되고 (동의 없음), Claude로 옮기기는 따로 동의 (2026-12-06 검토)
+    # 이 컴퓨터 안에서 옮기는 단추는 이미지만 있으면 되고 (동의 없음), Claude로 옮기기는 따로 동의 (2026-12-06 검토)
     from agent import ocr
 
     labels = [b.label for b in app.button]

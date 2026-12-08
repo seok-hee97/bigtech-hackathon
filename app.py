@@ -18,7 +18,7 @@ from langsmith import tracing_context
 from langsmith import utils as _ls_utils
 
 from agent import ocr, rag, rules, score
-from agent.graph import build, choose_mode, run_config, system_mode
+from agent.graph import build, choose_mode, run_config, service_waits, system_mode
 from agent.models import (DEMO_EXAMPLES, EXAMPLES, NER_MODEL, ClaudeFailed, NerFailed, check_image, fake_names,
                           llm_local, llm_model, llm_name, llm_org, llm_provider, load_claude, load_kcelectra, load_ner)
 from agent.nodes import answer_problem, first_steps, question_payload
@@ -71,7 +71,7 @@ def name_model():
 @st.cache_resource
 def warm_gemma(model: str) -> bool:
     """로컬 Gemma 4를 메모리에 올려 둠 (모델마다 한 번). 처음 올리는 데 10초쯤 걸려 첫 확인의 분석이 15초 대기를 넘겼음
-    (2026-12-07, M1 16GB에서 gemma4:e2b 첫 분석 15.4초, 그 뒤 5~6초). 실패하면 예외 (캐시에 남지 않아 Ollama를 켠 뒤 다시 됨)."""
+    (2026-12-07, gemma4:e2b 첫 분석 15.4초, 그 뒤 5~6초). 실패하면 예외 (캐시에 남지 않아 Ollama를 켠 뒤 다시 됨)."""
     load_claude().warm()
     return True
 
@@ -193,8 +193,10 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     extra = {"fixed_question": FIXED_QUESTION[key]} if key in FIXED_QUESTION else {}
     if example and example.get("fixed_note"):  # 실제로 조회해 저장한 결과면 조사 카드에 그렇게 적음 (화면 예시)
         extra["fixed_note"] = example["fixed_note"]
+    # 로컬 Gemma 4는 대기와 한도를 늘림 (graph.LOCAL_LLM_CONFIG, 2026-12-08: 15초면 사기 글 분석이 자주 실패)
     ss.config = run_config(str(uuid.uuid4()),
-                           fixed_results=example["fixed_results"] if example and ss.tools_mode == "fixed" else {}, **extra)
+                           fixed_results=example["fixed_results"] if example and ss.tools_mode == "fixed" else {},
+                           **service_waits(), **extra)
     ss.form_thread = thread_of(ss.config)
     first = {"raw_text": text, "inputs": inputs, "situations": situations,
              "mode": system_mode(), "choose_mode": choose_mode()}
@@ -235,10 +237,15 @@ def resume_value(ss):
     return None
 
 
+def time_limit(ss) -> int:
+    """이번 확인의 한도 (40초, 로컬 Gemma 4는 90초)."""
+    return int(((ss.config or {}).get("configurable") or {}).get("time_limit") or 40)
+
+
 def run_graph(ss) -> None:
     value = resume_value(ss)
     wait = ("답을 반영해 다시 판단하는 중입니다..." if isinstance(value, Command)
-            else "받은 글을 분석하고 회사·링크·근무지를 확인하는 중입니다 (최대 40초)...")
+            else f"받은 글을 분석하고 회사·링크·근무지를 확인하는 중입니다 (최대 {time_limit(ss)}초)...")
     (rmap, last), t0 = progress_seed(ss.graph.get_state(ss.config).values), time.monotonic()  # 답한 뒤에도 이어 받음
     with st.status(wait, expanded=True) as status, tracing_context(enabled=False):  # LangSmith에 보내지 않음 (TRACING_KEYS)
         # 다음 단계와 오류 알림을 모두 이 안에서 정함 (2026-12-07 검토, 최종 검토: 밖에서 잡으면 다시 실행 예외가 오류를 덮었음)
@@ -310,7 +317,7 @@ def run_baseline(ss, text, inputs, situations) -> None:
 
 
 def capture_view(ss) -> None:
-    """캡처 이미지 → 글 (12단계 선택 기능). 노트북 안에서 옮기고 (macOS Vision, agent/ocr.py), 글이 이상할 때만 원래
+    """캡처 이미지 → 글 (12단계 선택 기능). 이 컴퓨터 안에서 옮기고 (macOS Vision, agent/ocr.py), 글이 이상할 때만 원래
     이미지를 Claude에 보내 다시 옮김 (따로 동의). 옮긴 글은 사용자가 고친 뒤 확인 (2026-12-06 검토: 전에는 원래 이미지를
     Claude에 보내는 것이 가리기의 유일한 예외였음). 언어 모델이 로컬 Gemma 4이면 이미지가 밖으로 나가지 않아 따로 묻지 않음."""
     name, local = llm_name(), llm_local()
@@ -742,7 +749,7 @@ def type_line(analysis: dict | None) -> None:
 
 
 def guides_view(v: dict) -> None:
-    """비슷한 수법을 다룬 공식 예방 안내 (선택 기능, agent/rag.py). 가린 글로 노트북 안에서만 찾음."""
+    """비슷한 수법을 다룬 공식 예방 안내 (선택 기능, agent/rag.py). 가린 글로 이 컴퓨터 안에서만 찾음."""
     index = guide_index(os.getenv("RAG_DOCS", ""))
     if index is None:
         return

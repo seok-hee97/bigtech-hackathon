@@ -196,6 +196,7 @@ def run(out_dir: Path, kcelectra, tfidf=None, cases: list[dict] | None = None, c
            "tfidf_threshold": getattr(tfidf, "threshold", None), "fake": bool(meta.get("fake")),
            "runs": runs, "local": local, "check": check(set_, runs), "warnings": warnings,
            "limit": meta.get("limit", 0),  # --limit으로 앞 n건만 돈 폴더 (판단에 쓰지 않음)
+           "llm": meta.get("llm", ""), "temperature": meta.get("temperature"),  # Claude가 아닌 언어 모델로 돈 폴더 ('gemma:gemma4:e2b-it-qat', 2026-12-08)
            # 에이전트가 본 글과 학습 모양의 글에서 기준값을 넘는지가 다른 사례 (T2 잡알리오)
            "service_text_differs": sorted(k for k in gold if prob_rule is not prob
                                           and ((prob_rule.get(k) or 0) >= thr) != ((prob.get(k) or 0) >= thr))}
@@ -270,11 +271,24 @@ def decide(results: list[dict]) -> str:
             else f"B 그대로 (맞지 않은 조건: {', '.join(failed)})")
 
 
+def llm_label(res: dict) -> str:
+    """그 폴더를 돌린 언어 모델 (run.json의 llm, 없으면 Claude). C 행과 묶음 이름에 적음 (2026-12-08: Gemma로 돈 폴더도
+    'C: Claude만'으로 보였음)."""
+    from agent.models import PROVIDERS
+
+    provider, _, model = (res.get("llm") or "").partition(":")
+    if not provider:
+        return "Claude"
+    temperature = res.get("temperature")
+    return f"{PROVIDERS.get(provider, provider)} {model}" + (f" (온도 {temperature:g})" if temperature is not None else "")
+
+
 def table(results: list[dict]) -> str:
     lines = ["| 시험 | 구성 | 정밀도 | 재현율 | F1 | 오경보율 | 놓친 사기 / 오경보 (회차마다) | 건당 Claude 호출 · 걸린 시간 (중간값) |",
              "|---|---|---|---|---|---|---|---|"]
     for res in results:
-        name = NAMES.get(res["set"], res["set"]) + (" (가짜 모델)" if res["fake"] else "")
+        name = NAMES.get(res["set"], res["set"]) + (" (가짜 모델)" if res["fake"] else "") + (
+            f" · {llm_label(res)}" if res.get("llm") else "")
         runs = res["runs"]
         lines.append(_row(name, "B: 규칙만 (12/7 전의 B)", [r["B"] for r in runs], _cost(runs, "B")))
         if res["base"] == "A":
@@ -294,7 +308,7 @@ def table(results: list[dict]) -> str:
             lines.append(_row("", f"참고 (나): A2의 자리에 Claude (사기 확률 질문, 기준값 {threshold_label(sc['threshold'])})",
                               [r["A2-score"] for r in runs],
                               f"B + Claude {_num(sc['calls'], '.2f')}번 · {_num(sc['median_s'], '.1f')}초"))
-        lines.append(_row("", "C: Claude만", [r["C"] for r in runs], _cost(runs, "C")))
+        lines.append(_row("", f"C: {llm_label(res)}만", [r["C"] for r in runs], _cost(runs, "C")))
         lines.append(_row("", "참고: KcELECTRA만 (지금 모델)", [res["local"]["kcelectra"]]))
         if "tfidf" in res["local"]:
             lines.append(_row("", "참고: TF-IDF만 (지금 모델)", [res["local"]["tfidf"]]))

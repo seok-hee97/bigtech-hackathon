@@ -16,16 +16,22 @@
 
 ## 구조
 
-- **흐름 (LangGraph):** 받기 → 개인정보 가리기 → 분석 → 확인 → 점수 → 다음 조사 고르기 → 조사·질문 (반복) → 대응. 40초 한도
+![전체 시스템 구성](docs/images/architecture-0-overview.png)
+
+- **흐름 (LangGraph):** 받기 → 개인정보 가리기 → 분석 → 확인 → 점수 → 다음 조사 고르기 → 조사·질문 (반복) → 대응. 40초 한도 (로컬 Gemma 4는 90초)
 - **조회:** 국세청 사업자 상태, 국민연금 가입 사업장, RDAP 도메인 등록일, KISA 피싱 주소, 외교부 여행경보, 웹 검색, 월드잡플러스
 - **화면:** Streamlit
+- **그림:** [전체 구조](docs/images/architecture-1-system.png) · [에이전트](docs/images/architecture-2-agent.png) · [기술 스택](docs/images/architecture-3-stack.png) (원본 `docs/*.drawio`)
 
 | 모델 | 역할 | 도는 곳 |
 |---|---|---|
-| Claude Haiku 5.5 | 위험 분석·근거 문장, 다음 조사 고르기, 웹 검색 (`LLM_PROVIDER`로 GPT·로컬 Gemma 4 선택 가능) | API |
-| KcELECTRA (직접 학습) | 구직 사기 확률. 조사를 일찍 끝내지 못하게 막고, 회사 정보가 숨겨진 '낮음'을 '주의'로 올림 | 노트북 (학습은 RunPod) |
-| klue-roberta-base-ner | 규칙이 놓친 사람 이름 가리기 | 노트북 |
-| macOS Vision | 캡처 이미지 글 옮기기 | 노트북 |
+| 언어 모델 (`LLM_PROVIDER`) | 위험 분석·근거 문장, 다음 조사 고르기, 웹 검색. 세 모델 모두 같은 코드(`agent/models.py`의 `ChatModel`)로 부름 | 아래 셋 중 하나 |
+| ㄴ Claude Haiku 5.5 (`claude`, 기본) | 최종 구성의 모델 | Anthropic API |
+| ㄴ GPT `gpt-5.4-mini` (`gpt`) | Claude와 같은 일 (웹 검색은 Responses API) | OpenAI API |
+| ㄴ Gemma 4 `gemma4:e4b-it-qat` (`gemma`) | Claude와 같은 일, 웹 검색 없음. 가린 글도 밖으로 나가지 않음 | 로컬 (Ollama) |
+| KcELECTRA (직접 학습) | 구직 사기 확률. 조사를 일찍 끝내지 못하게 막고, 회사 정보가 숨겨진 '낮음'을 '주의'로 올림 | 로컬 |
+| klue-roberta-base-ner | 규칙이 놓친 사람 이름 가리기 | 로컬 |
+| macOS Vision | 캡처 이미지 글 옮기기 | 로컬 |
 
 ## 구성 (`SYSTEM_MODE`)
 
@@ -51,9 +57,17 @@ T2: 실제 데이터 (Law&Order 구인구직 신고 문자 100 / 잡알리오 �
 - 한계: T2의 사기 글은 KcELECTRA 학습 데이터와 같은 출처이고 A2 규칙은 T2를 보고 정함. 보조 시험 글은 Claude 초안
 - 자세한 표와 해석: 기획서 6.2
 
+언어 모델별 A2 (`LLM_PROVIDER`)
+
+| 언어 모델 | T2 재현율 · 오경보율 | 새 시험 글 F1 · 오경보율 | T1 F1 · 오경보율 | T2 건당 분석 (중간) |
+|---|---|---|---|---|
+| **Claude Haiku 5.5** | **88.0% · 0%** | **90.5% · 7.5%** | **98.6% · 0%** | 3.9초 |
+| Gemma 4 `e4b-it-qat` (로컬) | 77.0% · 0% | 87.0% · 15.0% | 95.8% · 5.6% | 8.7초 |
+| Gemma 4 `e2b-it-qat` (로컬) | 75.0% · 0% | 61.0% · 52.5% | 89.0% · 28.2% | 10.3초 |
+
 ## 설치
 
-준비물: Python 3.11, Anthropic API 키, 공공데이터포털 키 (국세청·국민연금·외교부 여행경보·월드잡플러스·잡알리오 활용 신청)
+준비물: Python 3.11, 언어 모델 (Anthropic API 키 · `gpt`면 OpenAI API 키 · `gemma`면 [Ollama](https://ollama.com)와 `ollama pull gemma4:e4b-it-qat`), 공공데이터포털 키 (국세청·국민연금·외교부 여행경보·월드잡플러스·잡알리오 활용 신청)
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
@@ -77,6 +91,9 @@ SYSTEM_MODE=A2 TOOL_MODE=fixed streamlit run app.py
 | `SYSTEM_MODE` | `A2` (기본) · `A` · `B` · `C` |
 | `TOOL_MODE` | `live` (실제 조회) · `fixed` (예시 글은 저장한 조회 결과) · `off` (조사·질문 끔) |
 | `LLM_PROVIDER` | `claude` (기본) · `gpt` · `gemma` (Ollama) |
+| `GPT_MODEL` | 비우면 `gpt-5.4-mini` (`OPENAI_API_KEY` 필요) |
+| `GEMMA_MODEL` | 비우면 `gemma4:e4b-it-qat` (`ollama pull gemma4:e4b-it-qat`, 웹 검색 없음, 한도 90초) · 더 빠른 `gemma4:e2b-it-qat` |
+| `GEMMA_TEMPERATURE` | 비우면 모델 기본값 (1) · 0~2 |
 | `CHOOSE_MODE` | `claude` (언어 모델이 조사를 고름) · `fixed` (정해진 순서) |
 | `FAKE_MODELS` | 비우면 진짜 모델. `kcelectra,claude,ner`면 키 없이 흐름만 |
 | `LOCAL_NER` | `on` · `off` (규칙으로만 가림) |
@@ -109,21 +126,10 @@ python -m eval.rag                              # 공식 안내 찾기 확인
 
 </details>
 
-## 학습 (RunPod)
+## 학습
 
-```bash
-# 노트북
-python -m train.split                   # 나누고 가린 글 → data/processed/
-python -m train.kcelectra --prepare     # 정상 글·시나리오를 가려 data/upload/에
-python -m train.bundle                  # RunPod에 올릴 묶음
-
-# RunPod
-bash train/runpod.sh setup              # 패키지, GPU, Ollama + Gemma 4
-bash train/runpod.sh first && bash train/runpod.sh synth   # 합성 글 600건
-bash train/runpod.sh final              # KcELECTRA 학습
-bash train/runpod.sh back               # 합성 글 + models/ 받기
-bash train/runpod.sh clean
-```
+- 학습한 모델은 위 설치처럼 Hugging Face에서 받음
+- 다시 학습: `train/` (데이터 나누기 → Gemma 4 31B 합성 글 → KcELECTRA 학습). 순서는 구현 상세 명세 4.5
 
 ## 폴더
 
@@ -150,6 +156,6 @@ data/       데이터 출처와 받는 방법 (data/README.md)
 
 ## 개인정보
 
-- 언어 모델에는 가린 입력만 보냄 (`agent/privacy.py`)
+- 언어 모델에는 가린 입력만 보냄 (`agent/privacy.py`). `gemma`면 가린 글도 밖으로 나가지 않음
 - 사용자 글은 파일에 저장하지 않음
 - 화면에 "법률 자문이 아닙니다"와 대한법률구조공단 132 안내

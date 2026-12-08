@@ -37,12 +37,16 @@ PROVIDER_ORGS = {"claude": "Anthropic", "gpt": "OpenAI", "gemma": "이 컴퓨터
 GPT_MODEL = "gpt-5.4-mini"
 GPT_WEB_SEARCH_TOOL = {"type": "web_search"}
 GPT_MAX_SEARCHES = 2  # Claude의 max_uses와 같게
-# 노트북(M1 16GB)에 들어가는 Gemma 4: e2b (약 7.5GB). e4b는 16GB에서 빠듯하고, 26b·31b는 메모리가 32GB 이상일 때.
-# ollama list의 이름을 GEMMA_MODEL에 적음
-GEMMA_MODEL = "gemma4:e2b"
+# 고른 까닭 (2026-12-08, 기획서 6.2 'Gemma 4'): e4b-it-qat(6.1GB, llama.cpp)는 A2가 Claude에 가장 가까움
+# (T2 재현율 77% · 오경보 0%, 새 시험 글 오경보 15%, T1 F1 97.2%). e2b-it-qat(4.3GB)는 더 빠르지만 없는 강한 요소('돈 먼저
+# 요구')를 붙여 새 시험 글 오경보 52.5%. 12b-it-qat는 초당 3토큰, 26b(MoE)·31b는 모델이 커서(16~20GB) 재지 않음. MLX 판(gemma4:e2b,
+# gemma4:e4b)은 같은 모델의 qat보다 느림. 느려서 서비스 대기는 graph.LOCAL_LLM_CONFIG. ollama list의 이름을 GEMMA_MODEL에 적음
+GEMMA_MODEL = "gemma4:e4b-it-qat"
 OLLAMA_URL = "http://localhost:11434"
 GEMMA_CTX = 8192  # Ollama 기본 문맥(4,096)은 검색 요약·C의 질문에 모자랄 수 있음
 GEMMA_KEEP_ALIVE = "30m"  # 모델을 메모리에 두는 시간. 처음 올리는 데 10초쯤 걸려 분석 대기(15초)를 넘길 수 있음
+# 캡처 → 글: 긴 공고(589자)를 옮기는 데 29.7~33.1초 (e4b-it-qat, 2026-12-08). 30초면 두 번 다 넘겨 실패
+GEMMA_TRANSCRIBE_TIMEOUT = 90
 
 # 호출마다 effort와 max_tokens (명세 7장). Haiku 5.5는 생각한 토큰도 max_tokens에 듦
 CALLS = {
@@ -110,6 +114,20 @@ def llm_provider() -> str:
     if provider not in PROVIDERS:
         raise ValueError(f"LLM_PROVIDER는 {', '.join(PROVIDERS)} 중 하나: {provider}")
     return provider
+
+
+def gemma_temperature() -> float | None:
+    """GEMMA_TEMPERATURE (0~2). 비우면 보내지 않아 모델 기본값(1). 온도를 낮춘 시험용 (2026-12-08)."""
+    raw = os.getenv("GEMMA_TEMPERATURE", "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"GEMMA_TEMPERATURE는 0~2의 숫자여야 합니다: {raw!r}") from None
+    if not 0 <= value <= 2:
+        raise ValueError(f"GEMMA_TEMPERATURE는 0~2의 숫자여야 합니다: {raw!r}")
+    return value
 
 
 def llm_model(provider: str | None = None) -> str:
@@ -340,9 +358,9 @@ class Gpt(ChatModel):
 
 
 class Gemma(ChatModel):
-    """이 컴퓨터의 Ollama로 돌리는 Gemma 4 (GEMMA_MODEL, 기본 gemma4:e2b). 가린 글도 캡처도 밖으로 나가지 않음.
+    """이 컴퓨터의 Ollama로 돌리는 Gemma 4 (GEMMA_MODEL, 기본 gemma4:e4b-it-qat). 가린 글도 캡처도 밖으로 나가지 않음.
 
-    생각하기(thinking)는 끔: 노트북에서 분석이 15초 대기를 넘기지 않게. effort는 쓰지 않고 max_tokens만 num_predict로.
+    생각하기(thinking)는 끔: 로컬에서 분석이 더 길어지지 않게. effort는 쓰지 않고 max_tokens만 num_predict로.
     웹 검색 도구가 없어 search는 늘 실패하고, nodes.choose가 웹 검색을 고를 것에 넣지 않음 (저장해 둔 결과가 있으면 씀)."""
 
     provider = "gemma"
@@ -351,6 +369,7 @@ class Gemma(ChatModel):
     def __init__(self, model: str | None = None):
         super().__init__(model)
         self.url = os.getenv("OLLAMA_URL", "").strip() or OLLAMA_URL
+        self.temperature = gemma_temperature()
 
     def _llm(self, call: str, timeout: float):
         from langchain_ollama import ChatOllama
@@ -360,6 +379,7 @@ class Gemma(ChatModel):
             model=self.model,
             base_url=self.url,
             reasoning=False,
+            temperature=self.temperature,  # None이면 보내지 않음 (모델 기본값)
             num_predict=max_tokens,
             num_ctx=GEMMA_CTX,
             keep_alive=GEMMA_KEEP_ALIVE,
@@ -378,6 +398,9 @@ class Gemma(ChatModel):
 
     def search(self, query: str, timeout: float) -> Reply:
         raise ClaudeFailed("로컬 모델은 웹 검색을 할 수 없음", calls=0)
+
+    def transcribe(self, image: bytes, media_type: str, timeout: float = GEMMA_TRANSCRIBE_TIMEOUT) -> Reply:
+        return super().transcribe(image, media_type, timeout)
 
     def warm(self) -> None:
         """모델을 메모리에 올려 둠 (화면을 열 때 한 번. 첫 확인의 분석이 올리는 시간 때문에 15초를 넘기지 않게)."""
@@ -501,7 +524,7 @@ class NerFailed(Exception):
 
 
 class LocalNer:
-    """노트북 안에서 사람 이름의 위치를 찾음 (글을 밖으로 보내지 않음). 처음 부를 때 모델을 올림 (처음 한 번은 내려받음)."""
+    """로컬에서 사람 이름의 위치를 찾음 (글을 밖으로 보내지 않음). 처음 부를 때 모델을 올림 (처음 한 번은 내려받음)."""
 
     def __init__(self, model: str = NER_MODEL, revision: str = NER_REVISION, loader=None):
         self.model, self.revision = model, revision

@@ -9,7 +9,7 @@ Law&Order 문자 종류 과제에는 '구인구직 스팸신고 내역' 말고�
 - 구인구직 분류와 같은 글(띄어쓰기만 다른 것 포함)은 뺌. 묶음(group_key)마다 최대 3건 (train/split.py와 같음)
 - 조정·시험 쪽과 85% 이상 비슷한 글은 뺌 (--final이 시나리오·새 시험 글과 비슷한 글도 다시 뺌)
 
-python -m train.laworder_extra   # 노트북: data/processed/laworder_extra.jsonl과 표시할 check_laworder.csv
+python -m train.laworder_extra   # 로컬: data/processed/laworder_extra.jsonl과 표시할 check_laworder.csv
 """
 
 from __future__ import annotations

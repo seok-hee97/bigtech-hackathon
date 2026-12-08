@@ -1,4 +1,4 @@
-"""학습 준비의 순수 함수 (train/kcelectra.py, train/synth.py). 모델은 학습하지 않습니다 (RunPod만)."""
+"""학습 준비의 순수 함수 (train/kcelectra.py, train/synth.py). 모델은 학습하지 않습니다 (학습 환경만)."""
 
 import json
 
