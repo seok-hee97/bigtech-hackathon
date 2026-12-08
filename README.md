@@ -129,7 +129,6 @@ python -m eval.run --set t3                     # T3: SCAMBENCH 영어 (python -
 python -m eval.run --timing 5 --base eval/out/2026-12-06   # 실제 API로 구성별 시간
 python -m eval.b_claude report eval/out/2026-12-07-t2-bclaude --base eval/out/2026-12-06-t2
 python -m eval.signal eval/out/2026-12-06-t2 eval/out/2026-12-07-hard eval/out/2026-12-06 --out eval/out/2026-12-07-signal
-python -m eval.grading eval/out/2026-12-06      # 사람 채점 파일 (--contacts, --score)
 python -m eval.capture --local                  # 캡처 5장 글 옮기기 확인
 python -m eval.rag                              # 공식 안내 찾기 확인
 ```
