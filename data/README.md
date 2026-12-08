@@ -21,22 +21,22 @@
 | `jobalio/` | 잡알리오 공공기관 채용정보 | 한국어 | API, 하루 1,000건 | 제한 없음 | KcELECTRA 학습(정상 쪽), T2 |
 | `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 (`한국인터넷진흥원_피싱사이트_20241231.csv`. 2023년 파일은 `kisa_phishing_url_2023/`으로 옮김, 조회에 쓰지 않음) | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
 | `nps/` | 국민연금 가입 사업장 월별 파일 (`국민연금공단_국민연금 가입 사업장 내역_20261123.csv`) | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
-| `eval/` | 시나리오 시험 글 60, 조정용 20 (`scenarios.jsonl`) | 한국어 | 80건 | Claude 초안 (팀 확인 전, `writer`·`checker` 칸) | T1, 규칙 맞추기 (부록 B.4) |
+| `eval/` | 시나리오 시험 글 60, 조정용 20 (`scenarios.jsonl`) | 한국어 | 80건 | Claude 초안 (팀 확인 없음, `writer`·`checker` 칸) | T1, 규칙 맞추기 (부록 B.4) |
 | `synthetic/` | 합성 글 (Gemma 4 31B로 만듦). 추가 학습의 `extra.jsonl`(헷갈리는 정상 100건)과 모두 표시한 `check_extra.csv`도 (2026-12-06 표시는 사용자 요청으로 Claude, 틀림 1건) | 한국어 | 600건 (틀림 4건을 빼고 596건을 학습에 씀) + 추가 100건 (1건을 빼고 99건) | 팀이 만든 글 | KcELECTRA 학습만 |
 | `split/` | 나눈 글 ID, T2 ID, 보도 나눔 (git에 올림) | - | `split.csv` 2,015줄 (Law&Order 1,027 + 잡알리오 988), `t2.csv` 199줄 | - | 2단계 (부록 B.2) |
 | `processed/` | 정리하고 가린 학습·조정·시험 글 | 한국어 | 위와 같음 | 원래 데이터를 따름 | 학습에 올림 |
-| `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 37 / T1 쪽 35. 12/6에 카드와 같은 사건을 다룬 T1 쪽 1건을 카드 쪽으로 옮김) | Claude 초안 (팀 확인 전) | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
-| `cards.jsonl` | 수법 카드 ('카드' 쪽 보도로만) | 한국어 | 30개 | Claude 초안 (팀 확인 전) | 합성 글 (부록 B.3) |
-| `eval/normal50.jsonl` | 정상 제안 `{"id", "text"}` (원래 글, 로컬에만) | 한국어 | 50건 | Claude 초안 (팀 확인 전) | KcELECTRA 기준값만 (학습에 넣지 않음) |
-| `eval/hard_eval.jsonl` | 추가 학습의 새 시험 글 `{"id", "label", "kind", "text", "writer", "checker"}` (원래 글, 로컬에만) | 한국어 | 60건 (정상 40 / 사기 20) | Claude 초안 (2026-12-06), 팀 확인 전 | `train.compare`와 B·C·A2 보조 시험 (`python -m eval.run --set hard`, `eval/out/2026-12-07-hard`, 기획서 6.2 'A2'). 학습·기준값에는 넣지 않음 (`--prepare`가 가려 비슷한 학습 글을 빼는 데 씀) |
+| `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 37 / T1 쪽 35. 12/6에 카드와 같은 사건을 다룬 T1 쪽 1건을 카드 쪽으로 옮김) | Claude 초안 (팀 확인 없음) | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
+| `cards.jsonl` | 수법 카드 ('카드' 쪽 보도로만) | 한국어 | 30개 | Claude 초안 (팀 확인 없음) | 합성 글 (부록 B.3) |
+| `eval/normal50.jsonl` | 정상 제안 `{"id", "text"}` (원래 글, 로컬에만) | 한국어 | 50건 | Claude 초안 (팀 확인 없음) | KcELECTRA 기준값만 (학습에 넣지 않음) |
+| `eval/hard_eval.jsonl` | 추가 학습의 새 시험 글 `{"id", "label", "kind", "text", "writer", "checker"}` (원래 글, 로컬에만) | 한국어 | 60건 (정상 40 / 사기 20) | Claude 초안 (2026-12-06), 팀 확인 없음 | `train.compare`와 B·C·A2 보조 시험 (`python -m eval.run --set hard`, `eval/out/2026-12-07-hard`, 기획서 6.2 'A2'). 학습·기준값에는 넣지 않음 (`--prepare`가 가려 비슷한 학습 글을 빼는 데 씀) |
 | `eval/team.jsonl` | 팀이 Claude 없이 쓴 시험 글 `{"id", "scam", "text", "source", "writer"}` (원래 글, 로컬에만) | 한국어 | 10건 (사기와 정상 모두) | 팀이 실제 보도·공식 안내·공고를 보고 씀 (`python -m eval.team --template`으로 만든 빈 줄 10개만 있음) | `eval.run --set team`에만 (학습·기준값·규칙 조정에 쓰지 않음) |
 | `rag/` | 공식 예방 안내 본문 `docs.jsonl` (`python -m agent.rag --fetch`, 목록은 `rules/guides.csv`) | 한국어 | 35개 | 표시 없음 20, 공공누리 4유형 13, 1유형 2. git에 올리지 않음 | 공식 안내 찾기 (선택, 12단계) |
-| `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | Claude 초안 (팀 확인 전) | 캡처 확인 (`python -m eval.capture`, 12단계) |
-| `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | Claude 초안 (팀 확인 전) | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
-| `upload/` | `normal50.jsonl`, `refs.json`: 팀이 쓴 정상 50건과 시나리오를 서비스의 `mask`로 가린 것 (`python -m train.kcelectra --prepare`) | 한국어 | - | Claude 초안 (팀 확인 전) | 학습에 올림 (기준값, `--final`의 비슷한 글 빼기) |
+| `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | Claude 초안 (팀 확인 없음) | 캡처 확인 (`python -m eval.capture`, 12단계) |
+| `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | Claude 초안 (팀 확인 없음) | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
+| `upload/` | `normal50.jsonl`, `refs.json`: 팀이 쓴 정상 50건과 시나리오를 서비스의 `mask`로 가린 것 (`python -m train.kcelectra --prepare`) | 한국어 | - | Claude 초안 (팀 확인 없음) | 학습에 올림 (기준값, `--final`의 비슷한 글 빼기) |
 | `bundle/` | 학습에 올리는 묶음 `runpod_upload.tar.gz`와 받는 묶음 `runpod_back.tar.gz` (`python -m train.bundle`, `--back`) | - | - | - | 원래 글과 `.env`는 넣지 않음 (`train/bundle.py`가 확인) |
 
-**Claude 검토 (LLM-as-judge, 12/7), 사람 확인 아님:** 위에서 'Claude 초안 (팀 확인 전)'인 시험 글(시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건), 보도 목록 72건, 수법 카드 30개, RAG 질문 20개, 캡처 5장을 사용자 요청으로 Claude 하위 에이전트가 다시 읽고 통과 / 고칠 것 / 라벨 의심으로 판정했습니다. 사기·정상 라벨을 뒤집자는 시험 글은 없었고, 이미 잰 결과가 있어 글과 정답은 고치지 않았습니다. `checker` 칸은 그대로 '팀 확인 전'입니다. 요약과 한계는 기획서 부록 B.4, 판정 파일은 Hugging Face 평가 저장소(`cycloevan/youth-job-scam-eval`, 비공개)의 `judge/`에 있습니다.
+**Claude 검토 (LLM-as-judge, 12/7), 사람 확인 아님:** 위에서 'Claude 초안 (팀 확인 없음)'인 시험 글(시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건), 보도 목록 72건, 수법 카드 30개, RAG 질문 20개, 캡처 5장을 사용자 요청으로 Claude 하위 에이전트가 다시 읽고 통과 / 고칠 것 / 라벨 의심으로 판정했습니다. 사기·정상 라벨을 뒤집자는 시험 글은 없었고, 이미 잰 결과가 있어 글과 정답은 고치지 않았습니다. `checker` 칸은 그대로 '팀 확인 전'입니다. 요약과 한계는 기획서 부록 B.4, 판정 파일은 Hugging Face 평가 저장소(`cycloevan/youth-job-scam-eval`)의 `judge/`에 있습니다.
 
 ## 데이터별 설명
 
@@ -114,7 +114,7 @@ curl -L -o laworder/LawOrder_Dataset.zip \
 - **공공데이터포털 파일 2개** (KISA 2024, 국민연금 월별): 위 출처 페이지에서 '다운로드' 버튼을 누릅니다.
 - **EMSCAD (선택):** Kaggle 페이지에서 로그인하고 받아 `fake_job_postings.csv`를 `t3/`에 둡니다.
 - **잡알리오:** API로 받습니다. 프로젝트 폴더에서 `python -m train.jobalio --peek`으로 항목 이름을 먼저 보고, `python -m train.jobalio --pages 10`으로 받습니다.
-- **Hugging Face의 원본 (2026-12-07에 올림, 같은 날부터 공개):** `cycloevan/youth-job-scam-ko`의 `raw/`에 Law&Order '문자 종류' 과제 파일 3개(바꾸지 않음)와 2026-12-05에 받은 잡알리오 응답 10쪽·`postings.jsonl`(전화·팩스 번호와 이메일만 가림)이 있습니다. API 결과는 날마다 바뀌어 같은 1,000건을 다시 받기 어렵습니다. 가린 응답으로 `--build`와 `train.split`을 다시 돌려도 `postings.jsonl`과 `processed/`의 잡알리오 글은 같습니다 (2026-12-07 확인). 받는 명령은 [README](../README.md#hugging-face)에 있습니다.
+- **Hugging Face의 원본 (2026-12-07에 올림, 같은 날부터 공개):** `cycloevan/youth-job-scam-ko`의 `raw/`에 Law&Order '문자 종류' 과제 파일 3개(바꾸지 않음)와 2026-12-05에 받은 잡알리오 응답 10쪽·`postings.jsonl`(전화·팩스 번호와 이메일만 가림)이 있습니다. API 결과는 날마다 바뀌어 같은 1,000건을 다시 받기 어렵습니다. 가린 응답으로 `--build`와 `train.split`을 다시 돌려도 `postings.jsonl`과 `processed/`의 잡알리오 글은 같습니다 (2026-12-07 확인). 받는 명령은 [README](../README.md#데이터모델)에 있습니다.
 - **나누기:** 받은 뒤 프로젝트 폴더에서 `python -m train.split`. `split/`과 `processed/`를 다시 만들고, 이미 나눈 Law&Order 글의 쪽은 바뀌지 않습니다.
 
 ## 쓰지 않는 데이터
