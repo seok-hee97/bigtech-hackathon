@@ -19,8 +19,8 @@ from langsmith import utils as _ls_utils
 
 from agent import ocr, rag, rules, score
 from agent.graph import build, choose_mode, run_config, system_mode
-from agent.models import (EXAMPLES, NER_MODEL, ClaudeFailed, NerFailed, check_image, fake_names, load_claude,
-                          load_kcelectra, load_ner)
+from agent.models import (DEMO_EXAMPLES, EXAMPLES, NER_MODEL, ClaudeFailed, NerFailed, check_image, fake_names,
+                          llm_local, llm_model, llm_name, llm_org, llm_provider, load_claude, load_kcelectra, load_ner)
 from agent.nodes import answer_problem, first_steps, question_payload
 from agent.privacy import (FROM_WORDS, GRADE_WORDS, QUESTION_WHY, TOOL_LABELS, check_biz_no, check_links, confirmed_line,
                            level_items, md_plain, progress_line, progress_seed, reason_words, screen_result_line,
@@ -31,15 +31,22 @@ from agent.state import (CELL_ASK_BACK, CLAUDE_MODES, LOCAL_MODES, Handed, Reaso
 from agent.tools import Tools, mofa_page, tool_mode
 
 LEVEL_COLORS = {"높음": "#c62828", "주의": "#ef6c00", "낮음": "#2e7d32", "확인 부족": "#616161"}
-DATA_SOURCES = (
-    "국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 · 월드잡플러스 해외취업 모집공고 (공공데이터포털), "
-    "KISA 피싱사이트 목록, RDAP (도메인 등록일), Claude 웹 검색, 법령·정부 보도자료 (각 항목의 링크)."
-)
+def data_sources() -> str:
+    # 웹 검색은 고른 언어 모델의 것 (Gemma 4는 웹 검색이 없어 예시 글에 저장해 둔 결과만, 2026-12-07)
+    web = "예시 글에 저장해 둔 웹 검색 결과" if llm_local() else f"{llm_name()} 웹 검색"
+    return ("국세청 사업자 상태조회 · 국민연금 가입 사업장 · 외교부 여행경보 · 월드잡플러스 해외취업 모집공고 (공공데이터포털), "
+            f"KISA 피싱사이트 목록, RDAP (도메인 등록일), {web}, 법령·정부 보도자료 (각 항목의 링크).")
+
+
+def model_line() -> str:
+    """쓰는 언어 모델 (LLM_PROVIDER, 2026-12-07: Claude 말고 GPT·로컬 Gemma 4도 고를 수 있음)."""
+    return f"언어 모델: {llm_name()} ({llm_model()}, {llm_org()})."
+
 # KcELECTRA는 A·A2 구성에서만 씀 (최종 구성 A2, 12/7). B·C의 화면에 학습 데이터를 적으면 결과에 쓴 것처럼 보임 (2026-12-06 화면 검토)
 KCELECTRA_SOURCES = (
     "KcELECTRA 학습: Law&Order (Heedou, CC BY-NC 4.0, 구인구직 문자만 고르고 개인정보를 가림), 공공기관 채용정보 (잡알리오)"
 )
-NER_SOURCES = f"이름 가리기: {NER_MODEL} (KLUE 개체명 인식으로 학습, CC BY-NC 4.0, 노트북 안에서 돎)."
+NER_SOURCES = f"이름 가리기: {NER_MODEL} (KLUE 개체명 인식으로 학습, CC BY-NC 4.0, 이 컴퓨터 안에서 돎)."
 
 st.set_page_config(page_title="구직 사기 검증", page_icon="🔎", layout="centered")
 
@@ -59,6 +66,14 @@ def name_model():
         except NerFailed:  # 실패는 확인할 때 다시 시도하고 notes에 적음 (규칙으로만 가림)
             pass
     return model
+
+
+@st.cache_resource
+def warm_gemma(model: str) -> bool:
+    """로컬 Gemma 4를 메모리에 올려 둠 (모델마다 한 번). 처음 올리는 데 10초쯤 걸려 첫 확인의 분석이 15초 대기를 넘겼음
+    (2026-12-07, M1 16GB에서 gemma4:e2b 첫 분석 15.4초, 그 뒤 5~6초). 실패하면 예외 (캐시에 남지 않아 Ollama를 켠 뒤 다시 됨)."""
+    load_claude().warm()
+    return True
 
 
 @st.cache_resource
@@ -110,10 +125,15 @@ def error_box(ss) -> None:
 def friendly_error(e: BaseException) -> str:
     """예외를 사용자 문장으로 (2026-12-07 화면 검토: 'APIConnectionError: …'처럼 원문이 보였음). 원문은 접힌 칸에."""
     name, text = type(e).__name__, str(e)
-    if "Authentication" in name or "api_key" in text.lower() or "API key" in text:
-        why = "Claude API 키를 읽지 못했습니다 (.env의 ANTHROPIC_API_KEY)."
+    llm, provider = llm_name(), llm_provider()
+    if provider == "gemma" and ("Connection" in name or "not found" in text):
+        why = (f"이 컴퓨터의 Ollama에서 {llm}을 부르지 못했습니다 (ollama serve로 켜고, ollama pull {llm_model()}로 "
+               "모델을 받아 주세요. 다른 이름이면 .env의 GEMMA_MODEL).")
+    elif "Authentication" in name or "api_key" in text.lower() or "API key" in text:
+        key = {"claude": "ANTHROPIC_API_KEY", "gpt": "OPENAI_API_KEY"}.get(provider, "")
+        why = f"{llm} API 키를 읽지 못했습니다 (.env의 {key})."
     elif any(k in name for k in ("RateLimit", "Overloaded", "InternalServer", "ServiceUnavailable")) or "529" in text:
-        why = "Claude 서버가 바쁩니다. 잠시 뒤 다시 확인해 주세요."
+        why = f"{llm} 서버가 바쁩니다. 잠시 뒤 다시 확인해 주세요."
     elif any(k in name for k in ("Connection", "Timeout")):
         why = "인터넷 연결이 불안정하거나 응답이 늦습니다. 연결을 확인하고 다시 확인해 주세요."
     else:
@@ -160,16 +180,19 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     if system_mode() == "C":
         run_baseline(ss, text, inputs, situations)
         return
-    # 글과 따로 넣은 입력이 모두 같을 때만 예시의 고정 결과를 씀 (입력을 바꾸면 고정 결과가 맞지 않음, 2026-12-06 코드 검토)
-    key = next((k for k, e in EXAMPLES.items()
+    # 글과 따로 넣은 입력이 모두 같을 때만 예시의 고정 결과를 씀 (입력을 바꾸면 고정 결과가 맞지 않음, 2026-12-06 코드 검토).
+    # 화면 단추의 예시(DEMO_EXAMPLES)와 기획서 4.1의 예시 1·2(EXAMPLES, 글을 그대로 넣으면) 모두
+    key = next((k for k, e in ALL_EXAMPLES.items()
                 if e["text"] == text.strip() and same_inputs(e["inputs"], inputs)), None)
-    example = EXAMPLES.get(key)
+    example = ALL_EXAMPLES.get(key)
     # TOOL_MODE=fixed에서 예시가 아닌 글은 고정 결과가 없어 조사 단계에서 오류로 멈췄음 (2026-12-06 검토) → 그 글만 실제 조회
     ss.tools_mode = "live" if tool_mode() == "fixed" and example is None else tool_mode()
     ss.graph = new_graph(ss.tools_mode)
     # 저장해 둔 결과는 고정 결과 모드에서만 넘김 (도구가 그때만 쓰고, 그 조사는 남은 시간을 따지지 않음: nodes.tool_min_left)
     # 예시 1은 질문을 정해 둠 (FIXED_QUESTION)
     extra = {"fixed_question": FIXED_QUESTION[key]} if key in FIXED_QUESTION else {}
+    if example and example.get("fixed_note"):  # 실제로 조회해 저장한 결과면 조사 카드에 그렇게 적음 (화면 예시)
+        extra["fixed_note"] = example["fixed_note"]
     ss.config = run_config(str(uuid.uuid4()),
                            fixed_results=example["fixed_results"] if example and ss.tools_mode == "fixed" else {}, **extra)
     ss.form_thread = thread_of(ss.config)
@@ -178,10 +201,13 @@ def start(ss, text: str, inputs: dict, situations: list[dict]) -> None:
     advance(ss, first)
 
 
-# 예시 1의 질문 (2026-12-07: 실제 Claude가 유형을 '모름'으로 보면 현금 전달 대신 '돈·통장·신분증' 질문을 해, 같은
-# 예시가 높음·주의로 갈렸음). 예시 글로 알아볼 때만 (nodes.ask_user가 유형 대신 이 질문을 씀)
-FIXED_QUESTION = {"tune_example_1": "q_courier"}
-EXAMPLE_LABELS = {"tune_example_1": "예시 1: 서류 전달 고액 알바 문자", "tune_example_2": "예시 2: 면접 일정 링크 문자"}
+# 예시의 질문 (2026-12-07: 실제 Claude가 유형을 '모름'으로 보면 현금 전달 대신 '돈·통장·신분증' 질문을 해, 같은
+# 예시가 높음·주의로 갈렸음). 예시 글로 알아볼 때만 (nodes.ask_user가 유형 대신 이 질문을 씀). 화면 예시는 실제 Claude가
+# 고른 유형의 질문 그대로 (정상 공고는 '모름'의 q_unknown, 후기 작성 부업은 '부업·팀미션'의 q_side, 2026-12-07 실행)
+FIXED_QUESTION = {"tune_example_1": "q_courier", "demo_normal": "q_unknown", "demo_scam": "q_side"}
+# 화면의 예시 단추 (2026-12-07 팀 결정: 정상 글과 악성 글. 전에는 기획서 4.1의 예시 1·2였고 둘 다 사기 쪽이라 정상 결과를 보일 수 없었음)
+EXAMPLE_LABELS = {"demo_normal": "예시 1: 정상 — 공공기관 채용 공고", "demo_scam": "예시 2: 악성 — 후기 작성 알바 문자"}
+ALL_EXAMPLES = {**EXAMPLES, **DEMO_EXAMPLES}
 
 
 def same_inputs(a: dict, b: dict) -> bool:
@@ -268,7 +294,7 @@ def run_baseline(ss, text, inputs, situations) -> None:
     from agent.baseline import run as baseline_run
 
     redaction: dict = {}
-    with st.spinner("Claude에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."), tracing_context(enabled=False):
+    with st.spinner(f"{llm_name()}에게 바로 묻는 중입니다 (한 번에 30초까지 기다림)..."), tracing_context(enabled=False):
         # 스피너 안에서 정함 (2026-12-07 검토, advance와 같은 까닭: 기다리는 동안 버튼을 한 번 더 누르면 스피너를 닫을 때
         # 다시 실행하라는 예외가 나 아래 줄이 돌지 않고, 입력 화면에 남아 C를 한 번 더 불렀음). 오류 알림도 안에서 (최종 검토)
         try:
@@ -286,14 +312,15 @@ def run_baseline(ss, text, inputs, situations) -> None:
 def capture_view(ss) -> None:
     """캡처 이미지 → 글 (12단계 선택 기능). 노트북 안에서 옮기고 (macOS Vision, agent/ocr.py), 글이 이상할 때만 원래
     이미지를 Claude에 보내 다시 옮김 (따로 동의). 옮긴 글은 사용자가 고친 뒤 확인 (2026-12-06 검토: 전에는 원래 이미지를
-    Claude에 보내는 것이 가리기의 유일한 예외였음)."""
+    Claude에 보내는 것이 가리기의 유일한 예외였음). 언어 모델이 로컬 Gemma 4이면 이미지가 밖으로 나가지 않아 따로 묻지 않음."""
+    name, local = llm_name(), llm_local()
     with st.expander("캡처 이미지로 넣기 (선택)"):
         image = st.file_uploader("문자·메신저 대화 캡처 (PNG, JPG, WEBP, GIF, 5MB 이하)", type=["png", "jpg", "jpeg", "webp", "gif"],
                                  key="capture")
         if ocr.available():
-            st.caption("캡처는 이 노트북 안에서 글로 옮깁니다 (이미지를 밖으로 보내지 않음). 옮긴 글은 아래 칸에 들어가니 "
+            st.caption("캡처는 이 컴퓨터 안에서 글로 옮깁니다 (이미지를 밖으로 보내지 않음). 옮긴 글은 아래 칸에 들어가니 "
                        "틀린 곳을 고치고, 이름을 지운 뒤 확인하세요.")
-            if st.button("노트북에서 글로 옮기기", disabled=not image, key="transcribe_local"):
+            if st.button("이 컴퓨터에서 글로 옮기기", disabled=not image, key="transcribe_local"):
                 try:
                     check_image(image.getvalue(), media_type(image))
                     text = ocr.transcribe(image.getvalue())
@@ -302,15 +329,17 @@ def capture_view(ss) -> None:
                 else:
                     put_transcript(ss, text)
                 st.rerun()
-            st.caption("글이 많이 틀리면 Claude로 다시 옮길 수 있습니다 (아래 동의가 필요하고, 원래 이미지가 밖으로 나감).")
+            st.caption(f"글이 많이 틀리면 {name}로 다시 옮길 수 있습니다 " + (
+                "(이 컴퓨터 안의 Ollama라 이미지가 밖으로 나가지 않음)." if local
+                else "(아래 동의가 필요하고, 원래 이미지가 밖으로 나감)."))
         else:
-            st.caption("이 컴퓨터에서는 노트북 안 글 옮기기(macOS의 Vision)를 쓸 수 없어 Claude로만 옮길 수 있습니다.")
-        agree = st.checkbox(
-            "캡처 이미지는 **가리기 전 그대로**(보이는 이름·번호·계좌 포함) Claude(Anthropic)에 보내 글로 옮기는 데 "
+            st.caption(f"이 컴퓨터에서는 컴퓨터 안 글 옮기기(macOS의 Vision)를 쓸 수 없어 {name}로만 옮길 수 있습니다.")
+        agree = local or st.checkbox(
+            f"캡처 이미지는 **가리기 전 그대로**(보이는 이름·번호·계좌 포함) {name}({llm_org()})에 보내 글로 옮기는 데 "
             "동의합니다. 이미지는 저장하지 않습니다. 옮긴 글은 아래 칸에 들어가며, 확인하기 전에 이름을 지울 수 있습니다.",
             key="agree_capture",
         )
-        if st.button("Claude로 글로 옮기기", disabled=not (image and agree), key="transcribe"):
+        if st.button(f"{name}로 글로 옮기기", disabled=not (image and agree), key="transcribe"):
             try:
                 text = load_claude().transcribe(image.getvalue(), media_type(image)).value["글"]
             except (ValueError, ClaudeFailed) as e:
@@ -333,8 +362,8 @@ def input_view(ss) -> None:
     st.title("구직 사기 검증")
     st.caption("받은 구인 글을 넣으면 위험 요소를 찾고, 회사·링크·해외 근무지를 확인한 뒤 할 일을 알려 줍니다.")
     with st.container(horizontal=True):  # 무슨 글인지 적고 나란히 (2026-12-07 화면 검토: '예시 1 넣기'만 화면 양끝에)
-        for key, ex in EXAMPLES.items():
-            if not st.button(EXAMPLE_LABELS.get(key, f"예시 {key[-1]}"), key=f"example_{key}"):
+        for key, ex in DEMO_EXAMPLES.items():
+            if not st.button(EXAMPLE_LABELS[key], key=f"example_{key}"):
                 continue
             # 따로 넣을 칸을 모두 예시 값으로 (2026-12-07 화면 검토: 글·회사만 바꿔, 앞에 넣은 링크·사업자번호가 남으면
             # 예시와 입력이 달라져 저장해 둔 결과 대신 지어낸 회사·주소를 실제로 조회했음)
@@ -354,7 +383,7 @@ def input_view(ss) -> None:
                 st.session_state[key] = value
         ss.restore_text = False
     text = st.text_area("받은 글 (문자, 메신저, 공고)", key="text", height=160)
-    st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가리고, 사람 이름은 규칙과 노트북 안의 이름 인식으로 "
+    st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가리고, 사람 이름은 규칙과 이 컴퓨터 안의 이름 인식으로 "
                "가립니다. 이름은 모두 가려지지 않을 수 있으니 **이름은 지우고 넣어 주세요.**")
     with st.expander("따로 넣을 것 (선택)"):
         links = st.text_input("링크 (여러 개면 쉼표로)", key="links")
@@ -362,12 +391,7 @@ def input_view(ss) -> None:
         biz_no = st.text_input("사업자번호", key="biz_no")
         country = st.text_input("근무 국가 (해외 근무면)", key="country")
     situations = read_situations()
-    agree = st.checkbox(
-        "전화번호·계좌·주민번호·이메일·메신저 ID·국내 주소·이름을 가린 글을 Claude(Anthropic)에 보내 분석하는 데 "
-        "동의합니다. 회사 이름, 근무 국가, 링크의 도메인은 조사에 필요해 가리지 않고, Claude의 분석과 웹 검색, 국민연금 조회, "
-        "월드잡플러스 공고 조회(해외 근무일 때), 도메인 등록 정보(RDAP) 조회에 씁니다. 사업자번호는 국세청 조회에만 씁니다. 받은 글은 파일에 저장하지 않고, 이 창을 열어 둔 동안만 '지난 확인'에 둡니다 (지울 수 있음).",
-        key="agree",
-    )
+    agree = st.checkbox(consent_text(), key="agree")
     error_box(ss)
     if st.button("확인하기", type="primary", disabled=not agree, key="go"):
         ss.last_form = {k: st.session_state.get(k) for k in FORM_KEYS}
@@ -380,13 +404,27 @@ def input_view(ss) -> None:
 FORM_KEYS = ("text", "links", "company", "biz_no", "country", "situations", "sent", "reason", "handed")
 
 
+def consent_text() -> str:
+    """분석 동의 문장. 글을 받는 곳은 고른 언어 모델 (2026-12-07: 로컬 Gemma 4는 가린 글도 이 컴퓨터 밖으로 보내지 않음)."""
+    name = llm_name()
+    if llm_local():
+        head = (f"전화번호·계좌·주민번호·이메일·메신저 ID·국내 주소·이름을 가린 글을 이 컴퓨터의 {name}(Ollama)로 분석하는 데 "
+                "동의합니다 (글은 밖으로 보내지 않음). 회사 이름, 근무 국가, 링크의 도메인은 조사에 필요해 가리지 않고, 국민연금 조회, ")
+    else:
+        head = (f"전화번호·계좌·주민번호·이메일·메신저 ID·국내 주소·이름을 가린 글을 {name}({llm_org()})에 보내 분석하는 데 "
+                f"동의합니다. 회사 이름, 근무 국가, 링크의 도메인은 조사에 필요해 가리지 않고, {name}의 분석과 웹 검색, 국민연금 조회, ")
+    return head + ("월드잡플러스 공고 조회(해외 근무일 때), 도메인 등록 정보(RDAP) 조회에 씁니다. 사업자번호는 국세청 조회에만 씁니다. "
+                   "받은 글은 파일에 저장하지 않고, 이 창을 열어 둔 동안만 '지난 확인'에 둡니다 (지울 수 있음).")
+
+
 def mode_line() -> str:
     """조사 도구를 끈 모드(TOOL_MODE=off)만 입력 화면에 적음. 고정 결과 모드(시연)는 입력 화면에 적지 않고, 저장해 둔 결과를 쓴
     조사 카드에만 적음 (FIXED_NOTE. 2026-12-07: 시연 화면에 '시연 모드' 같은 시험용 글이 보였음)."""
     return {"off": "조사 도구를 끈 모드입니다 (TOOL_MODE=off): 회사·링크·해외 근무지를 조회하지 않습니다."}.get(tool_mode(), "")
 
 
-# 예시 버튼의 글은 지어낸 회사·도메인이라 TOOL_MODE=fixed에서 저장해 둔 조사 결과를 씀. 그 조사 카드에만 적음 (실제 조회와 구분)
+# 예시 글은 TOOL_MODE=fixed에서 저장해 둔 조사 결과를 씀. 그 조사 카드에만 적음 (실제 조회와 구분). 기획서 4.1의 예시 1·2는
+# 지어낸 회사·도메인이라 이 문장, 화면 단추의 예시는 실제로 조회해 저장한 값이라 예시의 fixed_note (config로 넘김)
 FIXED_NOTE = "예시 글에 저장해 둔 결과 (예시의 회사·주소는 지어낸 것이라 실제로 조회하지 않음)"
 
 
@@ -563,9 +601,10 @@ def result_view(ss) -> None:
     with tab_factors:
         factors_view(v)
     with tab_checks:
-        checks_view(v)
+        checks_view(v, (ss.config.get("configurable") or {}).get("fixed_note") or FIXED_NOTE)
     with tab_text:
-        st.markdown("**받은 글** (색칠한 곳이 근거. 원래 값은 이 화면에서만 보이고 Claude에는 가린 글만 보냈습니다)")
+        st.markdown(f"**받은 글** (색칠한 곳이 근거. 원래 값은 이 화면에서만 보이고 {llm_name()}에는 가린 글만 "
+                    f"{'넣었습니다' if llm_local() else '보냈습니다'})")
         st.caption(MARK_LEGEND)  # 글 위에 (2026-12-07 화면 검토: 글 바로 아래에 붙어 글의 일부처럼 보였음)
         st.markdown(highlighted(v["masked_text"], v["factors"], v["redaction_map"]), unsafe_allow_html=True)
     with tab_steps:
@@ -656,8 +695,8 @@ def factors_view(v: dict) -> None:
                 st.caption(f"“{table[name]['quote']}”")
 
 
-def checks_view(v: dict) -> None:
-    """에이전트가 고른 조사와 질문을 고른 순서대로, 고른 이유와 위험도 변화와 함께."""
+def checks_view(v: dict, fixed_note: str = FIXED_NOTE) -> None:
+    """에이전트가 고른 조사와 질문을 고른 순서대로, 고른 이유와 위험도 변화와 함께. fixed_note는 저장해 둔 결과의 조회 시각 자리."""
     actions = [d for d in v["done"] if d["action"] in TOOL_LABELS]
     if not actions:
         st.write("조사를 하지 않았습니다.")
@@ -668,7 +707,7 @@ def checks_view(v: dict) -> None:
             st.caption(f"고른 이유: {reason} · {level_change(d['level_before'], d['level_after'])}")
             envelope = v.get("results", {}).get(d["action"])
             if envelope:
-                when = envelope["queried_at"] or FIXED_NOTE
+                when = envelope["queried_at"] or fixed_note
                 found = source_links(envelope["sources"], SHOWN_SOURCES, link=d["action"] != "search_web")
                 st.caption(f"조회 시각: {when} · 출처: {found or '없음'}")
     notes = [n for n in v.get("notes", []) if n != TRAVEL_NOTE]
@@ -729,17 +768,18 @@ def baseline_view(ss) -> None:
     b = ss.baseline
     answer = b.get("answer") or {}
     shown = lambda s: screen_text(s, ss.get("baseline_map") or {})  # noqa: E731  가린 표시는 화면에서만 되살림
-    st.caption("비교용 C (Claude만): 조사와 규칙 없이 Claude가 위험도와 할 일을 바로 정한 답입니다. 근거 문장과 연락처는 "
+    name = llm_name()
+    st.caption(f"비교용 C ({name}만): 조사와 규칙 없이 {name}가 위험도와 할 일을 바로 정한 답입니다. 근거 문장과 연락처는 "
                "확인하지 않았습니다.")
     if not b.get("parse_ok") or not answer:
         # 이유(시간 초과, API 오류, 모양 오류)를 보임. 전에는 모두 '정해진 모양으로 답하지 못했습니다'였음 (2026-12-06 코드 검토)
         # C 실패 메모를 고름 (2026-12-07 검토: 첫 메모를 써서 이름 인식 실패 메모가 이유로 나올 수 있었음)
         note = next((n for n in b.get("notes") or [] if n.startswith("C 실패 (")), "C 실패 (모름)")
         why = note.removeprefix("C 실패 (").removesuffix(")")
-        st.error(f"Claude가 답하지 못했습니다 ({why}).")
+        st.error(f"{name}가 답하지 못했습니다 ({why}).")
     else:
         level = answer["위험도"]
-        level_band(level, " <span style='font-size:0.9rem;font-weight:400'>(Claude가 정함)</span>")
+        level_band(level, f" <span style='font-size:0.9rem;font-weight:400'>({name}가 정함)</span>")
         type_line(answer)
         st.subheader("위험 요소와 근거")
         if not answer["위험요소"]:
@@ -757,8 +797,8 @@ def baseline_view(ss) -> None:
 def footer() -> None:
     st.divider()
     with st.expander("데이터 출처와 모델"):  # 모든 화면 아래의 긴 문단을 접음 (2026-12-07 화면 검토)
-        st.caption(f"데이터 출처: {DATA_SOURCES}" + (f" {KCELECTRA_SOURCES}" if system_mode() in LOCAL_MODES else "")
-                   + (f" {NER_SOURCES}" if name_model() is not None else ""))
+        st.caption(f"데이터 출처: {data_sources()}" + (f" {KCELECTRA_SOURCES}" if system_mode() in LOCAL_MODES else "")
+                   + (f" {NER_SOURCES}" if name_model() is not None else "") + f" {model_line()}")
     st.caption("이 결과는 법률 자문이 아닙니다. 법률 상담은 132(대한법률구조공단), 급하면 112, "
                "사기 상담은 1394(피싱안심SOS)로 연락하세요.")
 
@@ -876,6 +916,16 @@ def model_problem() -> str:
     except Exception as e:  # noqa: BLE001 - 모델 폴더·기준값 파일이 없거나 SYSTEM_MODE가 틀림
         return (f"구성이나 KcELECTRA 모델을 읽지 못했습니다: {type(e).__name__}: {e}. "
                 "models/와 .env의 SYSTEM_MODE를 확인하세요")
+    try:
+        provider = llm_provider()
+    except ValueError as e:
+        return f"{e}. .env의 LLM_PROVIDER를 확인하세요"
+    if provider == "gemma" and "claude" not in fake_names():  # 로컬 Gemma 4: Ollama가 켜져 있고 모델이 있는지 (2026-12-07)
+        try:
+            warm_gemma(llm_model())
+        except Exception as e:  # noqa: BLE001 - Ollama가 꺼졌거나 모델을 받지 않음
+            return (f"이 컴퓨터의 Ollama에서 {llm_name()} ({llm_model()})를 부르지 못했습니다: {type(e).__name__}: {e}. "
+                    f"ollama serve로 켜고 ollama pull {llm_model()}로 모델을 받아 주세요 (다른 이름이면 .env의 GEMMA_MODEL)")
     return ""
 
 

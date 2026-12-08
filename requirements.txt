@@ -4,15 +4,19 @@
 # 노트북 (서비스·시연)과 RunPod (학습) 모두: pip install -r requirements.txt
 #   학습 반복은 torch로 직접 씁니다 (train/kcelectra.py). 노트북에서는 학습하지 않습니다.
 #
-# pip로 깔지 않는 것: RunPod에서 합성 글을 만들 때만 쓰는 Ollama와 Gemma 4 31B (서비스에는 들어가지 않음).
+# pip로 깔지 않는 것: Ollama와 Gemma 4 모델. RunPod에서 합성 글을 만들 때(Gemma 4 31B)와, 서비스의 언어 모델을
+#   로컬 Gemma 4로 고를 때(LLM_PROVIDER=gemma, 노트북은 gemma4:e2b)만 씀. https://ollama.com 에서 깔고 ollama pull.
 # 키는 .env에 둡니다 (.env.example 참고).
 
 # 에이전트
 langchain==1.5.2
 langgraph==1.2.25
 
-# Claude API (claude-haiku-5-5, 웹 검색 도구)
+# 언어 모델 (LLM_PROVIDER): Claude API (claude-haiku-5-5, 웹 검색 도구, 기본), OpenAI API (gpt-5.4-mini, 웹 검색 도구),
+# 로컬 Gemma 4 (Ollama)
 langchain-anthropic==1.7.13
+langchain-openai==1.8.7
+langchain-ollama==1.2.0
 
 # 로컬 분류 모델: KcELECTRA (A·A2 구성만). 이름 가리기 모델(bespin-global/klue-roberta-base-ner, LOCAL_NER)도 같은 transformers로 돎
 transformers==5.17.0

@@ -21,8 +21,24 @@ def app(monkeypatch):
     return at
 
 
+def fill(at, example):
+    """예시 글과 따로 넣을 칸을 채움. 화면 단추가 있는 예시(DEMO_EXAMPLES)는 단추로, 기획서 4.1의 예시 1·2(EXAMPLES)는
+    글을 그대로 넣어서 (2026-12-07: 화면 단추가 정상·악성 예시로 바뀜. 4.1의 예시도 글이 같으면 저장해 둔 결과를 씀)."""
+    from agent.models import DEMO_EXAMPLES, EXAMPLES
+
+    if example in DEMO_EXAMPLES:
+        at.button(key=f"example_{example}").click().run()
+        return
+    ex = EXAMPLES[example]
+    at.text_area(key="text").set_value(ex["text"])
+    at.text_input(key="links").set_value(", ".join(ex["inputs"]["links"]))
+    for name in ("company", "biz_no", "country"):
+        at.text_input(key=name).set_value(ex["inputs"][name])
+    at.run()
+
+
 def submit(at, example):
-    at.button(key=f"example_{example}").click().run()
+    fill(at, example)
     at.checkbox(key="agree").check().run()
     at.button(key="go").click().run()
 
@@ -262,7 +278,7 @@ def test_second_click_during_progress_continues_the_run(app, monkeypatch):
     import streamlit
 
     real = streamlit.status
-    app.button(key="example_tune_example_1").click().run()
+    fill(app, "tune_example_1")
     app.checkbox(key="agree").check().run()
     monkeypatch.setattr(streamlit, "status", StatusStoppedOnWrite)
     app.button(key="go").click().run()
@@ -283,7 +299,7 @@ def test_c_error_survives_second_click_during_wait(app, monkeypatch):
     monkeypatch.setenv("SYSTEM_MODE", "C")
     monkeypatch.setattr(agent.baseline, "run", broken)
     app.run()
-    app.button(key="example_tune_example_1").click().run()
+    fill(app, "tune_example_1")
     app.checkbox(key="agree").check().run()
     monkeypatch.setattr(streamlit, "spinner", interrupted_spinner)
     app.button(key="go").click().run()
@@ -293,7 +309,7 @@ def test_c_error_survives_second_click_during_wait(app, monkeypatch):
 def test_situations_are_restored_after_error(app, monkeypatch):
     import agent.nodes
 
-    app.button(key="example_tune_example_1").click().run()
+    fill(app, "tune_example_1")
     app.multiselect(key="situations").set_value(["연락만 받음", "돈을 보냄"]).run()
     app.radio(key="reason").set_value(app.radio(key="reason").options[0]).run()
     monkeypatch.setattr(agent.nodes, "parse_answer", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("시험 오류")))
@@ -375,11 +391,11 @@ def test_capture_is_local_first(app):
     labels = [b.label for b in app.button]
     if ocr.available():
         assert app.button(key="transcribe_local").disabled  # 이미지가 없음
-        assert labels.index("노트북에서 글로 옮기기") < labels.index("Claude로 글로 옮기기")
+        assert labels.index("이 컴퓨터에서 글로 옮기기") < labels.index("Claude로 글로 옮기기")
     else:
-        assert "노트북에서 글로 옮기기" not in labels
+        assert "이 컴퓨터에서 글로 옮기기" not in labels
     captions = " ".join(c.value for c in app.caption)
-    assert "노트북 안의 이름 인식" in captions and "이름 가리기: bespin-global/klue-roberta-base-ner" in captions
+    assert "이 컴퓨터 안의 이름 인식" in captions and "이름 가리기: bespin-global/klue-roberta-base-ner" in captions
 
 
 def test_official_guides_shown_when_fetched(monkeypatch, tmp_path):
@@ -616,7 +632,7 @@ def test_example_button_resets_other_inputs(app):
     # 2026-12-07 화면 검토: 앞에 넣은 링크·사업자번호가 남으면 예시와 입력이 달라져 지어낸 회사·주소를 실제로 조회했음
     app.text_input(key="links").input("https://other.example.com").run()
     app.text_input(key="biz_no").input("123-45-67890").run()
-    app.button(key="example_tune_example_2").click().run()
+    app.button(key="example_demo_scam").click().run()
     assert app.text_input(key="links").value == "" and app.text_input(key="biz_no").value == ""
     app.checkbox(key="agree").check().run()
     app.button(key="go").click().run()
@@ -639,7 +655,7 @@ def test_interrupted_answer_continues_from_checkpoint(app):
 def test_screen_tidy_question_chips_reasons_and_report_line(app):
     # 2026-12-07 실제 화면 검토: 예시 단추 이름, 답은 칩, 고른 답이 없으면 답하기를 막음, 조사 카드의 이유는 사용자 말,
     # 높음의 '먼저 할 일'에 신고 번호, 데이터 출처는 접힘
-    assert "예시 1: 서류 전달 고액 알바 문자" in [b.label for b in app.button]
+    assert "예시 1: 정상 — 공공기관 채용 공고" in [b.label for b in app.button]
     assert "데이터 출처와 모델" in [e.label for e in app.expander]
     submit(app, "tune_example_1")
     assert app.session_state.config["configurable"]["fixed_question"] == "q_courier"  # 예시 1은 질문을 정해 둠
@@ -665,6 +681,36 @@ def test_code_reasons_are_in_user_words(app, monkeypatch):
     assert any("위험도 그대로 (" in r for r in reasons) and not any("낮음 → 낮음" in r for r in reasons)
 
 
+def test_demo_buttons_normal_and_scam(app):
+    # 2026-12-07 팀 결정: 화면의 예시 단추는 정상 글과 악성 글 (둘 다 T2의 실제 글). 실제로 조회해 저장한 결과를 쓰고
+    # 조사 카드에 그렇게 적음. 질문은 실제 Claude가 고른 유형의 질문으로 정해 둠
+    from agent.models import DEMO_EXAMPLES, DEMO_NOTE
+
+    labels = [b.label for b in app.button]
+    assert "예시 1: 정상 — 공공기관 채용 공고" in labels and "예시 2: 악성 — 후기 작성 알바 문자" in labels
+    assert not any(b.key.startswith("example_tune_") for b in app.button)  # 기획서 4.1의 예시는 단추가 없음
+    app.button(key="example_demo_normal").click().run()
+    assert app.text_area(key="text").value == DEMO_EXAMPLES["demo_normal"]["text"]
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    conf = app.session_state.config["configurable"]
+    assert app.session_state.tools_mode == "fixed" and conf["fixed_question"] == "q_unknown"
+    assert set(conf["fixed_results"]) == {"check_company", "search_web"} and conf["fixed_note"] == DEMO_NOTE
+    app.pills(key="answer_multi").select("없음").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "done" and not app.exception
+    assert "위험도: 낮음" in " ".join(m.value for m in app.markdown)
+    when = [c.value for c in app.caption if c.value.startswith("조회 시각:")]
+    assert when and all(DEMO_NOTE in c for c in when)  # 지어낸 회사라는 문장이 아님
+    app.button(key="again").click().run()
+    submit(app, "demo_scam")
+    assert app.session_state.config["configurable"]["fixed_question"] == "q_side"
+    app.pills(key="answer_one").set_value("예").run()
+    app.button(key="answer").click().run()
+    assert app.session_state.phase == "done" and not app.exception
+    assert "위험도: 높음" in " ".join(m.value for m in app.markdown)
+
+
 def test_example_2_has_no_fixed_question(app):
     submit(app, "tune_example_2")
     assert "fixed_question" not in app.session_state.config["configurable"]
@@ -674,7 +720,7 @@ def test_progress_has_its_own_screen(app, monkeypatch):
     # 2026-12-07: 진행 상자가 입력 칸 전체 아래에 나왔음 → 확인하기를 누르면 진행 상자만 있는 화면
     import streamlit
 
-    app.button(key="example_tune_example_1").click().run()
+    fill(app, "tune_example_1")
     app.checkbox(key="agree").check().run()
     monkeypatch.setattr(streamlit, "status", StatusStoppedOnWrite)
     app.button(key="go").click().run()

@@ -959,6 +959,13 @@ def progress_seed(values: dict) -> tuple[dict, dict]:
     return dict(values.get("redaction_map") or {}), ({"level": values["level"]} if values.get("level") else {})
 
 
+def llm_label() -> str:
+    """화면에 보일 언어 모델 이름 (.env의 LLM_PROVIDER: Claude, GPT, Gemma 4. 2026-12-07)."""
+    from agent.models import llm_name  # models가 privacy를 부르지 않지만, 가리기만 쓰는 곳(학습·시험)이 모델 모듈을 읽지 않게
+
+    return llm_name()
+
+
 def progress_line(node: str, update, rmap: dict, last: dict) -> str:
     """그래프의 단계 하나(stream_mode='updates')를 화면의 한 줄로. 확률·기준값은 적지 않음 (위험도는 규칙이 정함)."""
     if node == "__interrupt__":
@@ -970,9 +977,10 @@ def progress_line(node: str, update, rmap: dict, last: dict) -> str:
         return f"개인정보 가리기: {n}곳을 가림" if n else "개인정보 가리기: 가릴 것 없음"
     if node == "analyze":
         a = update.get("analysis")
+        name = llm_label()
         if a is None:
-            return "Claude 분석: 실패 (찾은 것만으로 계속)"
-        return f"Claude 분석: 위험 요소 후보 {len(a.get('위험요소') or [])}개"
+            return f"{name} 분석: 실패 (찾은 것만으로 계속)"
+        return f"{name} 분석: 위험 요소 후보 {len(a.get('위험요소') or [])}개"
     if node == "verify":
         return f"근거 확인: 글에서 확인한 위험 요소 {len(update.get('factors') or {})}개"
     if node == "score":
@@ -1017,7 +1025,7 @@ def level_items(v: dict) -> list[str]:
     if parts and v.get("local_raised"):  # A2: 로컬 모델이 '낮음'을 '주의'로 올림 (기획서 6.2)
         parts.append(LOCAL_REASON)
     if parts and v.get("claude_raised"):  # B: Claude 확률로 '낮음'을 '주의'로 올림 (기획서 6.2 'B')
-        parts.append(CLAUDE_REASON)
+        parts.append(CLAUDE_REASON.replace("Claude", llm_label()))  # GPT·Gemma 4를 골랐으면 그 이름 (2026-12-07)
     return parts
 
 

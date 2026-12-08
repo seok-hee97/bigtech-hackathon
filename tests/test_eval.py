@@ -1744,7 +1744,9 @@ def test_b_claude_report(tmp_path):
     assert m["score_slower_than_analysis"] == 1 and m["time"]["median"] == 4.0
     assert s["B_claude"]["TP"] == 2 and s["A2_kcelectra"]["TP"] == 2 and s["rules_only"]["TP"] == 1
     assert ref["C"]["FP"] == 1 and ref["A2_time"]["median"] == 3.1 and out["texts_changed_since_base"] == []
-    assert "B: 에이전트 + Claude 판정 보조 (실측)" in (new / "report.md").read_text(encoding="utf-8")
+    md = (new / "report.md").read_text(encoding="utf-8")
+    assert "B: 에이전트 + Claude 판정 보조 (실측)" in md
+    assert "(주 벤치마크, 실제 데이터)" in md and "사기 2건은 Law&Order" in md and "정상 1건은 잡알리오" in md
     # 같은 실행의 A2: 이번 기록에 KcELECTRA 확률. s1은 이번 기록에 '회사 정보 숨김'이 없어 올리지 않음
     assert m["A2_same_run"]["TP"] == 1 and m["A2_same_run_differs_from_B"] == ["s1"]
 

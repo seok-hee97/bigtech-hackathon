@@ -205,6 +205,10 @@ class Nodes:
         """분기 5 (명세 3.3): 열린 조사와 finish 중 하나. 남은 시간에 끝내지 못할 조사는 고를 것에 넣지 않음
         (2026-12-07 세 번째 검토: 전에는 고른 뒤 after_choose가 대응으로 보내, 시간이 되는 다른 조사(질문 등)도 하지 않고 끝났음)."""
         opened = open_actions(state, self.tool_mode)
+        if not getattr(self.claude, "can_search", True):
+            # 웹 검색 도구가 없는 모델(Gemma 4, 2026-12-07): 고르면 늘 '조회 실패'라 '낮음'이 '확인 부족'이 됨. 고를 것에서 빼고
+            # '확인하지 못한 것'에 남김 (unchecked는 open_actions를 그대로 봄). 저장해 둔 결과(시연 예시)가 있으면 그대로 씀
+            opened = [a for a in opened if a != "search_web" or a in (conf(config).get("fixed_results") or {})]
         opts = startable(opened, state, config)
         if not opts:
             return {"next_action": None,
