@@ -117,14 +117,13 @@ unzip laworder/LawOrder_Dataset.zip -d laworder
 - **공공데이터포털 파일 2개** (KISA 2024, 국민연금 월별): 위 출처 페이지에서 '다운로드' 버튼을 누릅니다.
 - **EMSCAD (선택):** Kaggle 페이지에서 로그인하고 받아 `fake_job_postings.csv`를 `t3/`에 둡니다.
 - **잡알리오:** API로 받습니다. 프로젝트 폴더에서 `python -m train.jobalio --peek`으로 항목 이름을 먼저 보고, `python -m train.jobalio --pages 10`으로 받습니다.
-- **Hugging Face에서 받기 (이 프로젝트가 쓴 그대로):** `cycloevan/youth-job-scam-ko`의 `raw/`에 Law&Order '문자 종류' 과제 파일 3개(원본 그대로)와 2026-12-05에 받은 잡알리오 응답 10쪽·`postings.jsonl`(전화·팩스 번호와 이메일만 가림)이 있습니다. API 결과는 날마다 바뀌어 같은 1,000건을 다시 받기 어렵습니다. 가린 응답으로 `--build`와 `train.split`을 다시 돌려도 `postings.jsonl`과 `processed/`의 잡알리오 글은 같습니다. 프로젝트 폴더에서:
+- **Hugging Face에서 받기:** `cycloevan/youth-job-scam-ko`의 `raw/`에 2026-12-05에 받은 잡알리오 응답 10쪽·`postings.jsonl`(전화·팩스 번호와 이메일만 가림)이 있습니다. Law&Order는 위 명령으로 원본을 받습니다. API 결과는 날마다 바뀌어 같은 1,000건을 다시 받기 어렵습니다. 가린 응답으로 `--build`와 `train.split`을 다시 돌려도 `postings.jsonl`과 `processed/`의 잡알리오 글은 같습니다. 프로젝트 폴더에서:
 
 ```bash
 hf download cycloevan/youth-job-scam-ko --repo-type dataset --local-dir /tmp/ko
 hf download cycloevan/youth-job-scam-eval --repo-type dataset --local-dir /tmp/ev
 cp -r /tmp/ko/processed /tmp/ko/synthetic /tmp/ko/cards.jsonl data/
-mkdir -p "data/laworder/Law&Order Dataset/Deceptive Message Analysis" data/jobalio/raw data/eval
-cp /tmp/ko/raw/laworder/*.json "data/laworder/Law&Order Dataset/Deceptive Message Analysis/"
+mkdir -p data/jobalio/raw data/eval
 cp /tmp/ko/raw/jobalio/list_*.json data/jobalio/raw/ && cp /tmp/ko/raw/jobalio/postings.jsonl data/jobalio/
 cp -r /tmp/ev/inputs/* data/eval/      # 시나리오, 새 시험 글, 정상 50건, RAG 질문, 캡처
 ```
