@@ -136,7 +136,7 @@ def gather(final: bool, data: Path = DATA, extra_laworder: bool = False) -> tupl
     sets = {side: read_jsonl(data / "processed" / f"{side}.jsonl") for side in ("train", "tune", "test")}
     synth = read_jsonl(data / "synthetic" / "synth.jsonl")
     if synth and not (data / "synthetic" / "check.csv").exists():  # 없으면 '틀림' 표시가 조용히 사라짐
-        raise SystemExit("합성 글은 있는데 사람이 확인한 data/synthetic/check.csv가 없습니다 (README '학습'의 올릴 파일)")
+        raise SystemExit("합성 글은 있는데 사람이 확인한 data/synthetic/check.csv가 없습니다 (명세 4.5의 올릴 파일)")
     wrong, _, unmarked = check_marks(data / "synthetic" / "check.csv")  # 사람이 '틀림'으로 표시한 합성 글은 뺌 (B.3의 5)
     if synth and unmarked:
         raise SystemExit(f"data/synthetic/check.csv에 표시하지 않은 줄 {len(unmarked)}건 (틀리면 o, 맞으면 x)")
@@ -391,7 +391,7 @@ def main() -> None:
         if r["same_train"] and r["same_threshold"]:
             print("다시 학습하지 않아도 됩니다")
             return
-        raise SystemExit("학습 환경에서 final을 다시 합니다 (README '학습': --prepare 뒤 bundle을 올리고 final, back)"
+        raise SystemExit("학습 환경에서 final을 다시 합니다 (명세 4.5: --prepare 뒤 bundle을 올리고 final, back)"
                          if not r["same_train"] else
                          "학습 글은 같고 기준값만 다릅니다 (정상 50건이 바뀜). 학습 환경에서 final을 다시 하거나, "
                          "팀이 정해 models/threshold.json의 kcelectra를 위 값으로 바꿉니다")

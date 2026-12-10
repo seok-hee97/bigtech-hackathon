@@ -272,3 +272,16 @@ def test_email_next_to_korean(raw, expected, email):
     out = mask(raw)
     assert out["masked_text"] == expected
     assert email in {v.lower() for v in out["redaction_map"].values()}
+
+
+@pytest.mark.parametrize("raw, expected", [
+    # 한글이 붙은 다른 나라 번호
+    ("연락처+855 12 345 678", "연락처[전화1]"),
+    ("왓츠앱+1 415 555 0123로 연락", "왓츠앱[전화1]로 연락"),
+    ("캄보디아 현지번호+855-12-345-678 입니다", "캄보디아 현지번호[전화1] 입니다"),
+    # 가리지 않음: 숫자가 8개보다 적음
+    ("점수+3 5 7", "점수+3 5 7"),
+    ("가격+1,000원", "가격+1,000원"),
+])
+def test_foreign_phone_next_to_korean(raw, expected):
+    assert mask(raw)["masked_text"] == expected

@@ -1855,3 +1855,25 @@ def test_a2_table_names_the_model_that_ran():
     assert llm_label({"llm": "gemma:gemma4:e2b-it-qat"}) == "Gemma 4 gemma4:e2b-it-qat"
     assert llm_label({"llm": "gpt:gpt-5.4-mini"}) == "GPT gpt-5.4-mini"
     assert llm_label({"llm": "gemma:gemma4:e4b-it-qat", "temperature": 0.0}) == "Gemma 4 gemma4:e4b-it-qat (온도 0)"
+
+
+def test_b_claude_report_base_default():
+    # 같은 기록 비교의 기준 폴더 기본값은 README의 T2 폴더
+    from eval import b_claude as BC
+    from eval.run import OUT_DIR
+
+    assert BC.parser().parse_args(["report", "x"]).base == OUT_DIR / "t2"
+    assert BC.parser().parse_args(["report", "x", "--base", "y"]).base.name == "y"
+
+
+def test_usage_examples_use_readme_folders():
+    # 사용 예시·안내문은 README의 결과 폴더(eval/out/t1·t2·hard…)와 명세를 가리킴 (날짜 폴더, 없어진 README 절이 아님)
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    files = [*root.glob("eval/*.py"), *root.glob("train/*.py"), *root.glob("train/*.sh")]
+    assert files
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        assert not re.search(r"eval/out/20\d\d-", text), f.name
+        assert "README '학습'" not in text, f.name

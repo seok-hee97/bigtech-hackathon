@@ -1,6 +1,6 @@
 """사후 실험: 로컬 모델의 다른 역할을 기존 기록으로 계산합니다 (기획서 6.2 '사후 실험'). API를 부르지 않습니다.
 
-python -m eval.posthoc eval/out/2026-12-06 eval/out/2026-12-06-t2
+python -m eval.posthoc eval/out/t1 eval/out/t2
 
 역할 '최소 주의': KcELECTRA 확률이 기준값 이상이면 B의 위험도를 '주의' 아래로 내리지 않습니다. 에이전트가 끝난 뒤에
 적용하므로 조사·질문은 B와 같고, 그래서 B의 기록과 prob.json만으로 계산됩니다. T1·T2 결과를 본 뒤 정한 역할이라

@@ -1,7 +1,7 @@
 """A2 계산 (기획서 6.2 'A2', 2026-12-07): 시험 기록에 A2의 규칙을 적용합니다. Claude를 부르지 않습니다.
 
 python -m eval.run --set hard                                    # 먼저 새 시험 글에서 B·C (T2와 같은 방법)
-python -m eval.a2 eval/out/2026-12-07-hard eval/out/2026-12-06-t2 eval/out/2026-12-06
+python -m eval.a2 eval/out/hard eval/out/t2 eval/out/t1
 
 A2 = A의 기록 + score.local_floor ('회사 정보 숨김'이고 '낮음'이고 KcELECTRA 확률이 기준값 이상이면 '주의').
 조사·질문을 끈 T2·새 시험 글·팀 글은 A = B라 B의 기록에 적용합니다. 서비스는 같은 함수를 대응 고르기 직전에 부릅니다.

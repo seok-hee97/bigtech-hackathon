@@ -5,7 +5,7 @@ B는 A2의 로컬 모델 자리에 Claude Haiku 5.5의 '구직 사기 문자일 
 
 python -m eval.b_claude run                 # T2: 실제 Claude로 B를 처음부터 끝까지 1번 (조사·질문 끔), 건당 시간
 python -m eval.b_claude run --limit 3       # 앞 3건만 (eval/out/{날짜}-t2-bclaude-limit3)
-python -m eval.b_claude report eval/out/2026-12-07-t2-bclaude --base eval/out/2026-12-06-t2
+python -m eval.b_claude report eval/out/t2-bclaude --base eval/out/t2
 
 report는 두 가지를 적습니다.
 - 실측: 이번에 처음부터 끝까지 돌린 B (분석도 새로 함). 같은 회차의 '규칙만'(올리기 전 위험도)도 함께.
@@ -233,7 +233,7 @@ def score_floor(thr: float) -> int:
 
 def markdown(o: dict) -> str:
     m, s, ref = o["measured"], o["same_records"], o["reference"]
-    bn = Path(o["base"]).name  # 같은 기록 비교의 기준 폴더 (Claude는 2026-12-06-t2)
+    bn = Path(o["base"]).name  # 같은 기록 비교의 기준 폴더 (T2 규칙만 기록, README 순서면 t2)
     head = ("| 구성 | 정밀도 | 재현율 | F1 | 오경보율 | 찾은 사기 / 놓친 사기 / 오경보 | 건당 시간 (중간 · 평균 · 상위 10% · 최대 · 합계) |\n"
             "|---|---|---|---|---|---|---|")
     scam, normal = m["B"]["TP"] + m["B"]["FN"], m["B"]["FP"] + m["B"]["TN"]
@@ -283,7 +283,7 @@ def markdown(o: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main() -> None:
+def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
@@ -291,8 +291,12 @@ def main() -> None:
     r.add_argument("--out", type=Path)
     q = sub.add_parser("report")
     q.add_argument("folder", type=Path)
-    q.add_argument("--base", type=Path, default=OUT_DIR / "2026-12-06-t2")
-    args = p.parse_args()
+    q.add_argument("--base", type=Path, default=OUT_DIR / "t2")  # README의 T2 폴더
+    return p
+
+
+def main() -> None:
+    args = parser().parse_args()
     if args.cmd == "run":
         print(run(args.limit, args.out))
     else:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 학습 환경에서만 돌립니다 (기획서 부록 D 7단계, README '학습'). 로컬에서는 학습하지 않습니다.
+# 학습 환경에서만 돌립니다 (기획서 부록 D 7단계, 명세 4.5). 로컬에서는 학습하지 않습니다.
 #
 # 로컬: python -m train.bundle → data/bundle/runpod_upload.tar.gz를 학습 환경의 /workspace에 올림
 # 학습 환경:  mkdir -p /workspace/app && tar xzf /workspace/runpod_upload.tar.gz -C /workspace/app && cd /workspace/app
@@ -57,7 +57,7 @@ gemma_down() {
 
 case "${1:-}" in
   setup)
-    # 이미지의 torch(CUDA 판)를 지키려고, torch가 있으면 requirements의 torch 줄은 빼고 깖 (README '학습')
+    # 이미지의 torch(CUDA 판)를 지키려고, torch가 있으면 requirements의 torch 줄은 빼고 깖 (명세 4.5)
     if python -c "import torch" 2>/dev/null; then
       grep -v '^torch==' requirements.txt > /tmp/requirements-runpod.txt
       pip install -q -r /tmp/requirements-runpod.txt

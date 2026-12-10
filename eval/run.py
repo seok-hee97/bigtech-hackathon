@@ -9,7 +9,7 @@ python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl
 python -m eval.run --set tune --runs 1           # 조정용 20건, B만 (위험도 규칙 맞추기. 보고에 쓰지 않음. KcELECTRA 없이 돎)
 python -m eval.run --runs 3 --no-a               # KcELECTRA가 12/6 12:00까지 없을 때: A를 빼고 B, B-정해진 순서, C (기획서 7.2)
 python -m eval.run --set t2 --no-a               # 같은 때 T2: B·C만 ('로컬 모델만' 행 없음)
-python -m eval.run --timing 5 --base eval/out/2026-12-07-noa --no-a   # 같은 때 시간: B·B-정해진 순서만
+python -m eval.run --timing 5 --base eval/out/{날짜}-noa --no-a   # 같은 때 시간: B·B-정해진 순서만
 python -m eval.run --runs 3 --half               # 30건 대안 (T1 30, 개수를 절반으로 확인, 기획서 7.3)
 python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-limit5-fake)
 python -m eval.run --runs 1 --limit 5            # 실제 API로 건당 시간 어림 (eval/out/{날짜}-limit5, T1 폴더와 따로)
@@ -17,7 +17,7 @@ python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 
 python -m eval.run --set t3                      # T3: SCAMBENCH Employment (--source emscad), 한국 보수 계산도 끔
 python -m eval.run --set team                    # 팀이 Claude 없이 쓴 글 (data/eval/team.jsonl, eval/team.py): T2와 같은 방법
 python -m eval.run --set hard                    # 새 시험 글 60건 (data/eval/hard_eval.jsonl): T2와 같은 방법, A2를 잴 곳 (eval/a2.py)
-python -m eval.run --timing 5 --base eval/out/2026-12-07   # 실제 API로 A·B·B-정해진 순서 시간, 구성마다 40초 넘은 건수 (명세 9.7)
+python -m eval.run --timing 5 --base eval/out/t1   # 실제 API로 A·B·B-정해진 순서 시간, 구성마다 40초 넘은 건수 (명세 9.7)
 
 고정 결과가 없는 도구가 열리면 그 사례는 errors.jsonl에 적고 다음 사례로 갑니다 (조용히 넘어가지 않음).
 Claude API 오류(과부하, 한도, 연결)가 난 사례는 '확인 부족' 결과로 적지 않고 기다렸다 그 사례를 다시 돌리며,

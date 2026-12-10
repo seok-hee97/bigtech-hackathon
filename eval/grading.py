@@ -12,9 +12,9 @@ grading_key.csv는 두 사람이 다 채점할 때까지 열지 않습니다.
 채점 칸: C.2의 항목마다 `{항목}_1`, `{항목}_2` (두 사람의 처음 점수)와 `{항목}_정함`
 (두 점수가 다를 때 함께 보고 정한 점수. 같으면 비워 둠).
 
-python -m eval.grading eval/out/2026-12-07           # grading.csv, grading_key.csv 만들기
-python -m eval.grading eval/out/2026-12-07 --contacts   # '틀린 연락처'를 먼저 채점할 표 (grading_contacts.csv)
-python -m eval.grading eval/out/2026-12-07 --score   # 일치도와 비교표 2 (grading_score.json)
+python -m eval.grading eval/out/t1           # grading.csv, grading_key.csv 만들기
+python -m eval.grading eval/out/t1 --contacts   # '틀린 연락처'를 먼저 채점할 표 (grading_contacts.csv)
+python -m eval.grading eval/out/t1 --score   # 일치도와 비교표 2 (grading_score.json)
 
 채점 순서 (2026-12-06 검토 뒤): '틀린 연락처'를 먼저 합니다. grading_contacts.csv는 답마다 뽑은 번호·주소·조항을
 한 줄씩, 연락처 표(contacts.csv)에 있으면 표의 이름과 용도를 붙여 적습니다. 표에 없는 것과 조항을 위에 두므로

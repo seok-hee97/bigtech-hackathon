@@ -6,8 +6,8 @@ Claude에는 KcELECTRA와 같은 가린 글만 보내고, 확률(0~100)만 받�
 기준값은 시험 글을 재기 전에 정합니다.
 
 python -m eval.claude_score threshold                         # eval/out/claude-score/threshold.json
-python -m eval.claude_score score eval/out/2026-12-07-hard eval/out/2026-12-06-t2 eval/out/2026-12-06
-python -m eval.a2 eval/out/2026-12-07-hard eval/out/2026-12-06-t2 eval/out/2026-12-06 --claude-slot --claude-score
+python -m eval.claude_score score eval/out/hard eval/out/t2 eval/out/t1
+python -m eval.a2 eval/out/hard eval/out/t2 eval/out/t1 --claude-slot --claude-score
 
 점수는 글마다 한 번 (지문이 같으면 다시 부르지 않음), 걸린 시간과 호출 수를 함께 적습니다. Claude가 답하지 못한 글은
 None으로 두고 다시 돌리면 그 글만 다시 부릅니다 (기준값은 답하지 못한 글이 있으면 정하지 않음).

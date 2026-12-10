@@ -15,7 +15,7 @@ A2의 로컬 모델 자리(B는 Claude 판정 보조)에 들어가는 구성요�
 다시 재어 시간도 적음 (모델을 올리는 시간과 첫 한 번은 뺌). Claude 점수와 시간은 eval.claude_score score가 적은 값
 (a2/prob_claude.json, API 왕복 포함).
 
-python -m eval.signal eval/out/2026-12-06-t2 eval/out/2026-12-07-hard eval/out/2026-12-06 --out eval/out/2026-12-07-signal
+python -m eval.signal eval/out/t2 eval/out/hard eval/out/t1 --out eval/out/signal
 """
 
 from __future__ import annotations

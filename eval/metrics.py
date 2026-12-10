@@ -1,6 +1,6 @@
 """자동 지표 (기획서 6.2, 구현 상세 명세 9.4~9.6).
 
-python -m eval.metrics eval/out/2026-12-07
+python -m eval.metrics eval/out/t1
 """
 
 from __future__ import annotations
