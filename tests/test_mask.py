@@ -259,3 +259,16 @@ def test_more_number_and_id_shapes(raw, expected):
 ])
 def test_number_id_and_name_shapes_from_code_review(raw, expected):
     assert mask(raw)["masked_text"] == expected
+
+
+@pytest.mark.parametrize("raw, expected, email", [
+    # 한글이 붙은 이메일: 뒤의 조사, 앞의 낱말, 여러 단계 도메인
+    ("hr@abc.com으로 이력서 제출", "[이메일1]으로 이력서 제출", "hr@abc.com"),
+    ("메일주소abc@gmail.com 로 연락", "메일주소[이메일1] 로 연락", "abc@gmail.com"),
+    ("담당 kim.hr@oo-corp.co.kr에서 확인", "담당 [이메일1]에서 확인", "kim.hr@oo-corp.co.kr"),
+    ("Job_Team@Abc.Com과 hr@abc.com은 다름", "[이메일1]과 [이메일2]은 다름", "job_team@abc.com"),
+])
+def test_email_next_to_korean(raw, expected, email):
+    out = mask(raw)
+    assert out["masked_text"] == expected
+    assert email in {v.lower() for v in out["redaction_map"].values()}
