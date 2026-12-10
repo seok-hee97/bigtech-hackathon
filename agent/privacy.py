@@ -779,9 +779,15 @@ def group_key(masked_text: str) -> str:
 TAG_OPEN, TAG_CLOSE = "<받은글>", "</받은글>"
 
 
+# 태그 변형: 빈칸·보이지 않는 글자를 끼우거나 (`< /받 은글 >`), 다른 괄호 (`＜받은글＞`, `〈받은글〉`, `&lt;받은글&gt;`)
+_TAG_GAP = r"[\s\u200b-\u200d\u2060\ufeff]*"
+TAG_LIKE = re.compile(rf"(?:<|＜|〈|《|‹|&lt;){_TAG_GAP}(?P<close>[/／]?){_TAG_GAP}받{_TAG_GAP}은{_TAG_GAP}글{_TAG_GAP}"
+                      r"(?:>|＞|〉|》|›|&gt;)")
+
+
 def defuse(text: str) -> str:
-    """글 안의 <받은글> 태그를 무너뜨려 태그를 빠져나가지 못하게 합니다."""
-    return text.replace(TAG_OPEN, "<받은 글>").replace(TAG_CLOSE, "</받은 글>")
+    """글 안의 <받은글> 태그와 그 변형을 무너뜨려 태그를 빠져나가지 못하게 합니다."""
+    return TAG_LIKE.sub(lambda m: "</받은 글>" if m.group("close") else "<받은 글>", text)
 
 
 def wrap(text: str) -> str:

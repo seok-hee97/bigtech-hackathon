@@ -929,6 +929,10 @@ def model_problem() -> str:
         return (f"구성이나 KcELECTRA 모델을 읽지 못했습니다: {type(e).__name__}: {e}. "
                 "models/와 .env의 SYSTEM_MODE를 확인하세요")
     try:
+        tool_mode(), choose_mode()  # 틀린 값이면 확인 도중이 아니라 처음 화면에서 알림
+    except ValueError as e:
+        return f"{e}. .env를 확인하세요"
+    try:
         provider = llm_provider()
     except ValueError as e:
         return f"{e}. .env의 LLM_PROVIDER를 확인하세요"

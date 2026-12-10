@@ -927,3 +927,12 @@ def test_links_split_on_spaces_and_commas(app, monkeypatch):
     app.button(key="go").click().run()
     assert seen == [["evil-apply.com", "good.com", "third.kr", "fourth.com"]]
     assert "시험: 여기서 멈춤" in " ".join(e.value for e in app.error)
+
+
+@pytest.mark.parametrize("name, value", [("TOOL_MODE", "lvie"), ("CHOOSE_MODE", "random")])
+def test_bad_mode_shown_on_first_screen(monkeypatch, name, value):
+    # 틀린 TOOL_MODE·CHOOSE_MODE는 확인하기를 누른 뒤가 아니라 처음 화면에서 알림
+    at = provider_app(monkeypatch, "claude")
+    monkeypatch.setenv(name, value)
+    at.run()
+    assert any(name in e.value and ".env" in e.value for e in at.error)
