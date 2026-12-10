@@ -235,6 +235,10 @@ NOT_NAMES = {
     "이마트", "신세계", "현대", "한화", "한진", "기아", "동원", "오뚜기", "하이마트", "한샘", "대한",
     # 직함과 같은 말 앞에 오는 흔한 말 ('주말 이사 보조', 2026-12-06 검토)
     "주말", "주중", "평일", "오전", "오후", "야간", "주간", "당일", "내일", "오늘", "매일", "원룸", "가정", "사무실",
+    # 직함·담당자 앞의 부서·업무 이름 ('쇼핑몰 주문 담당자', '홍보 팀장'), 지역 이름
+    "주문", "정산", "상품", "반품", "구매", "전산", "홍보", "기획", "마케팅", "경리", "지원", "경영", "노무", "총무", "회계",
+    "재무", "법무", "교육", "운영", "관리", "기술", "전화", "문자", "오픈", "조장", "반장", "정직", "우대", "성실",
+    *_METRO.split("|"),
 }
 NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국", "담당",
                     "요", "다", "까", "죠",  # 문장 끝: '연락 주세요 담당자'
@@ -427,13 +431,13 @@ class _Masker:
 
     def repeats(self, text: str, company: str = "") -> str:
         """가린 메신저 ID·이름이 글의 다른 곳에 또 나오면 같은 표시로 (키워드 옆에만 있던 규칙이라 두 번째는 그대로 나갔음).
-        ID는 영문·숫자 경계, 이름은 낱말 하나 (뒤는 호칭·조사만, ner_name_ok)."""
+        ID는 영문·숫자 경계, 이름은 세 글자 이상의 낱말 하나 (뒤는 호칭·조사만, ner_name_ok)."""
         for name, original in list(self.redaction_map.items()):
             if name.startswith("[메신저"):
                 value = original.lstrip("@")
                 text = re.sub(rf"(?i)(?<![A-Za-z0-9_.@])@?{re.escape(value)}(?![A-Za-z0-9_])",
                               lambda m, v=value: self.put("메신저", v.lower(), m.group()), text)
-            elif name.startswith("[이름") and re.fullmatch(r"[가-힣]{2,4}", original):
+            elif name.startswith("[이름") and re.fullmatch(r"[가-힣]{3,4}", original):  # 두 글자는 흔한 말일 수 있어 안 퍼뜨림
                 view = PRIVATE_USE.sub(" ", text)
                 spans = [m.span() for m in re.finditer(re.escape(original), view)
                          if ner_name_ok(view, m.start(), m.end(), company)]

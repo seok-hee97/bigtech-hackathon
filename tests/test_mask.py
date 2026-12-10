@@ -352,3 +352,11 @@ def test_check_links_rejects_space_inside():
     assert check_links(["evil-apply.com", "good.com"]) == ["evil-apply.com", "good.com"]
     with pytest.raises(ValueError):
         check_links(["evil-apply.com good.com"])
+
+
+@pytest.mark.parametrize("raw", [
+    "쇼핑몰 주문 담당자입니다. 정상 주문 접수됩니다",  # 흔한 말을 이름으로 보고 퍼뜨리지 않음
+    "홍보 팀장 안내", "정산 담당자", "마케팅 담당자", "서울 팀장",
+])
+def test_department_words_are_not_names(raw):
+    assert "[이름" not in mask(raw)["masked_text"]
