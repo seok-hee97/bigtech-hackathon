@@ -75,20 +75,23 @@ def url_host(url: str) -> str:
 EMAIL = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9_-])")
 
 _URL_CHARS = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]"
+# 경로: 한글은 뒤에 경로가 이어질 때만 ("/채용?id=hong12"는 끝까지, "naver.me/xYz12와"의 조사는 뺌)
+_URL_PATH = rf"(?:{_URL_CHARS}|[가-힣]+(?=[/?#=&]))*"
 URL = re.compile(  # 한글에 붙은 주소 (상담받기http://…), 한글 도메인, 오타 hhttp://
-    rf"(?i)(?<![A-Za-z0-9])h?https?://(?:(?:[가-힣a-z0-9-]+\.)+[a-z]{{2,}}(?::\d{{2,5}})?(?:[/?#]{_URL_CHARS}*)?|{_URL_CHARS}+)"
+    rf"(?i)(?<![A-Za-z0-9])h?https?://(?:(?:[가-힣a-z0-9-]+\.)+(?:[a-z]{{2,}}|한국)(?::\d{{2,5}})?(?:[/?#]{_URL_PATH})?|{_URL_CHARS}+)"
 )
 BARE_URL = re.compile(  # 앞의 '.'은 도메인의 일부일 때만 막음 ("...abit.ly/x"는 가림)
-    rf"(?i)(?<![A-Za-z0-9@_\-/])(?<![A-Za-z0-9]\.)(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
-    rf"(?::\d{{2,5}})?(?:[/?#]{_URL_CHARS}*)?"  # 경로 없이 '?'로 이어진 것도 ('abc.com?id=hong12', 2026-12-06 검토)
+    rf"(?i)(?<![A-Za-z0-9@_\-])(?<![A-Za-z0-9._\-]/)(?<![A-Za-z0-9]\.)(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+[a-z]{{2,}}"
+    rf"(?::\d{{2,5}})?(?:[/?#]{_URL_PATH})?"  # 경로 없이 '?'로 이어진 것도 ('abc.com?id=hong12', 2026-12-06 검토)
 )
+# 스킴이 깨진 주소('http:/abc.com', 'htps://', 'hxxp://')는 BARE_URL이 호스트부터 가림 (앞의 '/'는 경로 안일 때만 막음).
 # 'http://' 없이 쓴 한글 도메인 ("국민채용공고.com/apply?id=hong12", 2026-12-06 검토). BARE_URL은 영문 도메인만이라 빠졌음.
 # 한글이 든 이름 칸이 있고 끝이 자주 쓰는 접미사일 때만 (문장의 '…했어요.kr' 같은 우연을 줄임). 낱말 중간에서는
 # 시작하지 않으므로 한글에 붙여 쓴 주소("홈페이지국민채용.com")는 그 낱말 전체를 가림
 _KO_TLDS = r"(?:co\.kr|or\.kr|go\.kr|ac\.kr|ne\.kr|re\.kr|com|net|org|kr|shop|site|xyz|me|info|biz|io|한국)"
 KO_BARE_URL = re.compile(
     rf"(?i)(?<![A-Za-z0-9가-힣@_\-/.])(?=[가-힣a-z0-9.-]*[가-힣])(?:[가-힣a-z0-9](?:[가-힣a-z0-9-]{{0,61}}[가-힣a-z0-9])?\.)+"
-    rf"{_KO_TLDS}(?![A-Za-z0-9가-힣-])(?::\d{{2,5}})?(?:[/?#]{_URL_CHARS}*)?"
+    rf"{_KO_TLDS}(?![A-Za-z0-9가-힣-])(?::\d{{2,5}})?(?:[/?#]{_URL_PATH})?"
 )
 _URL_TAIL = ".,;:!?)]}([{'\""  # 끝에 붙은 문장부호·여는 괄호는 주소가 아님 ("kakao.01(상담")
 # 붙어 쓴 주소 나누기: "co.krhttp://", "#1https://", "ID:sft28http://" → 앞에 띄어쓰기
@@ -103,8 +106,8 @@ _D = rf"\-{_DASHES}"  # 글자 묶음 안에 넣는 하이픈들 ('\d' 뒤에서
 RRN = re.compile(rf"(?<!\d)\d{{6}}\s?[{_D}]\s?[1-8]\d{{6}}(?!\d)")  # 5~8은 외국인등록번호 (2026-12-06 검토)
 # 2026-12-06 검토로 더함: 하이픈 없이 쓴 주민번호. 앞 6자리가 날짜(YYMMDD)여야 하고, 띄어 쓴 '900101 1234567'은 그대로,
 # 붙여 쓴 13자리는 앞에 '주민'이 있을 때만 (13자리 계좌번호와 헷갈리지 않게)
-RRN_LOOSE = re.compile(rf"(?<![\d{_D}])\d{{2}}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?P<sp> ?)[1-8]\d{{6}}(?![\d{_D}])")
-KW_RRN = ("주민",)
+RRN_LOOSE = re.compile(rf"(?<![\d{_D}])\d{{2}}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?P<sp> {{0,2}})[1-8]\d{{6}}(?![\d{_D}])")
+KW_RRN = ("주민", "외국인", "등록번호")
 # 점으로 쓴 카드번호 '1234.5678.9012.3456'도 (2026-12-07 세 번째 검토)
 CARD = re.compile(rf"(?<!\d)\d{{4}}[{_D}. ]\d{{4}}[{_D}. ]\d{{4}}[{_D}. ]\d{{4}}(?!\d)")
 CARD_PLAIN = re.compile(rf"(?<![\d{_D}])\d{{16}}(?![\d{_D}])")  # 붙여 쓴 16자리: 앞에 '카드'가 있거나 Luhn 검사를 통과할 때
@@ -114,19 +117,21 @@ BIZ = re.compile(rf"(?<!\d)\d{{3}}[{_D}]\d{{2}}[{_D}]\d{{5}}(?!\d)")
 BIZ_LOOSE = re.compile(rf"(?<![\d.{_D}])\d{{3}}(?P<s>\s?[{_D}.]\s?| )\d{{2}}(?P=s)\d{{5}}(?![\d.{_D}])")
 TEN_DIGITS = re.compile(rf"(?<![\d{_D}])\d{{10}}(?![\d{_D}])")
 ACCOUNT = re.compile(rf"(?<![\d{_D}])\d(?:[\d{_D}]{{8,18}})\d(?![\d{_D}])")
+# 빈칸을 둔 하이픈이나 점으로 쓴 계좌 ('110 - 123 - 456789', '110.123.456789'). 계좌 말이 가까울 때만 (account)
+ACCOUNT_SEP = re.compile(rf"(?<![\d{_D}.])\d{{2,6}}(?:\s?[{_D}.]\s?\d{{2,8}}){{1,3}}(?![\d{_D}]|\.\d)")
 # 띄어 쓴 계좌 '110 123 456789' (2026-12-06). 뒤에 단위가 붙은 숫자('12시까지', '3만원')는 계좌에 넣지 않음
 ACCOUNT_SPACED = re.compile(rf"(?<![\d{_D}])\d{{2,6}}(?: \d{{2,8}}){{1,3}}(?![\d{_D}])"
-                            r"(?!\s*(?:시|원|만|천|일|명|개|분|%|살|세|년|월|회|번|건|주|배))")
+                            r"(?!(?:시|원|만|천|일|명|개|분|%|살|세|년|월|회|번|건|주|배)|\s+(?:시|원|만|천|일|명|개|분|%|살|세|년|월|회|번|건|주|배)(?![가-힣~]))")
 # 구분자: '-', '.', 빈칸 하나, 또는 빈칸을 둔 '-'·'.' ('010 - 1234 - 5678'). 지역번호는 괄호도 ('(010)1234-5678', 2026-12-06 검토)
 # 하이픈처럼 쓰는 글자도 (위의 _DASHES)
-_SEP = rf"(?:\s?[-.{_DASHES}]\s?|\s)?"
+_SEP = rf"(?:\s{{0,2}}[-.·ㆍ{_DASHES}]\s{{0,2}}|\s{{1,2}})?"  # 이중 빈칸, 가운뎃점도
 PHONE = re.compile(
     r"(?<![\d+])(?:"
     rf"\+82{_SEP}\(?0?\)?\d{{1,2}}(?:\)\s?|{_SEP})\d{{3,4}}{_SEP}\d{{4}}"
     rf"|82{_SEP}0?1[016789]{_SEP}\d{{3,4}}{_SEP}\d{{4}}"  # '+' 없이 쓴 국가번호 '82-10-1234-5678'
     rf"|(?:\(01[016789]\)\s?|01[016789]{_SEP})\d{{3,4}}{_SEP}\d{{4}}"
     rf"|(?:\(0(?:2|[3-6][1-5])\)\s?|0(?:2|[3-6][1-5])(?:\)|{_SEP}))\d{{3,4}}{_SEP}\d{{4}}"
-    rf"|0[5-8]0{_SEP}\d{{3,4}}{_SEP}\d{{4}}"
+    rf"|0(?:50\d?|[6-8]0){_SEP}\d{{3,4}}{_SEP}\d{{4}}"  # 0507 같은 안심번호도
     rf"|1[5-8]\d{{2}}{_SEP}\d{{4}}"
     r")(?!\d)"
 )
@@ -144,7 +149,10 @@ _ADMIN = (
 )
 _NUM = r"\d{1,5}(?:-\d{1,5})?"
 # 번호 끝: 숫자가 이어지거나(300,000) 단위가 붙으면(10분, 20만원) 주소가 아님
-_UNIT_AFTER = r"(?!\d|[,.]\d|가(?![가-힣]))(?!\s*(?:시간|원|만|천|일|명|개|분|%|살|세|년|월|시|회|번(?!길)|건|주|배|등|위|차|kg|km|m\b))"
+_UNITS = r"(?:시간|원|만|천|일|명|개|분|%|살|세|년|월|시|회|번(?!길)|건|주|배|등|위|차|kg|km|m\b)"
+# 단위는 숫자에 붙었거나, 띄었으면 낱말 하나일 때만 ('10 분'은 단위, '123 주차'·'123 월~금'·'월요일'은 아님)
+_UNIT_WORD = rf"(?:{_UNITS}|\s+{_UNITS}(?![가-힣~]))"
+_UNIT_AFTER = rf"(?!\d|[,.]\d|가(?![가-힣]))(?!{_UNIT_WORD})"
 _BUILDING = r"(?:\s*,?\s*\d{1,4}\s*(?:층|호))*"
 ADDRESS = re.compile(
     "|".join(
@@ -162,14 +170,16 @@ ADDRESS = re.compile(
 
 _MESSENGER_KW = (
     # 영문 카카오는 대소문자를 가리지 않음 (2026-12-06 코드 검토: 'KAkao:q512'가 가려지지 않았음)
-    r"(?:카카오\s?톡|카\s?톡|(?<![A-Za-z])(?i:kaka(?:o(?:talk)?)?(?![A-Za-z])|katok)|텔레그램|텔레|(?<![가-힣])라인"
+    r"(?:카카오\s?톡|카\s?톡|(?<![가-힣])톡(?=\s*[:：=(→☞▶▷➡]|\s+[A-Za-z0-9@])|(?<![A-Za-z])(?i:kaka(?:o(?:talk)?)?(?![A-Za-z])|katok)|텔레그램|텔레|(?<![가-힣])라인"
     r"|오픈채팅|위챗|왓츠앱|(?<![A-Za-z])(?:ID|id|Id)|아이디"
     # 영어로 쓴 메신저 이름 'Telegram: hr_job77', 'LINE: abc_123' (2026-12-06 검토)
     r"|(?<![A-Za-z])(?:[Tt]elegram|TELEGRAM|LINE|Line|[Ww]hats[Aa]pp|WHATSAPP|[Ww]e[Cc]hat|WECHAT)(?![A-Za-z])"
     r"|카[?？*](?=\s*[:：]))"  # '카?:gh43'처럼 낱말을 가린 것은 ':'가 뒤에 올 때만
 )
+# 메신저 말과 ID 사이: '-', ':', '=', 여는 괄호·화살표·따옴표 ('카카오톡 (ksm1234)', '카톡☞abc123', 'ID = abc321')
+_MSG_SEP = r"\s*-?\s*[:：=]?\s*[\[(（→☞▶▷➡'\"「『【]?\s*"
 MESSENGER = re.compile(
-    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|친추|추가|검색|문의))?\s*-?\s*[:：]?\s*\[?\s*)"
+    rf"(?P<kw>{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|친추|추가|검색|문의))?{_MSG_SEP})"
     rf"(?P<id>@?[A-Za-z0-9][A-Za-z0-9_.\-]{{2,31}})"
 )
 # '카톡 아이디는 job_kr77', '카톡 ID는 abc123': 키워드 뒤에 조사가 붙은 것 (2026-12-06 검토로 더함)
@@ -182,7 +192,7 @@ MESSENGER_PARTICLE = re.compile(
 # 주소 모양의 메신저 아이디 ('카톡 아이디 minsu.kim'): 바로 앞이 메신저 말이면 링크로 보지 않음 (2026-12-06 검토)
 MESSENGER_BEFORE = re.compile(
     rf"{_MESSENGER_KW}(?:\s*(?:ID|id|아이디))?(?:\s*(?:친구\s?추가|친추|추가|검색))?(?:은|는|이|가|으로|로)?"
-    r"\s*-?\s*[:：]?\s*\[?\s*@?$"
+    rf"{_MSG_SEP}@?$"
 )
 AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
 
@@ -192,9 +202,10 @@ NAME = re.compile(
     r"(?!번호|전화|메일|이메일|홈페이지|사이트|점)"
 )
 # 직함·담당 뒤에 ':'로 적은 이름: '담당자 : 이소연', '매니저: 채연카톡'. 이름 뒤는 한글이 아니거나 카톡·톡·님
+_NAME_END = r"(?=[^가-힣]|$|카\s?톡|카카오|톡|님|씨|입니다|이에요|예요|이라고|라고|에게|께서|이고|이며|이|가)"
 NAME_AFTER = re.compile(
-    rf"(?P<head>(?:담\s?당\s?자?|상담원|상담사|성함|이름|{'|'.join(t for t in TITLES if t not in ('님', '씨'))})\s*[:：]\s*)"
-    r"(?P<name>[가-힣]{2,4}?)(?=[^가-힣]|$|카\s?톡|카카오|톡|님|씨)"
+    rf"(?P<head>(?:담\s?당\s?자?|상담원|상담사|성함|이름|성명|대표자(?:명)?|수령인|{'|'.join(t for t in TITLES if t not in ('님', '씨'))})\s*[:：]\s*)"
+    rf"(?P<name>[가-힣]{{2,4}}?){_NAME_END}"
     r"(?P<roman>\s?\((?P<rname>[A-Za-z]+(?: [A-Za-z]+){1,3})\))?"  # 바로 뒤 괄호의 로마자 이름: '(kim Su Yeon)'
 )
 # 자기소개의 이름: '인사팀 김서연입니다', '원장 이민정입니다', '저는 김서연이에요' (2026-12-06 검토).
@@ -207,7 +218,7 @@ NAME_INTRO = re.compile(
 # 빈칸 뒤 '씨'로 부르는 이름: '수진 씨' (성 없이 이름만, 2026-12-06 검토)
 NAME_SSI = re.compile(r"(?<![가-힣])(?P<name>[가-힣]{2})(?= 씨(?![가-힣]))")
 # '예금주 김철수', '예금주명: 김철수' (2026-12-06 검토로 더함. 계좌 주인의 이름은 ':' 없이도 씀)
-HOLDER = re.compile(r"(?P<head>예금주(?:명)?\s*[:：]?\s*)(?P<name>[가-힣]{2,4}?)(?=[^가-힣]|$|님|씨)")
+HOLDER = re.compile(rf"(?P<head>예금주(?:명)?\s*[:：]?\s*)(?P<name>[가-힣]{{2,4}}?){_NAME_END}")
 NOT_NAME_AFTER = {"미정", "없음", "공석", "문의", "상담", "연락", "전화", "별도", "추후", "직접", "대기", "카톡", "본인"}
 # 이름은 흔한 성씨로 시작하는 것만 가림 (다이소 매니저, 쿠팡 대표처럼 회사 이름을 가리지 않게)
 SURNAMES = set(
@@ -242,11 +253,12 @@ _NER_REST = re.compile(r"[가-힣A-Za-z0-9]*")
 _NER_TAIL_RUN = re.compile("(?:" + "|".join(map(re.escape, NER_TAILS)) + ")+")
 
 KW_BIZ = ("사업자",)
-KW_ACCOUNT = ("계좌", "통장", "입금", "은행", "뱅크", "국민", "신한", "우리", "하나", "농협", "기업", "새마을", "우체국",
+KW_ACCOUNT = ("계좌", "통장", "입금", "송금", "이체", "은행", "뱅크", "국민", "신한", "우리", "하나", "농협", "기업", "새마을", "우체국",
               "수협", "신협", "산업", "씨티", "SC제일", "케이뱅크", "토스",
               "카뱅", "NH", "KB", "IBK", "SC", "KEB", "BNK", "DGB")  # 줄임말·영문 은행 이름 (2026-12-06 검토)
 KW_ACCOUNT_STRONG = ("계좌", "통장", "은행", "뱅크", "카뱅")  # 전화번호 모양이어도 계좌로 보는 말
-KW_ACCOUNT_AFTER = ("예금주", "계좌", "통장", "은행", "뱅크", "카뱅", "입금")  # 번호 뒤에 오는 말: '3333012345678 예금주 김철수' (2026-12-06)
+KW_ACCOUNT_AFTER = ("예금주", "계좌", "통장", "은행", "뱅크", "카뱅", "입금",
+                    "신한", "국민", "농협", "우리", "하나", "기업", "카카오", "토스", "새마을", "우체국", "수협", "신협")  # '… 신한 홍길동'  # 번호 뒤에 오는 말: '3333012345678 예금주 김철수' (2026-12-06)
 KW_ACCOUNT_AFTER_STRONG = ("예금주", "계좌", "통장", "은행", "뱅크", "카뱅")  # '010-…로 입금 문의'는 전화로 둠
 KW_CARD = ("카드",)
 KW_BIRTH = ("생년월일", "생일", "출생")
@@ -396,6 +408,7 @@ class _Masker:
             return self.put("계좌", digits, digits)
 
         text = ACCOUNT.sub(account, text)
+        text = ACCOUNT_SEP.sub(account, text)
         text = ACCOUNT_SPACED.sub(account, text)
         text = PHONE.sub(lambda m: self.put("전화", _phone_key(m.group()), _phone_key(m.group())), text)
         text = INTL_PHONE.sub(
@@ -410,6 +423,22 @@ class _Masker:
             else m.group(),
             text,
         )
+        return text
+
+    def repeats(self, text: str, company: str = "") -> str:
+        """가린 메신저 ID·이름이 글의 다른 곳에 또 나오면 같은 표시로 (키워드 옆에만 있던 규칙이라 두 번째는 그대로 나갔음).
+        ID는 영문·숫자 경계, 이름은 낱말 하나 (뒤는 호칭·조사만, ner_name_ok)."""
+        for name, original in list(self.redaction_map.items()):
+            if name.startswith("[메신저"):
+                value = original.lstrip("@")
+                text = re.sub(rf"(?i)(?<![A-Za-z0-9_.@])@?{re.escape(value)}(?![A-Za-z0-9_])",
+                              lambda m, v=value: self.put("메신저", v.lower(), m.group()), text)
+            elif name.startswith("[이름") and re.fullmatch(r"[가-힣]{2,4}", original):
+                view = PRIVATE_USE.sub(" ", text)
+                spans = [m.span() for m in re.finditer(re.escape(original), view)
+                         if ner_name_ok(view, m.start(), m.end(), company)]
+                for start, end in reversed(spans):
+                    text = text[:start] + self.put("이름", original, original) + text[end:]
         return text
 
     def ner_names(self, text: str, find, company: str = "") -> str:
@@ -556,6 +585,8 @@ def check_links(links: list[str]) -> list[str]:
     import ipaddress
 
     for link in links:
+        if re.search(r"\s", link.strip()):  # 'evil.com good.com'을 주소 하나로 보면 둘 다 조사하지 못함
+            raise ValueError(f"링크는 하나씩 넣어 주세요 (쉼표나 줄로 나눔): {link}")
         host = url_host(link)
         try:
             ipaddress.ip_address(host)
@@ -576,9 +607,10 @@ def check_biz_no(value: str) -> str:
     return value
 
 
-# 전각 숫자·기호 (０１０－１２３４ 등). 번호 규칙이 ASCII 숫자만 봐서 그대로 나갔음 (2026-12-07 검토). NFKC 전체는 한글 자모까지
-# 바꾸므로 숫자와 번호에 쓰는 기호만 바꿈
-FULLWIDTH = str.maketrans("０１２３４５６７８９－＋．＠", "0123456789-+.@")
+# 전각 글자 (０１０－１２３４, ｈｒ＠ａｂｃ．ｃｏｍ)와 수학 기호 숫자 (𝟎𝟏𝟎). 규칙이 ASCII만 봐서 그대로 나갔음. NFKC 전체는 한글 자모까지
+# 바꾸므로 이 범위만 바꿈
+FULLWIDTH = {**{c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)},  # 전각 영문·숫자·기호 전체 (한글은 그대로)
+             **{c: ord("0") + (c - 0x1D7CE) % 10 for c in range(0x1D7CE, 0x1D800)}}  # 수학 기호 숫자 𝟎𝟘𝟢𝟬𝟶
 
 
 def company_people(company: str, names) -> list[str]:
@@ -688,6 +720,7 @@ def mask(raw_text: str, inputs: dict | None = None, names=None) -> dict:
                                                for x in re.finditer(rf"(?<![가-힣]){re.escape(p)}", view)], core)
     if names is not None:
         text = m.ner_names(text, names, core)
+    text = m.repeats(text, core)
     text_links = [m.shown[ord(c) - _BASE] for c in PRIVATE_USE.findall(text) if m.shown[ord(c) - _BASE].startswith("[링크")]
     masked_text = m.render(text).strip()
 

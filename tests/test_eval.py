@@ -264,7 +264,7 @@ def test_tune_runs_b_only_and_resumes(tmp_path):
 
 
 def test_runs_without_kcelectra(tmp_path):
-    """조정용(B만)과 --no-a(B, B-정해진 순서, C)는 KcELECTRA 없이 돎. A는 확률이 있어야 함 (기획서 7.2)."""
+    """조정용(B만)과 --no-a(B, B-정해진 순서, C)는 KcELECTRA 없이 돎. A는 확률이 있어야 함."""
     from eval.run import NO_A_SYSTEMS, SET_SYSTEMS
 
     cs = list(cases(tmp_path).values())

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import operator
 import re
+import unicodedata
 from enum import StrEnum
 from typing import Annotated, Literal, Optional, TypedDict
 
@@ -175,14 +176,22 @@ SENDER_TAGS = re.compile(r"\[(?:Web발신|웹발신|국외발신|국제발신|�
 PRIVATE_USE = re.compile("[\ue000-\uf8ff]")  # mask가 자리 표시로 쓰는 영역. 사용자 글에 든 것은 먼저 지움
 
 
+HANGUL_FILLERS = "\u115f\u1160\u3164\uffa0"  # 보이지 않는 한글 채움 글자
+
+
+def visible_len(text: str) -> int:
+    """띄어쓰기와 보이지 않는 글자(서식 문자 Cf: 폭 없는 공백 U+200B, BOM U+FEFF 등, 한글 채움 글자)를 뺀 글자 수."""
+    return sum(1 for c in text if not c.isspace() and c not in HANGUL_FILLERS and unicodedata.category(c) != "Cf")
+
+
 def check_text(text: str) -> str:
     """받은 글 거르기. app.py와 intake가 같이 씀."""
     value = (text or "").strip()
-    if not value:
+    if not visible_len(value):  # 보이지 않는 글자만 넣은 글도 빈 글 (전에는 통과해 빈 글을 분석해 '낮음'이 나왔음)
         raise ValueError("받은 글을 넣어 주세요")
-    # 띄어쓰기를 뺀 글자 수 (기획서 4.1 분기 1). mask가 지우는 발신 표시와 사용 영역 문자를 뺀 뒤에 셈
+    # 보이는 글자 수 (기획서 4.1 분기 1). mask가 지우는 발신 표시와 사용 영역 문자를 뺀 뒤에 셈
     # (2026-12-07 검토: '[Web발신][웹발신]'만 넣으면 길이는 넘지만 가린 뒤 빈 글을 분석해 '낮음'이 나왔음)
-    if len(re.sub(r"\s", "", PRIVATE_USE.sub("", SENDER_TAGS.sub("", value)))) < MIN_TEXT:
+    if visible_len(PRIVATE_USE.sub("", SENDER_TAGS.sub("", value))) < MIN_TEXT:
         raise ValueError(f"글이 너무 짧습니다 (띄어쓰기를 빼고 {MIN_TEXT}자 이상)")
     if len(value) > MAX_TEXT:
         raise ValueError(f"글이 너무 깁니다 ({MAX_TEXT:,}자 이하)")

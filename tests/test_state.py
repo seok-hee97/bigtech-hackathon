@@ -163,3 +163,16 @@ def test_inputs():
 def test_reducers():
     assert S._add_counts({"claude": 1}, {"claude": 2, "lookups": 1}) == {"claude": 3, "lookups": 1}
     assert S._merge({"a": 1}, {"b": 2}) == {"a": 1, "b": 2}
+
+
+@pytest.mark.parametrize("text", ["ㅤ" * 12, "​" * 30, "﻿ ⁠ᅟᅠﾠ"])
+def test_invisible_only_text_is_empty(text):
+    # 보이지 않는 글자(폭 없는 공백, BOM, 한글 채움 글자)만 넣은 글은 빈 글 (전에는 통과해 '낮음'이 나왔음)
+    with pytest.raises(ValueError, match="받은 글을 넣어 주세요"):
+        S.check_text(text)
+
+
+def test_invisible_characters_do_not_count_toward_length():
+    with pytest.raises(ValueError, match="너무 짧습니다"):
+        S.check_text("​안​녕​하​세​요")  # 보이는 글자 5개
+    assert S.check_text("​안녕하세요 고수익 알바 모집합니다") and S.visible_len("a​bㅤ c") == 3

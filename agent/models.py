@@ -443,6 +443,8 @@ def parse_gpt_search(content, text: str) -> tuple[str, list[dict]]:
                     found[url] = found.get(url) or a.get("title", "")
     if errors and not done:
         raise ClaudeFailed(f"웹 검색 오류 ({errors[0]})")
+    if not done:  # 검색 없이 답만 옴: '회사 없음' 요약이 '회사 실체 확인 안 됨'을 만들지 않게 실패로
+        raise ClaudeFailed("웹 검색 안 함 (검색 결과 없이 답함)")
     return text, [{"url": u, "title": t} for u, t in found.items()]
 
 
@@ -467,6 +469,8 @@ def parse_search(content, text: str) -> tuple[str, list[dict]]:
                 sources.append({"url": r["url"], "title": r.get("title", "")})
     if errors and (not done or any(code != "max_uses_exceeded" for code in errors)):
         raise ClaudeFailed(f"웹 검색 오류 ({errors[0]})")
+    if not done:  # 검색 없이 답만 옴: '회사 없음' 요약이 '회사 실체 확인 안 됨'을 만들지 않게 실패로
+        raise ClaudeFailed("웹 검색 안 함 (검색 결과 없이 답함)")
     return text, sources
 
 

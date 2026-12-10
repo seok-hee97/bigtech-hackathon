@@ -116,6 +116,18 @@ def budget_of(state: dict, conf: dict):
     return lambda longest: wait_for(state, conf, longest)
 
 
+def ascii_domain(domain: str) -> str:
+    """RDAP 조회용 도메인: 소문자, 한글 도메인은 IDNA 'xn--…' 꼴 ('구인지원.한국' → 'xn--2e0bn59bnoa66e.xn--3e0b707e').
+    바꿀 수 없는 값(빈 칸, 빈 이름 칸, 빈칸이 든 값)은 ''."""
+    domain = domain.strip().rstrip(".")
+    if not domain or any(c.isspace() for c in domain):
+        return ""
+    try:
+        return domain.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return ""
+
+
 def mofa_page(country: str) -> str:
     """0404의 그 나라 페이지 (명세 2.7). 나라 표에 없거나 번호가 없으면 0404 첫 화면."""
     row = rules.country(country)
@@ -447,7 +459,8 @@ class Tools:
         servers = self.rdap_servers(budget)
         if servers is None:
             return FAILED, None
-        server = servers.get(domain.rsplit(".", 1)[-1].lower())
+        domain = ascii_domain(domain)  # 한글 도메인('구인지원.한국')은 목록과 서버가 'xn--…' 꼴만 앎
+        server = servers.get(domain.rsplit(".", 1)[-1]) if domain else None
         if not server:
             return "모름", None
         url = f"{server.rstrip('/')}/domain/{domain}"
@@ -462,7 +475,12 @@ class Tools:
         # 줄마다 dict가 아닌 답은 건너뜀 (2026-12-06 코드 검토: 전체 확인이 멈췄음)
         for e in events if isinstance(events, list) else []:
             if isinstance(e, dict) and e.get("eventAction") == "registration" and isinstance(e.get("eventDate"), str):
-                return e["eventDate"][:10], {"name": "RDAP", "url": url}
+                day = e["eventDate"][:10]
+                try:  # 모양만 맞고 없는 날짜('2026-02-30')는 다른 깨진 답처럼 조회 실패 (전에는 확인 전체가 멈췄음)
+                    date.fromisoformat(day)
+                except ValueError:
+                    return FAILED, {"name": "RDAP", "url": url}
+                return day, {"name": "RDAP", "url": url}
         return "모름", {"name": "RDAP", "url": url}
 
     def check_url(self, state: dict, conf: dict):

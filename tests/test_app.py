@@ -60,7 +60,7 @@ def test_example_1_question_then_result(app):
     shown = next(m.value for m in app.markdown if "<mark" in m.value)  # 받은 글: 마크다운 기호는 글자 그대로
     assert shown.startswith("<div>") and not set("_[]~*$") & set(shown.replace("<mark title=", ""))
     footer = " ".join(c.value for c in app.caption)
-    assert "법률 자문이 아닙니다" in footer and "132(대한법률구조공단)" in footer  # 기획서 7.3
+    assert "법률 자문이 아닙니다" in footer and "132(대한법률구조공단)" in footer  # 기획서 7.2
     assert "KcELECTRA" not in footer  # B는 로컬 모델을 쓰지 않음 (A일 때만 학습 데이터를 적음)
     # 위험도 띠 아래 '먼저 할 일': 칸마다 첫 줄 (공통 → 유형), 점수는 띠에 적지 않음 (2026-12-06 화면 검토)
     top = page.index("먼저 할 일")
@@ -908,3 +908,22 @@ def test_biz_no_is_checked_before_analysis(app):
     app.checkbox(key="agree").check().run()
     app.button(key="go").click().run()
     assert app.session_state.phase == "input" and "10자리" in app.error[0].value and app.session_state.graph is None
+
+
+def test_links_split_on_spaces_and_commas(app, monkeypatch):
+    # 링크 칸을 빈칸으로 나눠 써도 링크 여러 개 ('evil-apply.com good.com'을 주소 하나로 보면 새 도메인을 놓침)
+    from agent import privacy
+
+    seen = []
+
+    def record(links):
+        seen.append(list(links))
+        raise ValueError("시험: 여기서 멈춤")
+
+    monkeypatch.setattr(privacy, "check_links", record)
+    app.text_area(key="text").input("재택 알바 모집합니다. 하루 2시간 일당 10만원, 아래 링크에서 지원해 주세요").run()
+    app.text_input(key="links").input("evil-apply.com good.com,third.kr， fourth.com").run()
+    app.checkbox(key="agree").check().run()
+    app.button(key="go").click().run()
+    assert seen == [["evil-apply.com", "good.com", "third.kr", "fourth.com"]]
+    assert "시험: 여기서 멈춤" in " ".join(e.value for e in app.error)

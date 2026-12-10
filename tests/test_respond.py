@@ -89,6 +89,7 @@ def test_embassy_row_only_for_that_country():
         return [r["step"] for r in rows if r["cell"] == "긴급: 해외에 있음"]
     assert any("+855-92-555-235" in s for s in steps("캄보디아"))
     assert any("+855-92-555-235" in s for s in steps("KH"))
+    assert any("+855-14-349-305" in s for s in steps("KH"))  # 한-캄 공동 전담반 (사기·감금)
     for other in ("라오스", "미얀마", "", "없는 나라"):
         assert not any("+855" in s for s in steps(other)), other
         assert any("+82-2-3210-0404" in s for s in steps(other))

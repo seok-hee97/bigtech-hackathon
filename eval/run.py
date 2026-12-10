@@ -7,10 +7,10 @@
 
 python -m eval.run --runs 3                      # T1 (data/eval/scenarios.jsonl의 t1)
 python -m eval.run --set tune --runs 1           # 조정용 20건, B만 (위험도 규칙 맞추기. 보고에 쓰지 않음. KcELECTRA 없이 돎)
-python -m eval.run --runs 3 --no-a               # KcELECTRA가 12/6 12:00까지 없을 때: A를 빼고 B, B-정해진 순서, C (기획서 7.2)
+python -m eval.run --runs 3 --no-a               # KcELECTRA가 12/6 12:00까지 없을 때: A를 빼고 B, B-정해진 순서, C
 python -m eval.run --set t2 --no-a               # 같은 때 T2: B·C만 ('로컬 모델만' 행 없음)
 python -m eval.run --timing 5 --base eval/out/{날짜}-noa --no-a   # 같은 때 시간: B·B-정해진 순서만
-python -m eval.run --runs 3 --half               # 30건 대안 (T1 30, 개수를 절반으로 확인, 기획서 7.3)
+python -m eval.run --runs 3 --half               # 30건 대안 (T1 30, 개수를 절반으로 확인)
 python -m eval.run --runs 1 --limit 5 --fake     # 가짜 모델로 흐름만 확인 (eval/out/{날짜}-limit5-fake)
 python -m eval.run --runs 1 --limit 5            # 실제 API로 건당 시간 어림 (eval/out/{날짜}-limit5, T1 폴더와 따로)
 python -m eval.run --set t2                      # T2: B(조사·질문 끔)와 C를 1번 (기획서 6.2)
@@ -47,7 +47,7 @@ from eval.metrics import META, read_meta
 OUT_DIR = Path(__file__).resolve().parent / "out"
 ALL_SYSTEMS = ("B", "B-fixed", "A", "C")
 SET_SYSTEMS = {"t1": ALL_SYSTEMS, "tune": ("B",)}  # 조정용은 B만 (기획서 6.2)
-NO_A_SYSTEMS = ("B", "B-fixed", "C")  # --no-a: KcELECTRA가 준비되지 않았을 때 (기획서 7.2의 12/6 12:00 마감선)
+NO_A_SYSTEMS = ("B", "B-fixed", "C")  # --no-a: KcELECTRA가 준비되지 않았을 때
 
 
 def out_name(day: str, set_: str, fake: bool = False, source: str = "scambench", rewrite: bool = False,
@@ -526,9 +526,9 @@ def main() -> None:
     parser.add_argument("--base", type=Path, help="--timing: A가 B와 갈라진 사례를 고를 T1 결과 폴더")
     parser.add_argument("--force", action="store_true", help="--timing: 다른 모델로 잰 timing.json도 덮어씀")
     parser.add_argument("--no-a", action="store_true",
-                        help="KcELECTRA 없이 (기획서 7.2의 12/6 12:00 마감선): T1은 B, B-정해진 순서, C, "
+                        help="KcELECTRA 없이: T1은 B, B-정해진 순서, C, "
                              "T2는 B·C만, --timing은 B·B-정해진 순서만")
-    parser.add_argument("--half", action="store_true", help="30건 대안: 개수를 절반으로 확인 (기획서 7.3)")
+    parser.add_argument("--half", action="store_true", help="30건 대안: 개수를 절반으로 확인")
     parser.add_argument("--wait", type=float, help="언어 모델 호출 한 번의 대기 초 (기본 30. 느린 로컬 모델용, run.json에 적음)")
     args = parser.parse_args()
     global WAIT

@@ -814,7 +814,7 @@ def main() -> None:
     if warning := runs_warning(records, meta, public):
         result.setdefault("warnings", []).append(warning)
     if not public and meta.get("set", "t1") == "t1" and "A" not in meta.get("systems", ["A"]):  # eval.run --no-a
-        result.setdefault("warnings", []).append("A 없이 돌림 (KcELECTRA가 준비되지 않음): 최종 구성은 B (기획서 7.2)")
+        result.setdefault("warnings", []).append("A 없이 돌림 (KcELECTRA가 준비되지 않음): 최종 구성은 B")
         result["decision"] = {"choice": "B", "passed": None, "reason": "A 없이 돌림 (--no-a)"}
     if (out_dir / "timing.json").exists():  # eval.run --timing (기획서 6.2: A의 40초 초과 건수를 결정과 함께)
         result["over_40s"] = json.loads((out_dir / "timing.json").read_text(encoding="utf-8"))

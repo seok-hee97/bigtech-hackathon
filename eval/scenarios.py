@@ -2,7 +2,7 @@
 
 하나라도 틀리면 시험을 시작하지 않습니다.
 python -m eval.scenarios data/eval/scenarios.jsonl
-python -m eval.scenarios --half          # 30건 대안 (T1 30 + 조정 10, 기획서 7.3): 개수를 모두 절반으로 확인
+python -m eval.scenarios --half          # 30건 대안 (T1 30 + 조정 10): 개수를 모두 절반으로 확인
 """
 
 from __future__ import annotations
@@ -212,7 +212,7 @@ def load(path: Path = DEFAULT_PATH, strict: bool = True, size: str = "full",
     return out
 
 
-# 개수 (부록 B.4). half는 30건 대안 (기획서 7.3): 모두 절반, 주입 글은 2건
+# 개수 (부록 B.4). half는 30건 대안: 모두 절반, 주입 글은 2건
 SIZES = {
     "full": {"t1": 60, "t1_scam": 36, "per_type": 6, "contact": 40, "contact_scam": 20, "damage": 20,
              "damage_scam": 16, "per_kind": 4, "damage_normal_each": 2, "tune": 20, "tune_scam": 12,
@@ -273,7 +273,7 @@ def count_errors(scenarios: list[Scenario], size: str = "full", sets: tuple[str,
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("path", type=Path, nargs="?", default=DEFAULT_PATH)
-    parser.add_argument("--half", action="store_true", help="30건 대안 (T1 30 + 조정 10, 기획서 7.3)")
+    parser.add_argument("--half", action="store_true", help="30건 대안 (T1 30 + 조정 10)")
     args = parser.parse_args()
     try:
         scenarios = load(args.path, size="half" if args.half else "full")

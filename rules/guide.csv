@@ -36,8 +36,8 @@ cell,order,sent,country,step,contacts,basis,basis_url,checked_on
 긴급: 수거·전달 일을 함,3,,,경찰에 신고하고 계좌 정지를 요청 (112),police,금감원 2026-10-26,https://www.fss.or.kr/fss/bbs/B0000188/view.do?nttId=243940&menuNo=200218,2026-12-06
 긴급: 수거·전달 일을 함,4,,,통신사기피해환급법·범죄수익은닉법 위반으로 처벌될 때 범죄 규명에 협조하면 형을 감경 또는 면제받을 수 있음,,통신사기피해환급법 제17조의2,https://www.law.go.kr/법령/전기통신금융사기피해방지및피해자산환급에관한특별법/제17조의2,2026-12-06
 긴급: 수거·전달 일을 함,5,,,법률 상담 (132),klac,대법원 2024도10141,https://www.law.go.kr/LSW/precInfoP.do?precSeq=599817,2026-12-06
-긴급: 해외에 있음,1,,,위험하면 영사콜센터 +82-2-3210-0404 (카카오톡 '외교부 영사콜센터') 또는 현지 대사관,mofa_consular,외교부 안전공지 2025-09-26,https://0404.go.kr/bbs/safetyNtc/ATC0000000048110/detail,2026-12-06
-긴급: 해외에 있음,2,,KH,캄보디아에 있으면 주캄보디아 대사관 긴급 번호 +855-92-555-235,kh_embassy,주캄보디아 대사관,https://overseas.mofa.go.kr/kh-ko/index.do,2026-12-06
+긴급: 해외에 있음,1,,,위험하면 영사안전콜센터 +82-2-3210-0404 (카카오톡 '영사안전콜센터') 또는 현지 대사관,mofa_consular,외교부 안전공지 2025-09-26,https://0404.go.kr/bbs/safetyNtc/ATC0000000048110/detail,2026-12-06
+긴급: 해외에 있음,2,,KH,"캄보디아에 있으면 주캄보디아 대사관 긴급 번호 +855-92-555-235, 사기·감금 피해는 한-캄 공동 전담반(24시간) +855-14-349-305",kh_embassy|kh_joint,주캄보디아 대사관,https://overseas.mofa.go.kr/kh-ko/index.do,2026-12-10
 긴급: 해외에 있음,3,,,국내 가족은 112에 신고,police,경찰청 통합대응단 2025-10-15,https://www.counterscam112.go.kr/bbs003/board/boardDetail.do?pstSn=85,2026-12-06
 긴급: 해외에 있음,4,,,"출국 전이면 취업비자, 계약서, 현지 회사를 확인하고 112에 신고",police,경찰청 통합대응단 2025-10-15|외교부 안전공지 2025-09-26,https://www.counterscam112.go.kr/bbs003/board/boardDetail.do?pstSn=85|https://0404.go.kr/bbs/safetyNtc/ATC0000000048110/detail,2026-12-06
 안내: 돈을 보낸 이유 모름,1,,,지금 바로 이체한 은행이나 112에 전화해 정지를 요청하고 보낸 이유를 설명,police,금융위원회 2026-06-30|금감원 지급정지 안내,https://www.fsc.go.kr/no010101/87212|https://www.fss.or.kr/fss/main/contents.do?menuNo=200365,2026-12-06

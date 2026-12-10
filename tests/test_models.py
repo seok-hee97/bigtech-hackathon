@@ -378,6 +378,17 @@ def test_parse_search():
         M.parse_search(content + other, "찾음")
 
 
+def test_search_without_search_is_failure():
+    # 검색 블록 없이 답만 오면 실패: '회사 없음' 요약이 '회사 실체 확인 안 됨'을 만들지 않게
+    answer_only = [{"type": "text", "text": "그런 회사는 없습니다"}]
+    with pytest.raises(M.ClaudeFailed, match="웹 검색 안 함"):
+        M.parse_search(answer_only, "그런 회사는 없습니다")
+    with pytest.raises(M.ClaudeFailed, match="웹 검색 안 함"):
+        M.parse_gpt_search(answer_only, "그런 회사는 없습니다")
+    with pytest.raises(M.ClaudeFailed, match="웹 검색 안 함"):
+        M.parse_search("문자열 답", "문자열 답")
+
+
 @pytest.mark.live
 def test_live_analysis_example_1():
     """실제 Claude로 예시 1의 분석 (키 필요, 몇 원 듦)."""

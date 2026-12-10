@@ -18,7 +18,7 @@ from agent.state import (
 
 CONTACT_IDS = {
     "police", "counterscam", "ecrm", "fss", "pd_fss", "msafer", "payinfo", "gov24",
-    "kisa_privacy", "moel", "work24", "mofa_consular", "kh_embassy", "klac", "telecom",
+    "kisa_privacy", "moel", "work24", "mofa_consular", "kh_embassy", "kh_joint", "klac", "telecom",
 }
 EXCLUSIVE_BUTTONS = {"아니요", "해당 없음", "없음", "모르겠음"}
 FROM_RESULT = "조회 결과"  # 근거 URL이 조회 결과의 출처에 있는 요소 (사기 보도)

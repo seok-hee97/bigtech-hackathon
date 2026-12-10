@@ -393,7 +393,7 @@ def input_view(ss) -> None:
     st.caption("전화번호·계좌·이메일·메신저 ID·국내 주소는 자동으로 가리고, 사람 이름은 규칙과 이 컴퓨터 안의 이름 인식으로 "
                "가립니다. 이름은 모두 가려지지 않을 수 있으니 **이름은 지우고 넣어 주세요.**")
     with st.expander("따로 넣을 것 (선택)"):
-        links = st.text_input("링크 (여러 개면 쉼표로)", key="links")
+        links = st.text_input("링크 (여러 개면 쉼표나 빈칸으로)", key="links")
         company = st.text_input("회사 이름 (담당자 이름·번호는 넣지 마세요)", key="company")
         biz_no = st.text_input("사업자번호", key="biz_no")
         country = st.text_input("근무 국가 (해외 근무면)", key="country")
@@ -402,10 +402,15 @@ def input_view(ss) -> None:
     error_box(ss)
     if st.button("확인하기", type="primary", disabled=not agree, key="go"):
         ss.last_form = {k: st.session_state.get(k) for k in FORM_KEYS}
-        inputs = {"links": [x.strip() for x in links.split(",") if x.strip()], "company": company.strip(),
+        inputs = {"links": split_links(links), "company": company.strip(),
                   "biz_no": biz_no.strip(), "country": country.strip()}
         start(ss, text, inputs, situations)
         st.rerun()
+
+
+def split_links(value: str) -> list[str]:
+    """링크 칸: 쉼표·빈칸·줄바꿈으로 나눔 ('evil-apply.com good.com'을 주소 하나로 보면 새로 만든 도메인을 놓침)."""
+    return [x for x in re.split(r"[,，\s]+", value or "") if x]
 
 
 FORM_KEYS = ("text", "links", "company", "biz_no", "country", "situations", "sent", "reason", "handed")

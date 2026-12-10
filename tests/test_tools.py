@@ -304,6 +304,31 @@ def test_check_url_unknown_tld_and_failures(tmp_path):
     assert result["[링크2]"]["등록일"] == "조회 실패"
 
 
+def test_check_url_korean_domain(tmp_path):
+    # 한글 도메인은 IDNA 'xn--…' 꼴로 목록·서버에 물음 (전에는 '한국'을 목록에서 못 찾아 조회 없이 '모름')
+    (tmp_path / "rdap").mkdir()
+    (tmp_path / "rdap" / "dns.json").write_text(json.dumps({"services": [
+        [["kr", "xn--3e0b707e"], ["https://rdap.nic.or.kr/"]]]}), encoding="utf-8")
+    t = tools(tmp_path, {"rdap.nic.or.kr/domain/xn--2e0bn59bnoa66e.xn--3e0b707e": rdap("2026-12-01")})
+    result, *_ = t.check_url(make_state("지원은 구인지원.한국/apply 에서"), {})
+    assert result["[링크1]"]["도메인"] == "구인지원.한국"  # 화면 값은 그대로
+    assert result["[링크1]"]["등록일"] == "2026-12-01" and result["[링크1]"]["등록일수"] == 4
+    assert T.ascii_domain("Oo-Job.COM.") == "oo-job.com"
+    assert T.ascii_domain("evil-apply.com good.com") == "" and T.ascii_domain("a..com") == ""
+
+
+def test_check_url_invalid_registration_date(tmp_path):
+    # 모양만 맞고 없는 날짜는 조회 실패 (전에는 date.fromisoformat이 확인 전체를 멈췄음)
+    kisa_file(tmp_path)
+    rdap_file(tmp_path)
+    t = tools(tmp_path, {"rdap.verisign.com": rdap("2026-02-30")})
+    result, *_ = t.check_url(make_state("지원 https://oo-job.com/a"), {})
+    assert result["[링크1]"]["등록일"] == "조회 실패" and result["[링크1]"]["등록일수"] is None
+    out, notes = t.check_summary({"회사찾음": "있음", "공식도메인": ["oo-job.com"], "공식공고": "모름", "사기보도": [],
+                                  "출처": []}, [{"url": "https://oo-job.com/", "title": ""}])
+    assert out["공식도메인"] == [] and len(notes) == 1
+
+
 def test_check_url_without_kisa_file(tmp_path):
     rdap_file(tmp_path)
     t = tools(tmp_path, {"rdap.verisign.com": rdap("2010-01-01")})
