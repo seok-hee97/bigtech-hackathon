@@ -360,3 +360,24 @@ def test_check_links_rejects_space_inside():
 ])
 def test_department_words_are_not_names(raw):
     assert "[이름" not in mask(raw)["masked_text"]
+
+
+@pytest.mark.parametrize("raw", [  # 실제 공공기관 공고에서 이름으로 가렸던 말
+    "청년인턴 경력자 및 기획재정부장관이 정하는 자", "국방부장관 표창",
+    "1. 차량분야 소장 <다음>", "2. 차량분야 팀장 <다음>", "전담직위(안전보건팀장) 채용", "창업보육매니저 : 직무 관련 자격증",
+    "정보보호 관리체계 인증심사원 자격", "실무원(사무) - 기계식주차장 검사", "담당직무 : 지하주차장 전기차",
+    "현장 기간제사원 채용", "의료기관에서 진료과장 또는", "취업지원상담사: 해당 전문 분야", "도착분에 한함 방법 담당자 이메일",
+])
+def test_posting_words_are_not_names(raw):
+    assert "[이름" not in mask(raw)["masked_text"]
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("남궁민수 과장님", "[이름1] 과장님"),  # 네 글자는 두 글자 성씨일 때
+    ("담당자: 제갈소율", "담당자: [이름1]"),
+    ("예금주: 선우재덕", "예금주: [이름1]"),
+    ("박지영과장입니다", "[이름1]과장입니다"),
+    ("담당자 김민수 팀장에게 연락", "담당자 [이름1] 팀장에게 연락"),
+])
+def test_names_with_titles_still_masked(raw, expected):
+    assert mask(raw)["masked_text"] == expected

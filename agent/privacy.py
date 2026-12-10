@@ -199,7 +199,7 @@ AT_ID = re.compile(r"(?<![A-Za-z0-9_.])@[A-Za-z][A-Za-z0-9_]{2,31}")
 TITLES = ("과장", "대리", "팀장", "실장", "부장", "차장", "이사", "대표", "매니저", "주임", "사원", "담당자", "님", "씨")
 NAME = re.compile(
     rf"(?<![가-힣])(?P<open>[\[(【]?)(?P<name>[가-힣]{{2,4}})(?P<close>[\])】]?)(?P<sp>\s?)(?P<title>{'|'.join(TITLES)})"
-    r"(?!번호|전화|메일|이메일|홈페이지|사이트|점)"
+    r"(?!번호|전화|메일|이메일|홈페이지|사이트|점|관)"
 )
 # 직함·담당 뒤에 ':'로 적은 이름: '담당자 : 이소연', '매니저: 채연카톡'. 이름 뒤는 한글이 아니거나 카톡·톡·님
 _NAME_END = r"(?=[^가-힣]|$|카\s?톡|카카오|톡|님|씨|입니다|이에요|예요|이라고|라고|에게|께서|이고|이며|이|가)"
@@ -238,13 +238,22 @@ NOT_NAMES = {
     # 직함·담당자 앞의 부서·업무 이름 ('쇼핑몰 주문 담당자', '홍보 팀장'), 지역 이름
     "주문", "정산", "상품", "반품", "구매", "전산", "홍보", "기획", "마케팅", "경리", "지원", "경영", "노무", "총무", "회계",
     "재무", "법무", "교육", "운영", "관리", "기술", "전화", "문자", "오픈", "조장", "반장", "정직", "우대", "성실",
+    # 공고 글의 흔한 말 ('기간제사원', '진료과장', '매니저 : 직무 관련', '상담사: 해당 전문')
+    "기간제", "진료", "직무", "해당", "방법",
     *_METRO.split("|"),
 }
 NOT_NAME_ENDINGS = ("팀", "부", "과", "실", "센터", "본부", "지점", "회사", "업체", "기관", "은행", "청", "처", "국", "담당",
                     "요", "다", "까", "죠",  # 문장 끝: '연락 주세요 담당자'
                     # 회사 이름 끝 ('가나물류 대표', '한솔전자 과장', 2026-12-07 세 번째 검토: 성씨로 시작하는 회사 이름을 사람 이름으로 가렸음)
                     "산업", "상사", "물류", "전자", "건설", "기업", "유통", "무역", "식품", "테크", "개발")
-NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨"}
+NOT_NAME_WORDS = {"날씨", "솜씨", "맵씨", "글씨", "말씨", "마음씨", "불씨", "아가씨", "아저씨",
+                  "주차장", "심사원", "조사원", "회사원", "검사원", "감사원"}  # '지하주차장', '인증심사원'
+# 네 글자 이름은 두 글자 성씨로 시작할 때만 ('차량분야 소장', '안전보건팀장', '창업보육매니저'는 이름이 아님)
+COMPOUND_SURNAMES = ("남궁", "황보", "제갈", "선우", "독고", "사공", "서문", "동방")
+
+
+def _name_len_ok(value: str) -> bool:
+    return len(value) < 4 or value[:2] in COMPOUND_SURNAMES
 # 로컬 이름 인식이 찾은 곳은 낱말 하나일 때만 가림 (2026-12-06 검토): 앞은 글 첫머리나 한글·영문·숫자가 아닌 글자,
 # 뒤는 그런 글자이거나 호칭·조사. 모델이 회사·가게 이름의 조각('누리테크'의 '누리', '고수익'의 '고수')을 이름으로
 # 보는 일이 있어, 낱말 중간에서 시작하거나 다른 글자가 바로 이어지면 가리지 않음
@@ -478,6 +487,7 @@ class _Masker:
             value, title = m.group("name"), m.group("title")
             if (
                 value[0] not in SURNAMES
+                or not _name_len_ok(value)
                 or value in NOT_NAMES
                 or (company and value in company)
                 or value.endswith(NOT_NAME_ENDINGS)
@@ -494,6 +504,7 @@ class _Masker:
             value = m.group("name")
             if (
                 not (value[0] in SURNAMES or len(value) == 2)
+                or not _name_len_ok(value)
                 or value in NOT_NAMES
                 or value in NOT_NAME_AFTER
                 or (company and value in company)
@@ -508,7 +519,8 @@ class _Masker:
 
         def holder(m):
             value = m.group("name")
-            if value[0] not in SURNAMES or value in NOT_NAMES or value in NOT_NAME_AFTER or (company and value in company):
+            if (value[0] not in SURNAMES or not _name_len_ok(value) or value in NOT_NAMES or value in NOT_NAME_AFTER
+                    or (company and value in company)):
                 return m.group()
             return m.group("head") + self.put("이름", value, value)
 
