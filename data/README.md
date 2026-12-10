@@ -4,12 +4,12 @@
 
 ## 먼저 지킬 것
 
-- **데이터 파일은 git에 올리지 않습니다.** 크기가 크고 개인정보가 든 글이 있기 때문입니다. `.gitignore`가 `data/`를 막아 두었고, 올라가는 것은 이 README와 `data/split/`(글 ID만 적은 파일)뿐입니다. 데이터는 아래 [받는 방법](#받는-방법)을 보고 각자 받습니다.
+- **데이터 파일은 git에 올리지 않습니다.** 크기가 크고 가리지 않은 원래 글이 있기 때문입니다. `.gitignore`가 `data/`를 막아 두었고, 올라가는 것은 이 README와 `data/split/`(글 ID·라벨·나눔, 보도 URL)뿐입니다. 데이터는 아래 [받는 방법](#받는-방법)을 보고 각자 받습니다.
 - **CC BY-NC 4.0 데이터(Law&Order, SCAMBENCH)는 학습, 시험, 배포에 씁니다.** 이 프로젝트는 영리 서비스가 아니기 때문입니다 (기획서 5장). 가공한 데이터나 학습한 모델을 공개할 때는 비영리 조건과 [출처 표시](#출처-표시)를 지킵니다.
 - **EMSCAD는 시험에만 쓰고 다시 배포하지 않습니다.** 원본에 라이선스 표시가 없습니다.
 - **학습 환경에는 가린 학습 데이터만 올리고, 학습이 끝나면 지웁니다.**
 - **시나리오 시험 글(`data/eval/`)은 어떤 학습에도 넣지 않습니다.**
-- 출처 표시는 발표 자료에 모두 적습니다. 화면 아래에는 조회에 쓰는 데이터와 이름 가리기 모델(bespin-global/klue-roberta-base-ner, CC BY-NC 4.0, `LOCAL_NER=off`이면 적지 않음)만 적고, Law&Order·잡알리오(KcELECTRA 학습)는 A 구성일 때만 적습니다 (구현 상세 명세 3.2).
+- 출처 표시는 아래 [출처 표시](#출처-표시)와 Hugging Face 카드에 모두 적습니다. 화면 아래에는 조회에 쓰는 데이터와 이름 가리기 모델(bespin-global/klue-roberta-base-ner, CC BY-NC 4.0, `LOCAL_NER=off`이면 적지 않음)만 적고, Law&Order·잡알리오(KcELECTRA 학습)는 A 구성일 때만 적습니다 (구현 상세 명세 3.2).
 
 ## 한눈에 보기
 
@@ -19,24 +19,25 @@
 | `t3/scambench/` | SCAMBENCH (전체를 받고 Employment만 씀) | 영어 | 전체 사기 1,836 / 정상 1,834. Employment 사기 566 / 정상 899 | CC BY-NC 4.0 | T3 |
 | `t3/fake_job_postings.csv` | EMSCAD 채용공고 (선택, 받지 않음) | 영어 | 17,880건 (사기 866). 받으면 400건만 씀 | 표시 없음. 시험에만 | T3 보조 |
 | `jobalio/` | 잡알리오 공공기관 채용정보 | 한국어 | API, 하루 1,000건 | 제한 없음 | KcELECTRA 학습(정상 쪽), T2 |
-| `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 (`한국인터넷진흥원_피싱사이트_20241231.csv`. 2023년 파일은 `kisa_phishing_url_2023/`으로 옮김, 조회에 쓰지 않음) | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
+| `kisa_phishing_url/` | KISA 피싱사이트 주소 2024 (`한국인터넷진흥원_피싱사이트_20241231.csv`) | 주소 목록 | 131,752개 | 제한 없음 | 링크 확인 |
 | `nps/` | 국민연금 가입 사업장 월별 파일 (`국민연금공단_국민연금 가입 사업장 내역_20261123.csv`) | 한국어 | CSV | 제한 없음 | 국민연금 API가 멈출 때 대신 조회 |
 | `eval/` | 시나리오 시험 글 60, 조정용 20 (`scenarios.jsonl`) | 한국어 | 80건 | Claude 초안 (`writer`·`checker` 칸) | T1, 규칙 맞추기 (부록 B.4) |
-| `synthetic/` | 합성 글 (Gemma 4 31B로 만듦). 추가 학습의 `extra.jsonl`(헷갈리는 정상 100건)과 모두 표시한 `check_extra.csv`도 (2026-12-06 표시는 사용자 요청으로 Claude, 틀림 1건) | 한국어 | 600건 (틀림 4건을 빼고 596건을 학습에 씀) + 추가 100건 (1건을 빼고 99건) | 팀이 만든 글 | KcELECTRA 학습만 |
+| `synthetic/` | 합성 글 (Gemma 4 31B로 만듦). 추가 학습의 `extra.jsonl`(헷갈리는 정상 100건)과 모두 표시한 `check_extra.csv`도 (표시: Claude, 틀림 1건) | 한국어 | 600건 (틀림 4건을 빼고 596건을 학습에 씀) + 추가 100건 (1건을 빼고 99건) | 팀이 만든 글 | KcELECTRA 학습만 |
 | `split/` | 나눈 글 ID, T2 ID, 보도 나눔 (git에 올림) | - | `split.csv` 2,015줄 (Law&Order 1,027 + 잡알리오 988), `t2.csv` 199줄 | - | 2단계 (부록 B.2) |
 | `processed/` | 정리하고 가린 학습·조정·시험 글 | 한국어 | 위와 같음 | 원래 데이터를 따름 | 학습에 올림 |
-| `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 37 / T1 쪽 35. 12/6에 카드와 같은 사건을 다룬 T1 쪽 1건을 카드 쪽으로 옮김) | Claude 초안 | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
+| `reports.txt` | 출처 보도 목록 (한 줄에 URL 하나, `#` 뒤는 메모) | - | 72건 (카드 쪽 37 / T1 쪽 35. 카드와 같은 사건을 다룬 보도는 다른 매체라도 카드 쪽) | Claude 초안 | 수법 카드 쪽 / T1 쪽 나누기 (`split/reports.csv`) |
 | `cards.jsonl` | 수법 카드 ('카드' 쪽 보도로만) | 한국어 | 30개 | Claude 초안 | 합성 글 (부록 B.3) |
-| `eval/normal50.jsonl` | 정상 제안 `{"id", "text"}` (원래 글, 로컬에만) | 한국어 | 50건 | Claude 초안 | KcELECTRA 기준값만 (학습에 넣지 않음) |
-| `eval/hard_eval.jsonl` | 추가 학습의 새 시험 글 `{"id", "label", "kind", "text", "writer", "checker"}` (원래 글, 로컬에만) | 한국어 | 60건 (정상 40 / 사기 20) | Claude 초안 (2026-12-06) | `train.compare`와 A·B·C 보조 시험 (`python -m eval.run --set hard`, `eval/out/2026-12-07-hard`, 기획서 6.2 'A'). 학습·기준값에는 넣지 않음 (`--prepare`가 가려 비슷한 학습 글을 빼는 데 씀) |
+| `eval/normal50.jsonl` | 정상 제안 `{"id", "text"}` (번호를 0으로 바꾼 판은 Hugging Face 평가 저장소 `inputs/`) | 한국어 | 50건 | Claude 초안 | KcELECTRA 기준값만 (학습에 넣지 않음) |
+| `eval/hard_eval.jsonl` | 추가 학습의 새 시험 글 `{"id", "label", "kind", "text", "writer", "checker"}` (번호를 0으로 바꾼 판은 Hugging Face 평가 저장소 `inputs/`) | 한국어 | 60건 (정상 40 / 사기 20) | Claude 초안 | `train.compare`와 보조 시험: 규칙만·C, A는 계산 (`python -m eval.run --set hard`, 기획서 6.2 'A'). 학습·기준값에는 넣지 않음 (`--prepare`가 가려 비슷한 학습 글을 빼는 데 씀) |
 | `eval/team.jsonl` | 팀이 Claude 없이 쓸 시험 글의 틀 `{"id", "scam", "text", "source", "writer"}` (로컬에만) | 한국어 | 빈 줄 10개 (`python -m eval.team --template`) | 글을 쓰지 않음 (기획서 '한 장 요약'의 '하지 않은 것') | 쓰지 않음 (`eval.run --set team`용) |
 | `rag/` | 공식 예방 안내 본문 `docs.jsonl` (`python -m agent.rag --fetch`, 목록은 `rules/guides.csv`) | 한국어 | 35개 | 표시 없음 20, 공공누리 4유형 13, 1유형 2. git에 올리지 않음 | 공식 안내 찾기 (선택, 12단계) |
 | `eval/captures/` | 캡처 5장과 옮긴 정답 글 (`c01.png` + `c01.txt`, 지어낸 대화) | 한국어 | 5장 | Claude 초안 | 캡처 확인 (`python -m eval.capture`, 12단계) |
+| `rdap/` | RDAP 서버 목록 캐시 (링크 확인이 자동으로 만듦) | - | - | - | 링크 확인 |
 | `eval/rag_questions.jsonl` | 공식 안내 찾기 질문 (가린 글 모양) | 한국어 | 20개 | Claude 초안 | 공식 안내 찾기 확인 (`python -m eval.rag`, 12단계) |
 | `upload/` | `normal50.jsonl`, `refs.json`: 팀이 쓴 정상 50건과 시나리오를 서비스의 `mask`로 가린 것 (`python -m train.kcelectra --prepare`) | 한국어 | - | Claude 초안 | 학습에 올림 (기준값, `--final`의 비슷한 글 빼기) |
-| `bundle/` | 학습에 올리는 묶음 `runpod_upload.tar.gz`와 받는 묶음 `runpod_back.tar.gz` (`python -m train.bundle`, `--back`) | - | - | - | 원래 글과 `.env`는 넣지 않음 (`train/bundle.py`가 확인) |
+| `bundle/` | 학습 환경에 올리는 묶음과 받는 묶음 (`python -m train.bundle`, `--back`) | - | - | - | 원래 글과 `.env`는 넣지 않음 (`train/bundle.py`가 확인) |
 
-**Claude 검토 (LLM-as-judge, 12/7):** 위에서 'Claude 초안'인 시험 글(시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건), 보도 목록 72건, 수법 카드 30개, RAG 질문 20개, 캡처 5장을 사용자 요청으로 Claude 하위 에이전트가 다시 읽고 통과 / 고칠 것 / 라벨 의심으로 판정했습니다. 사기·정상 라벨을 뒤집자는 시험 글은 없었고, 이미 잰 결과가 있어 글과 정답은 고치지 않았습니다. 요약과 한계는 기획서 부록 B.4, 판정 파일은 Hugging Face 평가 저장소(`cycloevan/youth-job-scam-eval`)의 `judge/`에 있습니다.
+**Claude 검토 (LLM-as-judge):** 'Claude 초안'인 시험 글(시나리오 60 + 조정 20, 정상 50건, 새 시험 글 60건), 보도 목록 72건, 수법 카드 30개, RAG 질문 20개, 캡처 5장을 Claude가 다시 읽고 통과 / 고칠 것 / 라벨 의심으로 판정. 사람 확인은 아님. 라벨을 뒤집자는 시험 글은 없었고, 글과 정답은 고치지 않음. 요약과 한계는 기획서 부록 B.4, 판정 파일은 Hugging Face 평가 저장소(`cycloevan/youth-job-scam-eval`)의 `judge/`에 있습니다.
 
 ## 데이터별 설명
 
@@ -92,7 +93,7 @@
 
 - **출처:** [공공데이터포털 15143094, 한국인터넷진흥원 피싱사이트 URL (2024)](https://www.data.go.kr/data/15143094/fileData.do)
 - **주의:** 짧은 주소 서비스의 호스트가 많습니다. 링크는 호스트만이 아니라 전체 주소(호스트 + 경로)로 비교합니다 (부록 A.4). 2024년 목록이라 새로 만든 사기 주소는 거의 없습니다.
-- 2024년 파일을 받아 두었습니다 (2026-12-05). 예전 2023년 파일(15109780)은 `kisa_phishing_url_2023/`으로 옮겨 조회에 쓰지 않습니다 (도구는 폴더의 CSV를 모두 읽음. UTF-8과 CP949를 차례로 열어 보고, '홈페이지주소' 열이 없거나 열리지 않는 파일이 있으면 모두 '없음'이 되지 않게 조회 실패로 셈).
+- 폴더에는 2024년 파일만 둡니다 (도구는 폴더의 CSV를 모두 읽음. UTF-8과 CP949를 차례로 열어 보고, '홈페이지주소' 열이 없거나 열리지 않는 파일이 있으면 모두 '없음'이 되지 않게 조회 실패로 셈).
 
 ### nps
 
@@ -108,31 +109,36 @@
 mkdir -p laworder
 curl -L -o laworder/LawOrder_Dataset.zip \
   "https://drive.usercontent.google.com/download?id=16RTs00zWr1H8vFOU0Wgt0IklXAoDyXNN&export=download&confirm=t"
+unzip laworder/LawOrder_Dataset.zip -d laworder
+# 쓰는 파일: laworder/Law&Order Dataset/Deceptive Message Analysis/Deceptive_Message_Analysis_v1_{train,dev,test}.json
 ```
 
 - **SCAMBENCH:** Hugging Face에서 이용 조건에 동의한 뒤, 프로젝트 폴더에서 `python -m eval.t3 --download`. `.env`의 `HF_TOKEN`으로 저장소 전체를 `data/t3/scambench/`에 받습니다.
 - **공공데이터포털 파일 2개** (KISA 2024, 국민연금 월별): 위 출처 페이지에서 '다운로드' 버튼을 누릅니다.
 - **EMSCAD (선택):** Kaggle 페이지에서 로그인하고 받아 `fake_job_postings.csv`를 `t3/`에 둡니다.
 - **잡알리오:** API로 받습니다. 프로젝트 폴더에서 `python -m train.jobalio --peek`으로 항목 이름을 먼저 보고, `python -m train.jobalio --pages 10`으로 받습니다.
-- **Hugging Face의 원본 (2026-12-07에 올림, 같은 날부터 공개):** `cycloevan/youth-job-scam-ko`의 `raw/`에 Law&Order '문자 종류' 과제 파일 3개(바꾸지 않음)와 2026-12-05에 받은 잡알리오 응답 10쪽·`postings.jsonl`(전화·팩스 번호와 이메일만 가림)이 있습니다. API 결과는 날마다 바뀌어 같은 1,000건을 다시 받기 어렵습니다. 가린 응답으로 `--build`와 `train.split`을 다시 돌려도 `postings.jsonl`과 `processed/`의 잡알리오 글은 같습니다 (2026-12-07 확인). 받는 명령은 [README](../README.md#데이터모델)에 있습니다.
+- **Hugging Face에서 받기 (이 프로젝트가 쓴 그대로):** `cycloevan/youth-job-scam-ko`의 `raw/`에 Law&Order '문자 종류' 과제 파일 3개(원본 그대로)와 2026-12-05에 받은 잡알리오 응답 10쪽·`postings.jsonl`(전화·팩스 번호와 이메일만 가림)이 있습니다. API 결과는 날마다 바뀌어 같은 1,000건을 다시 받기 어렵습니다. 가린 응답으로 `--build`와 `train.split`을 다시 돌려도 `postings.jsonl`과 `processed/`의 잡알리오 글은 같습니다. 프로젝트 폴더에서:
+
+```bash
+hf download cycloevan/youth-job-scam-ko --repo-type dataset --local-dir /tmp/ko
+hf download cycloevan/youth-job-scam-eval --repo-type dataset --local-dir /tmp/ev
+cp -r /tmp/ko/processed /tmp/ko/synthetic /tmp/ko/cards.jsonl data/
+mkdir -p "data/laworder/Law&Order Dataset/Deceptive Message Analysis" data/jobalio/raw data/eval
+cp /tmp/ko/raw/laworder/*.json "data/laworder/Law&Order Dataset/Deceptive Message Analysis/"
+cp /tmp/ko/raw/jobalio/list_*.json data/jobalio/raw/ && cp /tmp/ko/raw/jobalio/postings.jsonl data/jobalio/
+cp -r /tmp/ev/inputs/* data/eval/      # 시나리오, 새 시험 글, 정상 50건, RAG 질문, 캡처
+```
+
+  - 시험 결과 폴더(`t1/`, `t2/`, `hard/` …)는 `/tmp/ev`에 있습니다 (README '시험'의 폴더 이름과 같음)
 - **나누기:** 받은 뒤 프로젝트 폴더에서 `python -m train.split`. `split/`과 `processed/`를 다시 만들고, 이미 나눈 Law&Order 글의 쪽은 바뀌지 않습니다.
 
 ## 쓰지 않는 데이터
 
-예전 주제(보이스피싱)에서 받아 둔 아래 폴더는 이 기획에서 쓰지 않습니다. 이유는 기획서 부록 B.5에 있습니다.
-
-| 폴더 | 데이터 | 쓰지 않는 이유 |
-|---|---|---|
-| `kor-smishing-message/` | 한국어 스미싱 문자 | 구직 관련 글이 적음 |
-| `scambench-kr/` | ScamBench-KR | 라이선스가 없음 |
-| `2026년형 금융사기 … 합성 데이터셋/` | AI Hub KR-MOB-SMISHING | 채용 사칭이 적고 기록 형식. 내국인만 이용하며 제3자 제공 금지라, 다른 사람에게 넘기거나 학습 환경에 올리거나 언어 모델에 보내지 않음 |
-| `022.민원(콜센터) 질의-응답 데이터/` | AI Hub 콜센터 | 구직 사기와 관계없음. AI Hub 이용 정책은 위와 같음 |
-| `police_vishing_stats/` | 경찰청 보이스피싱 현황 | 예전 주제의 통계 |
-| `한국언론진흥재단_…보이스피싱_….csv` | 보이스피싱 뉴스 메타데이터 | 예전 주제의 참고 자료 |
+- 스미싱·보이스피싱 데이터(한국어 스미싱 문자, ScamBench-KR, AI Hub, 경찰청 통계 등)는 쓰지 않습니다. 이유는 기획서 부록 B.5
 
 ## 출처 표시
 
-발표 자료에 적습니다 (화면 아래에는 위의 '먼저 지킬 것'처럼 일부만). Hugging Face에 올린 모델·데이터·평가 결과의 소개 문서에도 적었습니다. '바꾼 점'은 우리가 원본에서 바꾼 내용입니다.
+여기와 Hugging Face에 올린 모델·데이터·평가 결과의 소개 문서에 적습니다 (화면 아래에는 위의 '먼저 지킬 것'처럼 일부만). '바꾼 점'은 우리가 원본에서 바꾼 내용입니다.
 
 - Law&Order, Heedou (GitHub Heedou/policingai), CC BY-NC 4.0. 바꾼 점: 구인구직 문자만 고름, 개인정보 가림, 같은 글 제거, 다시 나눔
 - SCAMBENCH, Hugging Face Shouninger/ScamBench (EMNLP 2026 Findings), CC BY-NC 4.0. 바꾼 점: Employment만 고름

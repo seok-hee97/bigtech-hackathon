@@ -1,7 +1,9 @@
 # old drafts
 docs/temp/
 .env
-# datasets: kept out of git for size and personal info (EMSCAD and AI Hub files may not be redistributed). Keep only data/split/ (IDs) in git.
+.env.*
+!.env.example
+# datasets: kept out of git for size and unmasked original text (EMSCAD may not be redistributed). Keep only data/split/ (IDs, labels, report URLs) in git.
 data/*
 !data/split/
 !data/README.md
@@ -10,6 +12,7 @@ data/*
 .venv/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
 
 # macOS
 .DS_Store

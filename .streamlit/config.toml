@@ -1,4 +1,4 @@
-# streamlit run app.py를 저장소 루트에서 돌릴 때 읽힘 (2026-12-06 화면 검토)
+# streamlit run app.py를 저장소 루트에서 돌릴 때 읽힘
 
 [server]
 # 캡처는 5MB까지 (agent/models.py의 MAX_IMAGE_BYTES). 기본값이면 업로드 칸에 '200MB per file'로 보임

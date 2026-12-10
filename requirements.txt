@@ -18,7 +18,7 @@ langchain-anthropic==1.7.13
 langchain-openai==1.8.7
 langchain-ollama==1.2.0
 
-# 로컬 분류 모델: KcELECTRA (A·A2 구성만). 이름 가리기 모델(bespin-global/klue-roberta-base-ner, LOCAL_NER)도 같은 transformers로 돎
+# 로컬 분류 모델: KcELECTRA (최종 구성 A, SYSTEM_MODE=A2). 이름 가리기 모델(bespin-global/klue-roberta-base-ner, LOCAL_NER)도 같은 transformers로 돎
 transformers==5.17.0
 torch==2.14.1
 

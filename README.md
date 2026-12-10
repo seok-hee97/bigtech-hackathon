@@ -40,19 +40,22 @@
 | **A (최종)** | 에이전트 + KcELECTRA. 확률이 높으면 조사를 일찍 끝내지 못하게 막고, 회사 정보가 숨겨진 '낮음'을 '주의'로 올림 (`SYSTEM_MODE=A2`) |
 | B | A의 KcELECTRA 자리에 Claude 확률 (비교용) |
 | C | Claude만 (비교용) |
+| 규칙만 | 에이전트만, 확률 없음 (비교용. 시험 기록의 `B`) |
 
 ## 결과
 
 T2: 실제 데이터 (Law&Order 구인구직 신고 문자 100 / 잡알리오 공공기관 공고 99)
 
-| 구성 | 재현율 | F1 | 오경보율 | 건당 시간 |
+| 구성 | 재현율 | F1 | 오경보율 | 건당 시간 (조사·질문 끔) |
 |---|---|---|---|---|
 | **A** | 88.0% | 93.6% | **0%** | 약 4.1초 |
 | B | 85.0% | 91.9% | 0% | 4.3초 |
 | C | 100% | 91.7% | 18.2% | 10.5초 |
-| 규칙만 | 56.0% | 71.8% | 0% | - |
+| 규칙만 | 56.0% | 71.8% | 0% | 3.9초 |
 
 - 목표(재현율 90%, 오경보율 10% 이하) 대비: 오경보율 충족, 재현율 2.0%p 부족
+- A와 B의 3건 차이는 Claude 분석을 다시 돌린 차이 (같은 기록이면 사례마다 같음) → 순서 안 매김
+- 건당 시간은 조사·질문을 끈 값. A는 기록 + 로컬 추론으로 계산. 조사를 켠 서비스는 규칙만 약 30초
 - 한계: T2의 사기 글은 KcELECTRA 학습 데이터와 같은 출처이고 A의 규칙은 T2를 보고 정함. 보조 시험 글은 Claude 초안
 - 자세한 표와 해석: 기획서 6.2
 
@@ -73,7 +76,7 @@ T2, 최종 구성 A에서 언어 모델만 바꿈 (`LLM_PROVIDER`)
 |---|---|---|
 | **Claude Haiku 5.5** | **90.5% · 7.5%** | **98.6% · 0%** |
 | Gemma 4 `e4b-it-qat` (로컬) | 87.0% · 15.0% | 95.8% · 5.6% |
-| Gemma 4 `e2b-it-qat` (로컬) | 61.0% · 52.5% | 89.0% · 28.2% |
+| Gemma 4 `e2b-it-qat` (로컬) | 61.0% · 52.5% | 89.0% · 28.2% (180건 중 13건 오류로 빠짐) |
 
 ## 설치
 
@@ -90,6 +93,9 @@ mv models/kcelectra/threshold.json models/kcelectra/report.json models/kcelectra
 pytest                          # 실제 API 시험은 pytest -m live
 ```
 
+- 링크·국민연금 확인용 파일(KISA 피싱 주소, 국민연금 가입 사업장)과 시험·학습용 `data/`: [data/README.md](data/README.md) '받는 방법'
+- 공식 안내 찾기 (선택): `python -m agent.rag --fetch`
+
 ## 실행
 
 ```bash
@@ -102,7 +108,7 @@ SYSTEM_MODE=A2 TOOL_MODE=fixed streamlit run app.py
 | `TOOL_MODE` | `live` (실제 조회) · `fixed` (예시 글은 저장한 조회 결과) · `off` (조사·질문 끔) |
 | `LLM_PROVIDER` | `claude` (기본) · `gpt` · `gemma` (Ollama) |
 | `GPT_MODEL` | 비우면 `gpt-5.4-mini` (`OPENAI_API_KEY` 필요) |
-| `GEMMA_MODEL` | 비우면 `gemma4:e4b-it-qat` (`ollama pull gemma4:e4b-it-qat`, 웹 검색 없음, 한도 90초) · 더 빠른 `gemma4:e2b-it-qat` |
+| `GEMMA_MODEL` | 비우면 `gemma4:e4b-it-qat` (`ollama pull gemma4:e4b-it-qat`, 웹 검색 없음, 한도 90초) · 더 작은 `gemma4:e2b-it-qat` |
 | `GEMMA_TEMPERATURE` | 비우면 모델 기본값 (1) · 0~2 |
 | `CHOOSE_MODE` | `claude` (언어 모델이 조사를 고름) · `fixed` (정해진 순서) |
 | `FAKE_MODELS` | 비우면 진짜 모델. `kcelectra,claude,ner`면 키 없이 흐름만 |
@@ -110,13 +116,17 @@ SYSTEM_MODE=A2 TOOL_MODE=fixed streamlit run app.py
 
 ## 시험
 
+- 먼저 `data/`를 받음 ([data/README.md](data/README.md) '받는 방법')
+- 결과 폴더 이름은 [평가 저장소](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval)와 같음 (`t1/`, `t2/`, `hard/`, `t2-bclaude/`, `signal/`)
+
 ```bash
-python -m eval.scenarios                         # 시나리오 파일 확인
-python -m eval.run --set t2                      # T2: 규칙만·C
-python -m eval.a2 eval/out/2026-12-07-hard eval/out/2026-12-06-t2 eval/out/2026-12-06   # A 계산
-python -m eval.b_claude run                      # T2: B
-python -m eval.run --runs 3 --out eval/out/2026-12-06   # T1 (시나리오 60건 × 3번)
-python -m eval.metrics eval/out/2026-12-06       # 비교표
+python -m eval.scenarios                                  # 시나리오 파일 확인
+python -m eval.run --set t2 --out eval/out/t2             # T2: 규칙만·C
+python -m eval.run --set hard --out eval/out/hard         # 새 시험 글 60건: 규칙만·C
+python -m eval.run --runs 3 --out eval/out/t1             # T1 (시나리오 60건 × 3번)
+python -m eval.a2 eval/out/hard eval/out/t2 eval/out/t1   # A 계산
+python -m eval.b_claude run --out eval/out/t2-bclaude     # T2: B
+python -m eval.metrics eval/out/t1                        # 비교표
 ```
 
 <details>
@@ -124,11 +134,12 @@ python -m eval.metrics eval/out/2026-12-06       # 비교표
 
 ```bash
 python -m eval.fixed                            # 시나리오의 고정 조회 결과 채우기
-python -m eval.run --set hard                   # 새 시험 글 60건
-python -m eval.run --set t3                     # T3: SCAMBENCH 영어 (python -m eval.t3 --download 먼저)
-python -m eval.run --timing 5 --base eval/out/2026-12-06   # 실제 API로 구성별 시간
-python -m eval.b_claude report eval/out/2026-12-07-t2-bclaude --base eval/out/2026-12-06-t2
-python -m eval.signal eval/out/2026-12-06-t2 eval/out/2026-12-07-hard eval/out/2026-12-06 --out eval/out/2026-12-07-signal
+python -m eval.run --set t3 --out eval/out/t3   # T3: SCAMBENCH 영어 (python -m eval.t3 --download 먼저)
+python -m eval.run --timing 5 --base eval/out/t1   # 실제 API로 구성별 시간
+python -m eval.b_claude report eval/out/t2-bclaude --base eval/out/t2
+python -m eval.claude_score threshold           # 의미 분석 비교 전: Claude 확률의 기준값
+python -m eval.claude_score score eval/out/hard eval/out/t2 eval/out/t1
+python -m eval.signal eval/out/t2 eval/out/hard eval/out/t1 --out eval/out/signal
 python -m eval.capture --local                  # 캡처 5장 글 옮기기 확인
 python -m eval.rag                              # 공식 안내 찾기 확인
 ```
@@ -144,7 +155,7 @@ python -m eval.rag                              # 공식 안내 찾기 확인
 
 ```
 app.py      Streamlit 화면
-agent/      서비스 코드 (graph, nodes, privacy, score, tools, models, prompts, ocr, rag, baseline)
+agent/      서비스 코드 (graph, nodes, state, rules, privacy, score, tools, models, prompts, ocr, rag, baseline)
 rules/      판단·대응 표 (위험 요소, 점수 기준, 대응 절차, 연락처, 질문, 나라)
 train/      데이터 나누기, 합성 글, KcELECTRA 학습
 eval/       시험과 지표
@@ -161,7 +172,7 @@ data/       데이터 출처와 받는 방법 (data/README.md)
 | [youth-job-scam-ko](https://huggingface.co/datasets/cycloevan/youth-job-scam-ko) | 가린 학습·조정·시험 글, 합성 글, 원본 |
 | [youth-job-scam-eval](https://huggingface.co/datasets/cycloevan/youth-job-scam-eval) | 시험 글, 결과와 사례별 기록 (Gemma 4 결과는 `gemma/`) |
 
-라이선스: 코드 Apache-2.0, 데이터·모델·평가 결과 CC BY-NC 4.0. 출처는 [data/README.md](data/README.md).
+라이선스: 코드 Apache-2.0. `data/split/`, Hugging Face 데이터·모델·평가 결과는 CC BY-NC 4.0 (비영리). 이름 가리기 모델(klue-roberta-base-ner)도 CC BY-NC 4.0. 출처는 [data/README.md](data/README.md).
 
 ## 개인정보
 
